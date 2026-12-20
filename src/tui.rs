@@ -78,6 +78,9 @@ pub struct TuiState {
     pub library_state: TableState,
     pub quarantine_expanded: bool,
     pub drops: Vec<CatalogItem>,
+    /// Parallel to drops: "Matched in: ..." explanation for rows that matched the search
+    /// only in a secondary field (tags, summary, category, family, variant); None otherwise.
+    pub drop_match_reasons: Vec<Option<String>>,
     pub inspected: Option<InspectView>,
     pub transfers: Vec<TransferRecord>,
     pub seed_rules: Vec<SeedRule>,
@@ -112,6 +115,7 @@ impl TuiState {
             library_state: TableState::default(),
             quarantine_expanded: false,
             drops: vec![],
+            drop_match_reasons: vec![],
             inspected: None,
             transfers: vec![],
             seed_rules: vec![],
@@ -133,11 +137,14 @@ impl TuiState {
             Some(self.search_query.as_str())
         };
         let prev_drop_id = self.drops.get(self.selected_drop).map(|d| d.id.clone());
-        self.drops = db.list_catalog_filtered(
+        // Same shared search + relevance ranking as the Web UI /v1/drops endpoint.
+        let hits = db.search_catalog_filtered(
             Some(&self.scope_filter),
             q,
             Some(&self.vetting_filter),
         )?;
+        self.drop_match_reasons = hits.iter().map(|h| h.match_reason.clone()).collect();
+        self.drops = hits.into_iter().map(|h| h.item).collect();
         self.drops_total = if q.is_some() {
             db.list_catalog_filtered(Some(&self.scope_filter), None, Some(&self.vetting_filter))?
                 .len()
@@ -841,10 +848,34 @@ fn render_inspect_pane(
             format!("{} / {} ({})", view.item.org, view.item.name, view.item.version),
             Style::default().fg(accent).add_modifier(Modifier::BOLD),
         )));
-        lines.push(Line::from(format!(
-            "Type: {} | Category: {} | Trust: {} | Vetting: {}",
-            view.item.item_type, view.item.category, view.item.trust_source, view.item.vetting_status
-        )));
+        let reason = st
+            .drop_match_reasons
+            .get(st.selected_drop)
+            .and_then(|r| r.as_deref())
+            .filter(|_| {
+                st.drops
+                    .get(st.selected_drop)
+                    .is_some_and(|d| d.id == view.item.id)
+            });
+        if let Some(reason) = reason {
+            lines.push(Line::from(vec![
+                Span::styled(
+                    format!(" {reason} "),
+                    Style::default()
+                        .fg(warn)
+                        .add_modifier(Modifier::BOLD | Modifier::REVERSED),
+                ),
+                Span::raw(format!(
+                    "  Type: {} | Category: {} | Vetting: {}",
+                    view.item.item_type, view.item.category, view.item.vetting_status
+                )),
+            ]));
+        } else {
+            lines.push(Line::from(format!(
+                "Type: {} | Category: {} | Trust: {} | Vetting: {}",
+                view.item.item_type, view.item.category, view.item.trust_source, view.item.vetting_status
+            )));
+        }
     } else {
         lines.push(Line::from("No item selected."));
     }
@@ -1789,6 +1820,7 @@ mod tests {
 
         // Normal navigation works while the filter is kept.
         assert_eq!(st.selected_drop, 0);
+        press(&mut st, &db, KeyCode::Enter);
         press(&mut st, &db, KeyCode::Down);
         assert_eq!(st.selected_drop, 1);
         press(&mut st, &db, KeyCode::Char('j'));
@@ -1837,5 +1869,56 @@ mod tests {
         st.zoomed_tab = Some(0);
         press(&mut st, &db, KeyCode::Char('/'));
         assert_eq!(st.zoomed_tab, Some(0));
+    }
+
+    #[test]
+    fn slash_search_ranks_direct_matches_first_and_shows_matched_in_hint() {
+        let db = search_db();
+        let mut tagged = catalog_item(N + 1);
+        tagged.id = "model:mradermacher/tagged".into();
+        tagged.slug = "mradermacher-tagged".into();
+        tagged.org = "mradermacher".into();
+        tagged.name = "tagged".into();
+        tagged.repo_id = "mradermacher/tagged".into();
+        tagged.tags_json = r#"["gguf","unsloth"]"#.into();
+        // Newest release: would have sorted first under plain release_ts ordering.
+        tagged.release_ts = "2027-01-01T00:00:00Z".into();
+        db.upsert_catalog_item(&tagged).unwrap();
+
+        let mut st = loaded(&db);
+        press(&mut st, &db, KeyCode::Char('/'));
+        type_text(&mut st, &db, "unsloth");
+        assert_eq!(st.drops.len(), 2);
+        assert_eq!(st.drops[0].org, "unsloth", "direct org match ranks first");
+        assert_eq!(st.drops[1].org, "mradermacher");
+        assert_eq!(st.drop_match_reasons[0], None);
+        assert_eq!(st.drop_match_reasons[1].as_deref(), Some("Matched in tags: unsloth"));
+
+        // Same order and reasons as the shared DB search used by the Web UI.
+        let web: Vec<(String, Option<String>)> = db
+            .search_catalog_filtered(Some("all"), Some("unsloth"), Some("all"))
+            .unwrap()
+            .into_iter()
+            .map(|h| (h.item.id, h.match_reason))
+            .collect();
+        let tui: Vec<(String, Option<String>)> = st
+            .drops
+            .iter()
+            .zip(st.drop_match_reasons.iter())
+            .map(|(d, r)| (d.id.clone(), r.clone()))
+            .collect();
+        assert_eq!(web, tui);
+
+        let mut terminal = terminal_for(None);
+        let screen = draw(&mut terminal, &mut st);
+        assert!(!screen.contains("Matched in"), "dashboard: no hint while a direct match is selected");
+        press(&mut st, &db, KeyCode::Enter);
+        press(&mut st, &db, KeyCode::Down);
+        assert_eq!(st.selected_drop, 1);
+        let screen = draw(&mut terminal, &mut st);
+        assert!(screen.contains("Matched in tags: unsloth"), "{screen}");
+
+        press(&mut st, &db, KeyCode::Esc);
+        assert!(st.drop_match_reasons.iter().all(|r| r.is_none()));
     }
 }

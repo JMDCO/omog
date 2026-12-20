@@ -198,7 +198,7 @@ async fn drops_handler(State(st): State<AppState>, Query(q): Query<DropsQuery>) 
     let kind = q.item_type.as_deref().or(q.asset_type.as_deref());
     match st
         .db
-        .list_catalog_filtered(kind, q.q.as_deref(), q.vetting.as_deref())
+        .search_catalog_filtered(kind, q.q.as_deref(), q.vetting.as_deref())
     {
         Ok(items) => Json(json!({ "items": items })).into_response(),
         Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()).into_response(),
@@ -658,5 +658,67 @@ mod tests {
         assert!(v.get("text").unwrap().as_str().unwrap().contains("[omog]"));
         assert!(v.get("tooltip").unwrap().is_string());
         assert_eq!(v.get("class").unwrap().as_str().unwrap(), "idle");
+    }
+
+    #[tokio::test]
+    async fn drops_search_ranks_direct_matches_first_and_explains_secondary_hits() {
+        let db = Database::open_in_memory().unwrap();
+        let mk = |id: &str, org: &str, name: &str, ts: &str, tags: &str| crate::db::CatalogItem {
+            id: id.into(),
+            item_type: "model".into(),
+            slug: format!("{org}-{name}").to_lowercase(),
+            org: org.into(),
+            name: name.into(),
+            category: "llm".into(),
+            repo_id: format!("{org}/{name}"),
+            version: "main".into(),
+            revision: "main".into(),
+            family: "gguf".into(),
+            summary: "Trending GGUF release".into(),
+            license: "apache-2.0".into(),
+            platforms_json: "[]".into(),
+            formats_json: "[]".into(),
+            packages_json: "[]".into(),
+            upstream_status: "active".into(),
+            trust_source: "unverified".into(),
+            badges_json: "[]".into(),
+            tags_json: tags.into(),
+            source_adapter: "huggingface".into(),
+            release_ts: ts.into(),
+            min_vram_gb: 1.0,
+            vetting_status: "vetted".into(),
+        };
+        db.upsert_catalog_item(&mk("model:huihui-ai/Huihui-Qwen4", "huihui-ai", "Huihui-Qwen4", "2026-12-20T22:15:48Z", r#"["unsloth"]"#)).unwrap();
+        db.upsert_catalog_item(&mk("model:unsloth/Qwen4", "unsloth", "Qwen4", "2026-12-20T22:15:47Z", "[]")).unwrap();
+        let (tx, _) = broadcast::channel(16);
+        let app = build_router(AppState {
+            cfg: Arc::new(RwLock::new(OmogConfig::default())),
+            db,
+            events_tx: tx,
+        });
+        let resp = app
+            .clone()
+            .oneshot(Request::builder().uri("/v1/drops?item_type=all&q=unsloth&vetting=all").body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::OK);
+        let bytes = axum::body::to_bytes(resp.into_body(), 1 << 20).await.unwrap();
+        let v: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        let items = v["items"].as_array().unwrap();
+        assert_eq!(items.len(), 2);
+        assert_eq!(items[0]["org"], "unsloth");
+        assert!(items[0].get("match_reason").is_none());
+        assert_eq!(items[0]["match_tier"], 0);
+        assert_eq!(items[1]["org"], "huihui-ai");
+        assert_eq!(items[1]["match_reason"], "Matched in tags: unsloth");
+
+        // The served page renders the hint with custom CSS (no Tailwind).
+        let page = app
+            .oneshot(Request::builder().uri("/").body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        let html = String::from_utf8(axum::body::to_bytes(page.into_body(), 1 << 22).await.unwrap().to_vec()).unwrap();
+        assert!(html.contains("it.match_reason"));
+        assert!(html.contains(".match-hint"));
     }
 }

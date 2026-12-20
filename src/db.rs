@@ -153,6 +153,100 @@ fn ensure_column(conn: &Connection, table: &str, col: &str, ddl: &str) {
     }
 }
 
+/// A catalog row plus search relevance metadata (Web UI /v1/drops, TUI / search).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CatalogSearchHit {
+    #[serde(flatten)]
+    pub item: CatalogItem,
+    /// 0 = direct identity match (name/org/repo_id/slug/id), 1 = secondary field match.
+    /// None when no search query is active.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub match_tier: Option<u8>,
+    /// Human explanation such as "Matched in tags: unsloth"; only set for secondary hits.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub match_reason: Option<String>,
+}
+
+fn contains_ci(haystack: &str, needle_lower: &str) -> bool {
+    haystack.to_lowercase().contains(needle_lower)
+}
+
+/// Parse a JSON array of strings; anything that is not a string array yields no terms,
+/// so raw JSON syntax can never produce a match.
+fn json_string_list(raw: &str) -> Vec<String> {
+    match serde_json::from_str::<serde_json::Value>(raw) {
+        Ok(serde_json::Value::Array(arr)) => arr
+            .into_iter()
+            .filter_map(|v| v.as_str().map(str::to_string))
+            .collect(),
+        Ok(serde_json::Value::String(s)) => vec![s],
+        _ => Vec::new(),
+    }
+}
+
+/// Returns (tier, match_reason) if item matches needle_lower, else None.
+fn classify_search_match(
+    item: &CatalogItem,
+    variant_terms: &[String],
+    needle_lower: &str,
+) -> Option<(u8, Option<String>)> {
+    let id_body = item
+        .id
+        .split_once(':')
+        .map(|(_, rest)| rest)
+        .unwrap_or(item.id.as_str());
+    let direct = [
+        item.name.as_str(),
+        item.org.as_str(),
+        item.repo_id.as_str(),
+        item.slug.as_str(),
+        id_body,
+    ]
+    .iter()
+    .any(|f| contains_ci(f, needle_lower));
+    if direct {
+        return Some((0, None));
+    }
+
+    let mut reasons: Vec<String> = Vec::new();
+    let tags = json_string_list(&item.tags_json);
+    // Prefer an exact tag, then a plain tag, then a base_model: tag.
+    let matching: Vec<&String> = tags
+        .iter()
+        .filter(|t| contains_ci(t, needle_lower))
+        .collect();
+    let best = matching
+        .iter()
+        .find(|t| t.to_lowercase() == needle_lower)
+        .or_else(|| matching.iter().find(|t| !t.starts_with("base_model:")))
+        .or_else(|| matching.first());
+    if let Some(tag) = best {
+        if let Some(rest) = tag.strip_prefix("base_model:") {
+            let rest = rest.strip_prefix("quantized:").unwrap_or(rest);
+            reasons.push(format!("Matched in base model: {rest}"));
+        } else {
+            reasons.push(format!("Matched in tags: {tag}"));
+        }
+    }
+    if contains_ci(&item.summary, needle_lower) {
+        reasons.push("Matched in summary".to_string());
+    }
+    if contains_ci(&item.category, needle_lower) {
+        reasons.push(format!("Matched in category: {}", item.category));
+    }
+    if contains_ci(&item.family, needle_lower) {
+        reasons.push(format!("Matched in family: {}", item.family));
+    }
+    if let Some(v) = variant_terms.iter().find(|v| contains_ci(v, needle_lower)) {
+        reasons.push(format!("Matched in variant: {v}"));
+    }
+    if reasons.is_empty() {
+        None
+    } else {
+        Some((1, Some(reasons.join(" · "))))
+    }
+}
+
 impl Database {
     pub fn open(path: &Path) -> Result<Self> {
         if let Some(parent) = path.parent() {
@@ -529,6 +623,31 @@ impl Database {
         query: Option<&str>,
         vetting_filter: Option<&str>,
     ) -> Result<Vec<CatalogItem>> {
+        Ok(self
+            .search_catalog_filtered(item_type, query, vetting_filter)?
+            .into_iter()
+            .map(|hit| hit.item)
+            .collect())
+    }
+
+    /// Same filters as list_catalog_filtered, but each row carries its search
+    /// relevance tier and a "Matched in: ..." explanation for secondary-field hits.
+    ///
+    /// Ranking while a query is active:
+    /// - tier 0 (direct): query appears in a visible identity field: name, org, repo_id,
+    ///   slug, or the id without its model:/dataset:/tool: type prefix.
+    /// - tier 1 (secondary): query appears only in tags, summary, category, family, or a
+    ///   variant's quant label / file names.
+    ///
+    /// Within each tier the default order (release_ts DESC, name ASC) is preserved.
+    /// Raw internal JSON blobs (badges, platforms, packages, trust, magnets, webseeds) and
+    /// the id type prefix are never searched.
+    pub fn search_catalog_filtered(
+        &self,
+        item_type: Option<&str>,
+        query: Option<&str>,
+        vetting_filter: Option<&str>,
+    ) -> Result<Vec<CatalogSearchHit>> {
         let conn = self.conn.lock().expect("db lock poisoned");
         let mut sql = String::from(
             "SELECT id, item_type, slug, org, name, category, repo_id, version, revision,
@@ -554,15 +673,6 @@ impl Database {
         {
             sql.push_str(" AND vetting_status = ?");
             bind_vals.push(vf.to_string());
-        }
-        if let Some(q) = query
-            && !q.trim().is_empty()
-        {
-            sql.push_str(" AND (lower(name) LIKE ? OR lower(org) LIKE ? OR lower(summary) LIKE ? OR lower(tags_json) LIKE ? OR lower(category) LIKE ? OR lower(slug) LIKE ? OR lower(id) LIKE ? OR lower(repo_id) LIKE ?)");
-            let pat = format!("%{}%", q.trim().to_ascii_lowercase());
-            for _ in 0..8 {
-                bind_vals.push(pat.clone());
-            }
         }
         sql.push_str(" ORDER BY release_ts DESC, name ASC");
 
@@ -594,11 +704,73 @@ impl Database {
                 vetting_status: r.get(22)?,
             })
         })?;
-        let mut out = Vec::new();
+        let mut items = Vec::new();
         for row in rows {
-            out.push(row?);
+            items.push(row?);
         }
-        Ok(out)
+
+        let needle = query.map(str::trim).unwrap_or("").to_lowercase();
+        if needle.is_empty() {
+            return Ok(items
+                .into_iter()
+                .map(|item| CatalogSearchHit {
+                    item,
+                    match_tier: None,
+                    match_reason: None,
+                })
+                .collect());
+        }
+
+        // Variant labels / file names, grouped by item (quant variants are secondary fields).
+        let mut variant_terms: std::collections::HashMap<String, Vec<String>> =
+            std::collections::HashMap::new();
+        {
+            let mut vstmt = conn.prepare("SELECT item_id, quant_label, files_json FROM variants")?;
+            let vrows = vstmt.query_map([], |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, Option<String>>(1)?.unwrap_or_default(),
+                    r.get::<_, String>(2)?,
+                ))
+            })?;
+            for row in vrows {
+                let (item_id, quant, files_json) = row?;
+                let entry = variant_terms.entry(item_id).or_default();
+                if !quant.trim().is_empty() {
+                    entry.push(quant);
+                }
+                for f in json_string_list(&files_json) {
+                    entry.push(f);
+                }
+                if let Ok(serde_json::Value::Array(files)) =
+                    serde_json::from_str::<serde_json::Value>(&files_json)
+                {
+                    for f in files {
+                        if let Some(name) = f.get("name").and_then(|n| n.as_str()) {
+                            entry.push(name.to_string());
+                        }
+                    }
+                }
+            }
+        }
+
+        let mut hits: Vec<CatalogSearchHit> = Vec::new();
+        for item in items {
+            let variants = variant_terms
+                .get(&item.id)
+                .map(Vec::as_slice)
+                .unwrap_or(&[]);
+            if let Some((tier, reason)) = classify_search_match(&item, variants, &needle) {
+                hits.push(CatalogSearchHit {
+                    item,
+                    match_tier: Some(tier),
+                    match_reason: reason,
+                });
+            }
+        }
+        // Stable sort keeps release_ts DESC, name ASC inside each tier.
+        hits.sort_by_key(|h| h.match_tier.unwrap_or(0));
+        Ok(hits)
     }
 
     pub fn inspect_item(&self, item_id: &str) -> Result<InspectView> {
@@ -1294,5 +1466,223 @@ mod tests {
         let unvetted = db.list_transfers_filtered(Some("unvetted")).unwrap();
         assert_eq!(unvetted.len(), 1);
         assert_eq!(unvetted[0].id, "tx-u1");
+    }
+
+    // ---- Search relevance (DBS-28) ---------------------------------------
+
+    fn search_item(id: &str, org: &str, name: &str, release_ts: &str) -> CatalogItem {
+        CatalogItem {
+            id: id.into(),
+            item_type: "model".into(),
+            slug: format!("{}-{}", org, name).to_lowercase(),
+            org: org.into(),
+            name: name.into(),
+            category: "llm".into(),
+            repo_id: format!("{org}/{name}"),
+            version: "main".into(),
+            revision: "main".into(),
+            family: "gguf".into(),
+            summary: "Trending GGUF release on Hugging Face".into(),
+            license: "apache-2.0".into(),
+            platforms_json: "[]".into(),
+            formats_json: "[]".into(),
+            packages_json: "[]".into(),
+            upstream_status: "active".into(),
+            trust_source: "unverified".into(),
+            badges_json: "[]".into(),
+            tags_json: "[]".into(),
+            source_adapter: "huggingface".into(),
+            release_ts: release_ts.into(),
+            min_vram_gb: 1.0,
+            vetting_status: "vetted".into(),
+        }
+    }
+
+    /// Mirrors Mick's live catalog: tag-only "unsloth" models are newer than the real
+    /// unsloth repos, so plain release_ts ordering used to put them on top.
+    fn unsloth_fixture() -> Database {
+        let db = Database::open_in_memory().unwrap();
+        let mut tag_only = search_item(
+            "model:mradermacher/DeepSeek-V4-Pro-Qwen3.5-4B-UNCENSORED-heretic-GGUF",
+            "mradermacher",
+            "DeepSeek-V4-Pro-Qwen3.5-4B-UNCENSORED-heretic-GGUF",
+            "2026-12-20T22:15:47.304116699+00:00",
+        );
+        tag_only.tags_json = r#"["gguf","unsloth","qwen3_5"]"#.into();
+        let mut base_only = search_item(
+            "model:SC117/Qwen4-35B-A3B-abliterated-UD-GGUF",
+            "SC117",
+            "Qwen4-35B-A3B-abliterated-UD-GGUF",
+            "2026-12-20T22:15:47.304056820+00:00",
+        );
+        base_only.tags_json =
+            r#"["gguf","base_model:unsloth/Qwen4-35B-A3B-GGUF","base_model:quantized:unsloth/Qwen4-35B-A3B-GGUF"]"#.into();
+        let direct = search_item(
+            "model:unsloth/NemoChonk-Nano-95B-A7B-Preview-GGUF",
+            "unsloth",
+            "NemoChonk-Nano-95B-A7B-Preview-GGUF",
+            "2026-12-20T22:15:47.304038911+00:00",
+        );
+        let mut summary_only = search_item(
+            "model:unsloth/Qwen3-32B-GGUF",
+            "unsloth",
+            "Qwen3-32B-GGUF",
+            "2026-12-19T18:00:00Z",
+        );
+        summary_only.summary = "Unsloth Dynamic GGUF quantizations of Qwen3-32B".into();
+        let mut tool = search_item("tool:unsloth@v0.1.939-beta", "unslothai", "Unsloth", "2026-12-19T09:13:39Z");
+        tool.item_type = "tool".into();
+        tool.slug = "unsloth".into();
+        for it in [&tag_only, &base_only, &direct, &summary_only, &tool] {
+            db.upsert_catalog_item(it).unwrap();
+        }
+        db
+    }
+
+    #[test]
+    fn search_ranks_direct_identity_matches_above_newer_secondary_matches() {
+        let db = unsloth_fixture();
+        let hits = db.search_catalog_filtered(Some("all"), Some("Unsloth"), None).unwrap();
+        let ids: Vec<&str> = hits.iter().map(|h| h.item.id.as_str()).collect();
+        assert_eq!(
+            ids,
+            vec![
+                "model:unsloth/NemoChonk-Nano-95B-A7B-Preview-GGUF",
+                "model:unsloth/Qwen3-32B-GGUF",
+                "tool:unsloth@v0.1.939-beta",
+                "model:mradermacher/DeepSeek-V4-Pro-Qwen3.5-4B-UNCENSORED-heretic-GGUF",
+                "model:SC117/Qwen4-35B-A3B-abliterated-UD-GGUF",
+            ]
+        );
+        let tiers: Vec<Option<u8>> = hits.iter().map(|h| h.match_tier).collect();
+        assert_eq!(tiers, vec![Some(0), Some(0), Some(0), Some(1), Some(1)]);
+        // Direct title/org hits carry no explanation.
+        assert!(hits[..3].iter().all(|h| h.match_reason.is_none()));
+        assert_eq!(hits[3].match_reason.as_deref(), Some("Matched in tags: unsloth"));
+        assert_eq!(
+            hits[4].match_reason.as_deref(),
+            Some("Matched in base model: unsloth/Qwen4-35B-A3B-GGUF")
+        );
+        // list_catalog_filtered (CLI / MCP) uses the same ranking.
+        let plain: Vec<String> = db
+            .list_catalog_filtered(Some("all"), Some("unsloth"), None)
+            .unwrap()
+            .into_iter()
+            .map(|i| i.id)
+            .collect();
+        assert_eq!(plain, ids);
+    }
+
+    #[test]
+    fn search_without_query_keeps_default_order_and_no_match_metadata() {
+        let db = unsloth_fixture();
+        let hits = db.search_catalog_filtered(None, Some("   "), None).unwrap();
+        assert_eq!(hits.len(), 5);
+        assert_eq!(hits[0].item.org, "mradermacher");
+        assert!(hits.iter().all(|h| h.match_tier.is_none() && h.match_reason.is_none()));
+        let json = serde_json::to_value(&hits[0]).unwrap();
+        assert!(json.get("match_reason").is_none());
+        assert_eq!(json.get("org").unwrap().as_str(), Some("mradermacher"));
+    }
+
+    #[test]
+    fn search_explains_summary_category_and_variant_matches() {
+        let db = Database::open_in_memory().unwrap();
+        let mut summ = search_item("model:a/one", "a", "one", "2026-01-03T00:00:00Z");
+        summ.summary = "Quantized with zephyrkit".into();
+        let mut cat = search_item("model:a/two", "a", "two", "2026-01-02T00:00:00Z");
+        cat.category = "zephyrkit-special".into();
+        let var = search_item("model:a/three", "a", "three", "2026-01-01T00:00:00Z");
+        for it in [&summ, &cat, &var] {
+            db.upsert_catalog_item(it).unwrap();
+        }
+        db.upsert_variant(&VariantRecord {
+            id: "var-three".into(),
+            item_id: "model:a/three".into(),
+            infohash_v1: None,
+            infohash_v2: None,
+            quant_label: Some("zephyrkit-Q4_K_M".into()),
+            files_json: "[]".into(),
+            size_bytes: 1,
+            est_vram_gb: 1.0,
+            est_kv_gb_per_8k: 0.1,
+            magnet_uri: String::new(),
+            magnet_v2_only: false,
+            seeds: 0,
+            leechers: 0,
+            has_pickle: false,
+            terms_gated: false,
+            terms_accepted_at: None,
+            trust_source: "unverified".into(),
+            packing_version: None,
+            webseeds_json: "[]".into(),
+            badges_json: "[]".into(),
+            trust_json: "{}".into(),
+        })
+        .unwrap();
+        let hits = db.search_catalog_filtered(None, Some("zephyrkit"), None).unwrap();
+        let reasons: Vec<Option<&str>> = hits.iter().map(|h| h.match_reason.as_deref()).collect();
+        assert_eq!(
+            reasons,
+            vec![
+                Some("Matched in summary"),
+                Some("Matched in category: zephyrkit-special"),
+                Some("Matched in variant: zephyrkit-Q4_K_M"),
+            ]
+        );
+    }
+
+    #[test]
+    fn search_ignores_hidden_raw_metadata_and_id_type_prefix() {
+        let db = Database::open_in_memory().unwrap();
+        let mut noisy = search_item("model:someone/quiet-model", "someone", "quiet-model", "2026-01-01T00:00:00Z");
+        // "unsloth" only appears in internal/raw JSON blobs and badge lists that cards never show.
+        noisy.badges_json = r#"["unsloth"]"#.into();
+        noisy.platforms_json = r#"["unsloth"]"#.into();
+        noisy.packages_json = r#"[{"name":"unsloth"}]"#.into();
+        // Malformed tags_json must not be substring-matched as raw text.
+        noisy.tags_json = "unsloth".into();
+        db.upsert_catalog_item(&noisy).unwrap();
+        db.upsert_variant(&VariantRecord {
+            id: "var-noisy".into(),
+            item_id: "model:someone/quiet-model".into(),
+            infohash_v1: None,
+            infohash_v2: None,
+            quant_label: None,
+            files_json: "[]".into(),
+            size_bytes: 1,
+            est_vram_gb: 1.0,
+            est_kv_gb_per_8k: 0.1,
+            magnet_uri: "magnet:?dn=unsloth".into(),
+            magnet_v2_only: false,
+            seeds: 0,
+            leechers: 0,
+            has_pickle: false,
+            terms_gated: false,
+            terms_accepted_at: None,
+            trust_source: "unverified".into(),
+            packing_version: None,
+            webseeds_json: r#"["https://unsloth.example"]"#.into(),
+            badges_json: r#"["unsloth"]"#.into(),
+            trust_json: r#"{"note":"unsloth"}"#.into(),
+        })
+        .unwrap();
+        let hits = db.search_catalog_filtered(None, Some("unsloth"), None).unwrap();
+        assert!(hits.is_empty(), "hidden metadata produced mystery hits: {hits:?}");
+
+        // The "model:" id prefix is internal, so searching "model" is not a direct hit.
+        let hits = db.search_catalog_filtered(None, Some("model"), None).unwrap();
+        assert_eq!(hits.len(), 1, "name quiet-model legitimately contains 'model'");
+        assert_eq!(hits[0].match_tier, Some(0));
+        let mut other = search_item("model:other/thing", "other", "thing", "2026-01-02T00:00:00Z");
+        other.slug = "other-thing".into();
+        db.upsert_catalog_item(&other).unwrap();
+        let ids: Vec<String> = db
+            .search_catalog_filtered(None, Some("model"), None)
+            .unwrap()
+            .into_iter()
+            .map(|h| h.item.id)
+            .collect();
+        assert_eq!(ids, vec!["model:someone/quiet-model".to_string()]);
     }
 }

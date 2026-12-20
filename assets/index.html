@@ -83,6 +83,12 @@
     .wizard-step-pill { padding: 0.25rem 0.6rem; border: 1px solid var(--omog-border, #3b4261); font-size: 0.78rem; }
     .wizard-step-pill.current { border-color: var(--omog-accent, #7aa2f7); color: var(--omog-accent, #7aa2f7); font-weight: 600; }
     footer { max-width: 1360px; margin: 0 auto; padding: 0.75rem 1.25rem 2rem; border-top: 1px solid var(--omog-border, #2e3348); display: flex; justify-content: space-between; flex-wrap: wrap; gap: 0.5rem; font-size: 0.8rem; color: var(--omog-muted, #7f87a8); }
+    .match-hint {
+      align-self: flex-start; display: inline-flex; align-items: center; gap: 0.3rem;
+      font-size: 0.78rem; font-weight: 700; padding: 0.15rem 0.5rem; border-radius: 2px;
+      background: var(--omog-warn, #e0af68); color: var(--omog-bg-deep, #16161e);
+      border: 1px solid var(--omog-warn, #e0af68);
+    }
     .hidden { display: none !important; }
   </style>
 </head>
@@ -277,7 +283,9 @@
         var badges = parseJson(it.badges_json, []); var plats = parseJson(it.platforms_json, []); var pkgs = parseJson(it.packages_json, []);
         var cls = it.item_type === "tool" ? "tool-card" : (it.item_type === "dataset" ? "dataset-card" : "");
         return '<article class="card ' + cls + '"><div class="eyebrow"><span>' + esc(it.item_type.toUpperCase()) + " · " + esc(it.category) + '</span><span class="mono">' + esc(it.source_adapter) + " · " + esc(it.version) + '</span></div>' +
-          '<h3>' + esc(it.org) + " / " + esc(it.name) + '</h3><div class="pill-row">' + renderPlatforms(plats) + " " + renderPackages(pkgs) + '</div>' +
+          '<h3>' + esc(it.org) + " / " + esc(it.name) + '</h3>' +
+          (it.match_reason ? '<div class="match-hint" title="Why this result matched your search">&#128269; ' + esc(it.match_reason) + '</div>' : "") +
+          '<div class="pill-row">' + renderPlatforms(plats) + " " + renderPackages(pkgs) + '</div>' +
           '<p class="muted" style="margin:0;">' + esc(it.summary) + '</p><div class="pill-row">' + renderBadges(badges, it.vetting_status) + '</div>' +
           '<div class="toolbar" style="margin:0.25rem 0 0;"><span class="mono muted">' + esc(it.license) + '</span><button onclick="inspectItem(\'' + esc(it.id) + '\')">Inspect</button></div></article>';
       }).join("") || '<div class="panel muted">No matching items for the current filter.</div>';
