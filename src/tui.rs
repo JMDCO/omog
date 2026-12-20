@@ -4,15 +4,15 @@ use crate::db::{
 };
 use crate::error::Result;
 use crate::theme::ThemePalette;
-use ratatui::crossterm::event::{self, Event, KeyCode, KeyEventKind};
+use ratatui::crossterm::event::{self, Event, KeyCode, KeyEventKind, KeyModifiers};
 use ratatui::crossterm::execute;
 use ratatui::crossterm::terminal::{
     EnterAlternateScreen, LeaveAlternateScreen, disable_raw_mode, enable_raw_mode,
 };
-use ratatui::layout::{Constraint, Direction, Layout, Rect};
+use ratatui::layout::{Alignment, Constraint, Direction, Layout, Rect};
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Block, Borders, Cell, Clear, Paragraph, Row, Table, TableState, Wrap};
+use ratatui::widgets::{Block, BorderType, Borders, Cell, Clear, Paragraph, Row, Table, TableState, Wrap};
 use ratatui::{Frame, Terminal};
 use std::io;
 use std::time::Duration;
@@ -61,6 +61,8 @@ pub struct TuiState {
     pub vetting_filter: String, // "all" | "vetted" | "unvetted"
     pub search_mode: bool,
     pub search_query: String,
+    /// Drops rows matching the current scope + vetting filters, ignoring the search query (the "M" in "N / M matches").
+    pub drops_total: usize,
     pub selected_drop: usize,
     pub selected_transfer: usize,
     pub selected_queue: usize,
@@ -96,6 +98,7 @@ impl TuiState {
             vetting_filter: "all".into(),
             search_mode: false,
             search_query: String::new(),
+            drops_total: 0,
             selected_drop: 0,
             selected_transfer: 0,
             selected_queue: 0,
@@ -135,6 +138,12 @@ impl TuiState {
             q,
             Some(&self.vetting_filter),
         )?;
+        self.drops_total = if q.is_some() {
+            db.list_catalog_filtered(Some(&self.scope_filter), None, Some(&self.vetting_filter))?
+                .len()
+        } else {
+            self.drops.len()
+        };
         if self.selected_drop >= self.drops.len() {
             self.selected_drop = self.drops.len().saturating_sub(1);
         }
@@ -358,6 +367,147 @@ impl TuiState {
         }
         .to_string();
     }
+
+    /// True while a non-empty search query is filtering the Drops list (typing or kept with Enter).
+    pub fn search_filter_active(&self) -> bool {
+        !self.search_query.trim().is_empty()
+    }
+
+    /// True while the search strip (search bar or kept-filter pill) should be drawn.
+    pub fn search_strip_visible(&self) -> bool {
+        self.search_mode || self.search_filter_active()
+    }
+
+    /// "N / M matches" for the current search.
+    pub fn search_match_label(&self) -> String {
+        format!("{} / {} matches", self.drops.len(), self.drops_total)
+    }
+
+    /// `/`: enter live search mode and bring the Drops pane in front of the user.
+    pub fn begin_search(&mut self) {
+        self.search_mode = true;
+        // Zoomed on Inspect (2), Swarm (3) or Library & Queue (4): Drops is not on screen,
+        // so drop back to the multi-pane dashboard where Drops is visible.
+        if matches!(self.zoomed_tab, Some(1..=3)) {
+            self.zoomed_tab = None;
+        }
+        self.focused_pane = Pane::Drops;
+    }
+
+    /// Query text changed while typing: re-filter, jump Drops back to row 0, and sync Inspect.
+    fn search_query_changed(&mut self, db: &Database) -> Result<()> {
+        self.reset_pane(Pane::Drops);
+        self.reset_pane(Pane::Inspect);
+        self.refresh(db)
+    }
+
+    /// Esc: leave search mode, clear the query, and restore the full Drops list.
+    pub fn clear_search(&mut self, db: &Database) -> Result<()> {
+        self.search_mode = false;
+        let had_query = !self.search_query.is_empty();
+        self.search_query.clear();
+        if had_query {
+            self.reset_pane(Pane::Drops);
+            self.reset_pane(Pane::Inspect);
+        }
+        self.refresh(db)
+    }
+}
+
+/// Handle one key press. Returns `false` when the user asked to quit.
+/// Split out of the event loop so key handling can be tested deterministically.
+pub fn handle_key(
+    st: &mut TuiState,
+    db: &Database,
+    code: KeyCode,
+    modifiers: KeyModifiers,
+) -> Result<bool> {
+    if st.search_mode {
+        match code {
+            KeyCode::Esc => st.clear_search(db)?,
+            KeyCode::Enter => {
+                // Keep the filter; the kept-filter pill stays visible in normal navigation.
+                st.search_mode = false;
+                st.refresh(db)?;
+            }
+            KeyCode::Backspace => {
+                st.search_query.pop();
+                st.search_query_changed(db)?;
+            }
+            KeyCode::Char('u') if modifiers.contains(KeyModifiers::CONTROL) => {
+                st.search_query.clear();
+                st.search_query_changed(db)?;
+            }
+            KeyCode::Char(c) if !modifiers.contains(KeyModifiers::CONTROL) => {
+                st.search_query.push(c);
+                st.search_query_changed(db)?;
+            }
+            _ => {}
+        }
+        return Ok(true);
+    }
+    match code {
+        KeyCode::Char('q') => return Ok(false),
+        KeyCode::Char('0') => st.zoomed_tab = None,
+        KeyCode::Char('1') => st.zoomed_tab = if st.zoomed_tab == Some(0) { None } else { Some(0) },
+        KeyCode::Char('2') => st.zoomed_tab = if st.zoomed_tab == Some(1) { None } else { Some(1) },
+        KeyCode::Char('3') => st.zoomed_tab = if st.zoomed_tab == Some(2) { None } else { Some(2) },
+        KeyCode::Char('4') => st.zoomed_tab = if st.zoomed_tab == Some(3) { None } else { Some(3) },
+        KeyCode::Char('/') => st.begin_search(),
+        KeyCode::Esc if st.search_filter_active() => st.clear_search(db)?,
+        KeyCode::Char('f') => {
+            st.cycle_scope();
+            st.reset_filtered_panes();
+            st.refresh(db)?;
+        }
+        KeyCode::Char('v') => {
+            st.cycle_vetting_filter();
+            st.reset_filtered_panes();
+            st.refresh(db)?;
+        }
+        KeyCode::Tab => st.cycle_focus(false),
+        KeyCode::BackTab => st.cycle_focus(true),
+        KeyCode::Char('j') | KeyCode::Down => st.move_down(db)?,
+        KeyCode::Char('k') | KeyCode::Up => st.move_up(db)?,
+        KeyCode::PageDown => st.page_down(db)?,
+        KeyCode::PageUp => st.page_up(db)?,
+        KeyCode::Home => st.move_home(db)?,
+        KeyCode::End => st.move_end(db)?,
+        KeyCode::Char(' ') | KeyCode::Enter => {
+            st.quarantine_expanded = !st.quarantine_expanded;
+        }
+        KeyCode::Char('s') => {
+            st.give_back_enabled = !st.give_back_enabled;
+            let _ = db.upsert_seed_rule(&SeedRule {
+                id: "give-back-endangered".into(),
+                name: "Give-Back Endangered Swarms (<5 seeds)".into(),
+                rare_seed_threshold: 5,
+                max_ratio: 3.0,
+                nvme_quota_gb: 500,
+                enabled: st.give_back_enabled,
+            });
+            st.status_msg = format!(
+                "Give-Back Seeding set to {}",
+                if st.give_back_enabled { "ON" } else { "OFF" }
+            );
+        }
+        KeyCode::Char('y') => {
+            if let Some(q) = st.queue.get(st.selected_queue)
+                && !q.terms_gated
+            {
+                let _ = db.set_queue_status(&q.req_id, "approved");
+                st.refresh(db)?;
+            }
+        }
+        KeyCode::Char('n') => {
+            if let Some(q) = st.queue.get(st.selected_queue) {
+                let _ = db.set_queue_status(&q.req_id, "rejected");
+                st.refresh(db)?;
+            }
+        }
+        _ => {}
+    }
+    Ok(true)
 }
 
 pub fn draw_dashboard(f: &mut Frame, st: &mut TuiState) {
@@ -371,10 +521,12 @@ pub fn draw_dashboard(f: &mut Frame, st: &mut TuiState) {
         .direction(Direction::Vertical)
         .constraints([
             Constraint::Length(3),
+            Constraint::Length(if st.search_strip_visible() { 3 } else { 0 }),
             Constraint::Min(10),
             Constraint::Length(2),
         ])
         .split(f.area());
+    let (strip_area, body_area, footer_area) = (outer[1], outer[2], outer[3]);
 
     let mode_label = match st.zoomed_tab {
         None => "MULTI-PANE DASHBOARD",
@@ -392,21 +544,20 @@ pub fn draw_dashboard(f: &mut Frame, st: &mut TuiState) {
         Span::styled(" OMOG ", Style::default().fg(accent).add_modifier(Modifier::BOLD)),
         Span::raw(format!(" {mode_label} | scope:{} | filter:{} ", st.scope_filter, st.vetting_filter)),
         vet_badge,
-        if st.search_mode {
-            Span::styled(format!(" /{}", st.search_query), Style::default().fg(accent))
-        } else {
-            Span::raw("")
-        },
     ]))
     .block(Block::default().borders(Borders::ALL).border_style(Style::default().fg(accent)));
     f.render_widget(header, outer[0]);
+
+    if st.search_strip_visible() {
+        render_search_strip(f, strip_area, st);
+    }
 
     match st.zoomed_tab {
         None => {
             let cols = Layout::default()
                 .direction(Direction::Horizontal)
                 .constraints([Constraint::Percentage(52), Constraint::Percentage(48)])
-                .split(outer[1]);
+                .split(body_area);
             let left = Layout::default()
                 .direction(Direction::Vertical)
                 .constraints([Constraint::Percentage(56), Constraint::Percentage(44)])
@@ -430,14 +581,14 @@ pub fn draw_dashboard(f: &mut Frame, st: &mut TuiState) {
             render_library_pane(f, right[2], st, accent, fg, warn);
             render_storage_and_quarantine_pane(f, right[3], st, accent, ok, warn, danger);
         }
-        Some(0) => render_drops_pane(f, outer[1], st, accent, fg, warn),
-        Some(1) => render_inspect_pane(f, outer[1], st, accent, fg, warn),
-        Some(2) => render_swarm_pane(f, outer[1], st, accent, fg, danger, warn),
+        Some(0) => render_drops_pane(f, body_area, st, accent, fg, warn),
+        Some(1) => render_inspect_pane(f, body_area, st, accent, fg, warn),
+        Some(2) => render_swarm_pane(f, body_area, st, accent, fg, danger, warn),
         _ => {
             let cols = Layout::default()
                 .direction(Direction::Horizontal)
                 .constraints([Constraint::Percentage(50), Constraint::Percentage(50)])
-                .split(outer[1]);
+                .split(body_area);
             render_queue_pane(f, cols[0], st, accent, fg, warn);
             render_library_pane(f, cols[1], st, accent, fg, warn);
         }
@@ -448,7 +599,44 @@ pub fn draw_dashboard(f: &mut Frame, st: &mut TuiState) {
         Style::default().fg(fg),
     )))
     .wrap(Wrap { trim: true });
-    f.render_widget(footer, outer[2]);
+    f.render_widget(footer, footer_area);
+}
+
+/// High-contrast strip directly under the header: live search bar while typing,
+/// or the kept-filter pill after Enter. Inverted accent colours so it cannot be missed.
+fn render_search_strip(f: &mut Frame, area: Rect, st: &TuiState) {
+    let accent = ThemePalette::color_rgb(&st.palette.accent);
+    let bg = ThemePalette::color_rgb(&st.palette.background);
+    let yellow = ThemePalette::color_rgb(&st.palette.yellow);
+    let inverted = Style::default().fg(bg).bg(accent).add_modifier(Modifier::BOLD);
+    let count_style = if st.search_filter_active() && st.drops.is_empty() {
+        Style::default().fg(bg).bg(yellow).add_modifier(Modifier::BOLD)
+    } else {
+        inverted
+    };
+    let q = st.search_query.trim();
+    let line = if st.search_mode {
+        Line::from(vec![
+            Span::styled(format!(" / Search: {}█ ", st.search_query), inverted),
+            Span::styled(format!("  [ {} ]  ", st.search_match_label()), count_style),
+            Span::styled("  Enter: keep · Esc: clear · Ctrl+U: clear text ", inverted),
+        ])
+    } else {
+        Line::from(vec![
+            Span::styled(format!(" ★ filter: \"{q}\" "), inverted),
+            Span::styled(format!("  · {} · ", st.search_match_label()), count_style),
+            Span::styled("  Esc: clear filter · /: edit search ", inverted),
+        ])
+    };
+    let title = if st.search_mode { " SEARCH " } else { " FILTER ACTIVE " };
+    let para = Paragraph::new(line).style(inverted).block(
+        Block::default()
+            .title(Span::styled(title, Style::default().fg(accent).add_modifier(Modifier::BOLD)))
+            .borders(Borders::ALL)
+            .border_type(BorderType::Thick)
+            .border_style(Style::default().fg(accent).add_modifier(Modifier::BOLD)),
+    );
+    f.render_widget(para, area);
 }
 
 /// Border + title styling: the active pane gets a bold accent border and a "▶" marker.
@@ -529,7 +717,34 @@ fn render_drops_pane(
             .style(style)
         })
         .collect();
-    let block = pane_block(st, Pane::Drops, format!("1 Drops ({})", st.drops.len()), accent, fg);
+    let filtering = st.search_filter_active();
+    let title = if filtering {
+        format!("1 Drops ({} · search \"{}\")", st.search_match_label(), st.search_query.trim())
+    } else {
+        format!("1 Drops ({})", st.drops.len())
+    };
+    let block = pane_block(st, Pane::Drops, title, accent, fg);
+    if filtering && st.drops.is_empty() {
+        // Clear, centered, high-contrast empty state.
+        let inner = block.inner(area);
+        f.render_widget(block, area);
+        st.drops_state.select(None);
+        *st.drops_state.offset_mut() = 0;
+        let msg = format!("No matches for \"{}\" — press Esc to clear", st.search_query.trim());
+        let hint = "Backspace: edit search · Ctrl+U: clear text";
+        let lines = vec![
+            Line::from(Span::styled(
+                format!(" {msg} "),
+                Style::default().fg(warn).add_modifier(Modifier::BOLD | Modifier::REVERSED),
+            )),
+            Line::from(Span::styled(hint, Style::default().fg(fg).add_modifier(Modifier::BOLD))),
+        ];
+        let h = 2.min(inner.height);
+        let y = inner.y + inner.height.saturating_sub(h) / 2;
+        let mid = Rect { x: inner.x, y, width: inner.width, height: h };
+        f.render_widget(Paragraph::new(lines).alignment(Alignment::Center), mid);
+        return;
+    }
     render_pane_table(
         f,
         area,
@@ -850,91 +1065,9 @@ pub fn run_tui(cfg: &OmogConfig, db: &Database) -> Result<()> {
             if event::poll(Duration::from_millis(200))?
                 && let Event::Key(key) = event::read()?
                 && key.kind == KeyEventKind::Press
+                && !handle_key(&mut st, db, key.code, key.modifiers)?
             {
-                if st.search_mode {
-                    match key.code {
-                        KeyCode::Esc | KeyCode::Enter => {
-                            st.search_mode = false;
-                            st.refresh(db)?;
-                        }
-                        KeyCode::Backspace => {
-                            st.search_query.pop();
-                            st.reset_filtered_panes();
-                            st.refresh(db)?;
-                        }
-                        KeyCode::Char(c) => {
-                            st.search_query.push(c);
-                            st.reset_filtered_panes();
-                            st.refresh(db)?;
-                        }
-                        _ => {}
-                    }
-                    continue;
-                }
-                match key.code {
-                    KeyCode::Char('q') => break,
-                    KeyCode::Char('0') => st.zoomed_tab = None,
-                    KeyCode::Char('1') => st.zoomed_tab = if st.zoomed_tab == Some(0) { None } else { Some(0) },
-                    KeyCode::Char('2') => st.zoomed_tab = if st.zoomed_tab == Some(1) { None } else { Some(1) },
-                    KeyCode::Char('3') => st.zoomed_tab = if st.zoomed_tab == Some(2) { None } else { Some(2) },
-                    KeyCode::Char('4') => st.zoomed_tab = if st.zoomed_tab == Some(3) { None } else { Some(3) },
-                    KeyCode::Char('/') => {
-                        st.search_mode = true;
-                        st.search_query.clear();
-                        st.reset_filtered_panes();
-                    }
-                    KeyCode::Char('f') => {
-                        st.cycle_scope();
-                        st.reset_filtered_panes();
-                        st.refresh(db)?;
-                    }
-                    KeyCode::Char('v') => {
-                        st.cycle_vetting_filter();
-                        st.reset_filtered_panes();
-                        st.refresh(db)?;
-                    }
-                    KeyCode::Tab => st.cycle_focus(false),
-                    KeyCode::BackTab => st.cycle_focus(true),
-                    KeyCode::Char('j') | KeyCode::Down => st.move_down(db)?,
-                    KeyCode::Char('k') | KeyCode::Up => st.move_up(db)?,
-                    KeyCode::PageDown => st.page_down(db)?,
-                    KeyCode::PageUp => st.page_up(db)?,
-                    KeyCode::Home => st.move_home(db)?,
-                    KeyCode::End => st.move_end(db)?,
-                    KeyCode::Char(' ') | KeyCode::Enter => {
-                        st.quarantine_expanded = !st.quarantine_expanded;
-                    }
-                    KeyCode::Char('s') => {
-                        st.give_back_enabled = !st.give_back_enabled;
-                        let _ = db.upsert_seed_rule(&SeedRule {
-                            id: "give-back-endangered".into(),
-                            name: "Give-Back Endangered Swarms (<5 seeds)".into(),
-                            rare_seed_threshold: 5,
-                            max_ratio: 3.0,
-                            nvme_quota_gb: 500,
-                            enabled: st.give_back_enabled,
-                        });
-                        st.status_msg = format!(
-                            "Give-Back Seeding set to {}",
-                            if st.give_back_enabled { "ON" } else { "OFF" }
-                        );
-                    }
-                    KeyCode::Char('y') => {
-                        if let Some(q) = st.queue.get(st.selected_queue)
-                            && !q.terms_gated
-                        {
-                            let _ = db.set_queue_status(&q.req_id, "approved");
-                            st.refresh(db)?;
-                        }
-                    }
-                    KeyCode::Char('n') => {
-                        if let Some(q) = st.queue.get(st.selected_queue) {
-                            let _ = db.set_queue_status(&q.req_id, "rejected");
-                            st.refresh(db)?;
-                        }
-                    }
-                    _ => {}
-                }
+                break;
             }
         }
         Ok(())
@@ -1529,5 +1662,180 @@ mod tests {
         assert_eq!(st.active_pane(), Pane::Library);
         st.zoomed_tab = Some(2);
         assert_eq!(st.active_pane(), Pane::Swarm);
+    }
+
+    // ---- Slash search (/) ------------------------------------------------
+
+    fn press(st: &mut TuiState, db: &Database, code: KeyCode) {
+        assert!(handle_key(st, db, code, KeyModifiers::NONE).unwrap());
+    }
+
+    fn type_text(st: &mut TuiState, db: &Database, text: &str) {
+        for c in text.chars() {
+            press(st, db, KeyCode::Char(c));
+        }
+    }
+
+    /// Seeded DB (N = 24 models) plus one extra "unsloth" item that sorts last.
+    fn search_db() -> Database {
+        let db = seeded_db(N);
+        let mut u = catalog_item(N);
+        u.id = "unsloth-qwen3-32b-gguf".into();
+        u.slug = "unsloth-qwen3-32b-gguf".into();
+        u.org = "unsloth".into();
+        u.name = "Qwen3-32B-GGUF".into();
+        u.repo_id = "unsloth/Qwen3-32B-GGUF".into();
+        u.release_ts = "2025-01-01T00:00:00Z".into();
+        db.upsert_catalog_item(&u).unwrap();
+        db
+    }
+
+    const TOTAL: usize = N + 1;
+
+    #[test]
+    fn slash_search_shows_bar_live_filters_and_counts_matches() {
+        let db = search_db();
+        let mut st = loaded(&db);
+        let mut term = terminal_for(None);
+        assert_eq!(st.drops.len(), TOTAL);
+        let screen = draw(&mut term, &mut st);
+        assert!(!screen.contains("/ Search:"), "no search bar before /\n{screen}");
+
+        // Move away from Drops first: / must bring focus back to Drops.
+        st.focused_pane = Pane::Swarm;
+        st.move_end(&db).unwrap();
+        press(&mut st, &db, KeyCode::Char('/'));
+        assert!(st.search_mode);
+        assert_eq!(st.focused_pane, Pane::Drops);
+        let screen = draw(&mut term, &mut st);
+        assert!(screen.contains("/ Search:"), "{screen}");
+        assert!(screen.contains(&format!("[ {TOTAL} / {TOTAL} matches ]")), "{screen}");
+        assert!(screen.contains("Enter: keep · Esc: clear"), "{screen}");
+
+        type_text(&mut st, &db, "unsloth");
+        assert_eq!(st.drops.len(), 1);
+        assert_eq!(st.selected_drop, 0);
+        assert_eq!(st.drops_state.offset(), 0);
+        assert_eq!(st.inspected.as_ref().map(|v| v.item.org.as_str()), Some("unsloth"));
+        let screen = draw(&mut term, &mut st);
+        assert!(screen.contains("/ Search: unsloth"), "{screen}");
+        assert!(screen.contains(&format!("[ 1 / {TOTAL} matches ]")), "search bar count\n{screen}");
+        assert!(screen.contains(&format!("1 / {TOTAL} matches")), "{screen}");
+        assert!(screen.contains("unsloth/Qwen3-32B-GGUF"), "match visible\n{screen}");
+        assert!(!screen.contains("org/model-00"), "non-matches filtered out\n{screen}");
+        assert!(screen.contains("unsloth/Qwen3-32B-GGUF (") || screen.contains("unsloth / Qwen3-32B-GGUF"), "inspect synced\n{screen}");
+
+        // Case-insensitive, and matches slug/id as well as org/name.
+        press(&mut st, &db, KeyCode::Backspace);
+        type_text(&mut st, &db, "x");
+        assert_eq!(st.search_query, "unslotx");
+        assert!(st.drops.is_empty());
+        handle_key(&mut st, &db, KeyCode::Char('u'), KeyModifiers::CONTROL).unwrap();
+        assert_eq!(st.search_query, "");
+        assert_eq!(st.drops.len(), TOTAL);
+        type_text(&mut st, &db, "UNSLOTH-QWEN3");
+        assert_eq!(st.drops.len(), 1, "slug/id match, case-insensitive");
+    }
+
+    #[test]
+    fn slash_search_zero_matches_shows_count_and_empty_state() {
+        let db = search_db();
+        let mut st = loaded(&db);
+        let mut term = terminal_for(None);
+        press(&mut st, &db, KeyCode::Char('/'));
+        type_text(&mut st, &db, "zzzz-no-match");
+        assert!(st.drops.is_empty());
+        assert!(st.inspected.is_none());
+        let screen = draw(&mut term, &mut st);
+        assert!(screen.contains(&format!("[ 0 / {TOTAL} matches ]")), "{screen}");
+        assert!(screen.contains("No matches for \"zzzz-no-match\" — press Esc to clear"), "{screen}");
+
+        // Esc leaves search and restores the full list.
+        press(&mut st, &db, KeyCode::Esc);
+        assert!(!st.search_mode);
+        assert_eq!(st.drops.len(), TOTAL);
+        let screen = draw(&mut term, &mut st);
+        assert!(!screen.contains("No matches"), "{screen}");
+        assert!(screen.contains("org/model-00"), "{screen}");
+    }
+
+    #[test]
+    fn enter_keeps_filter_pill_visible_and_esc_clears_it() {
+        let db = search_db();
+        // Add a second unsloth item so arrow navigation inside the kept filter is meaningful.
+        let mut u2 = catalog_item(N + 1);
+        u2.id = "unsloth-qwen4".into();
+        u2.slug = "unsloth-qwen4".into();
+        u2.org = "unsloth".into();
+        u2.name = "Qwen4-35B-GGUF".into();
+        u2.repo_id = "unsloth/Qwen4-35B-GGUF".into();
+        u2.release_ts = "2025-01-02T00:00:00Z".into();
+        db.upsert_catalog_item(&u2).unwrap();
+        let total = TOTAL + 1;
+
+        let mut st = loaded(&db);
+        let mut term = terminal_for(None);
+        press(&mut st, &db, KeyCode::Char('/'));
+        type_text(&mut st, &db, "unsloth");
+        press(&mut st, &db, KeyCode::Enter);
+        assert!(!st.search_mode);
+        assert_eq!(st.search_query, "unsloth");
+        assert_eq!(st.drops.len(), 2);
+        let screen = draw(&mut term, &mut st);
+        assert!(screen.contains("filter: \"unsloth\""), "{screen}");
+        assert!(screen.contains(&format!("2 / {total} matches")), "{screen}");
+        assert!(screen.contains("Esc: clear filter"), "{screen}");
+        assert!(!screen.contains("/ Search:"), "{screen}");
+
+        // Normal navigation works while the filter is kept.
+        assert_eq!(st.selected_drop, 0);
+        press(&mut st, &db, KeyCode::Down);
+        assert_eq!(st.selected_drop, 1);
+        press(&mut st, &db, KeyCode::Char('j'));
+        assert_eq!(st.selected_drop, 1, "clamped at end of filtered list");
+        press(&mut st, &db, KeyCode::Char('k'));
+        assert_eq!(st.selected_drop, 0);
+        press(&mut st, &db, KeyCode::Tab);
+        assert_eq!(st.focused_pane, Pane::Inspect);
+        press(&mut st, &db, KeyCode::Char(' '));
+        assert_eq!(st.drops.len(), 2, "filter still applied");
+        let screen = draw(&mut term, &mut st);
+        assert!(screen.contains("filter: \"unsloth\""), "pill persists\n{screen}");
+        assert!(!screen.contains("org/model-00"), "{screen}");
+
+        // Esc in normal mode clears the kept filter and restores the full list.
+        press(&mut st, &db, KeyCode::Esc);
+        assert!(st.search_query.is_empty());
+        assert_eq!(st.drops.len(), total);
+        assert_eq!(st.selected_drop, 0);
+        assert_eq!(st.drops_state.offset(), 0);
+        let screen = draw(&mut term, &mut st);
+        assert!(!screen.contains("★ filter:"), "{screen}");
+        assert!(screen.contains("org/model-00"), "{screen}");
+    }
+
+    #[test]
+    fn slash_while_zoomed_elsewhere_brings_drops_into_view() {
+        let db = search_db();
+        for tab in [Some(1usize), Some(2), Some(3)] {
+            let mut st = loaded(&db);
+            st.zoomed_tab = tab;
+            let mut term = terminal_for(None);
+            let screen = draw(&mut term, &mut st);
+            assert!(!screen.contains("Drops ("), "tab {tab:?}: Drops hidden before /\n{screen}");
+            press(&mut st, &db, KeyCode::Char('/'));
+            assert_eq!(st.zoomed_tab, None, "tab {tab:?}");
+            assert_eq!(st.focused_pane, Pane::Drops);
+            type_text(&mut st, &db, "unsloth");
+            let screen = draw(&mut term, &mut st);
+            assert!(screen.contains("Drops ("), "tab {tab:?}: Drops visible\n{screen}");
+            assert!(screen.contains("/ Search: unsloth"), "{screen}");
+            assert!(screen.contains("unsloth/Qwen3-32B-GGUF"), "{screen}");
+        }
+        // Zoomed on Drops itself stays zoomed on Drops.
+        let mut st = loaded(&db);
+        st.zoomed_tab = Some(0);
+        press(&mut st, &db, KeyCode::Char('/'));
+        assert_eq!(st.zoomed_tab, Some(0));
     }
 }

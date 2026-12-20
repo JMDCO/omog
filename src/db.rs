@@ -558,9 +558,9 @@ impl Database {
         if let Some(q) = query
             && !q.trim().is_empty()
         {
-            sql.push_str(" AND (lower(name) LIKE ? OR lower(org) LIKE ? OR lower(summary) LIKE ? OR lower(tags_json) LIKE ? OR lower(category) LIKE ?)");
+            sql.push_str(" AND (lower(name) LIKE ? OR lower(org) LIKE ? OR lower(summary) LIKE ? OR lower(tags_json) LIKE ? OR lower(category) LIKE ? OR lower(slug) LIKE ? OR lower(id) LIKE ? OR lower(repo_id) LIKE ?)");
             let pat = format!("%{}%", q.trim().to_ascii_lowercase());
-            for _ in 0..5 {
+            for _ in 0..8 {
                 bind_vals.push(pat.clone());
             }
         }
