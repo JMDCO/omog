@@ -1,0 +1,15 @@
+pub mod adapters;
+pub mod cli;
+pub mod config;
+pub mod daemon;
+pub mod db;
+pub mod doctor;
+pub mod engine;
+pub mod error;
+pub mod mcp;
+pub mod promote;
+pub mod quant;
+pub mod theme;
+pub mod tui;
+pub mod verify;
+pub mod web;
