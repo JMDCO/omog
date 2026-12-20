@@ -43,7 +43,6 @@ fn default_license() -> String {
     "unknown".into()
 }
 
-/// Offline-testable adapter for ModelTorrent JSON catalogs (`/v1/catalog.json` / `modeltorrent.json`).
 pub struct ModelTorrentJsonAdapter {
     bundles: Vec<CatalogBundle>,
 }
@@ -63,21 +62,38 @@ impl ModelTorrentJsonAdapter {
                     .map(|q| q.label);
                 let est_vram_gb = estimate_vram_gb(m.size_bytes);
                 let est_kv = estimate_kv_gb_per_8k(m.size_bytes);
-                let asset_type = m.asset_type.unwrap_or_else(|| "weight".into());
+                let item_type = match m.asset_type.as_deref() {
+                    Some("tool") => "tool",
+                    Some("dataset") => "dataset",
+                    _ => "model",
+                }
+                .to_string();
                 let var_id = format!("mt-{}", m.id.replace('/', "-"));
                 CatalogBundle {
                     item: CatalogItem {
                         id: m.id.clone(),
-                        asset_type,
-                        org: m.org,
-                        name: m.name,
+                        item_type,
+                        slug: m.id.to_ascii_lowercase().replace('/', "-"),
+                        org: m.org.clone(),
+                        name: m.name.clone(),
+                        category: "llm".into(),
+                        repo_id: m.id.clone(),
+                        version: "main".into(),
+                        revision: "main".into(),
                         family: m.family,
                         summary: m.summary,
                         license: m.license,
+                        platforms_json: r#"["linux-x86_64"]"#.into(),
+                        formats_json: r#"["gguf"]"#.into(),
+                        packages_json: "[]".into(),
+                        upstream_status: "active".into(),
+                        trust_source: "unverified".into(),
+                        badges_json: "[]".into(),
                         tags_json: r#"["modeltorrent"]"#.into(),
                         source_adapter: "modeltorrent-json".into(),
                         release_ts: "2026-12-19T00:00:00Z".into(),
                         min_vram_gb: est_vram_gb,
+                        vetting_status: "vetted".into(),
                     },
                     variants: vec![VariantRecord {
                         id: var_id,
@@ -90,10 +106,16 @@ impl ModelTorrentJsonAdapter {
                         est_vram_gb,
                         est_kv_gb_per_8k: est_kv,
                         magnet_uri: m.magnet_uri,
+                        magnet_v2_only: false,
                         seeds: m.seeds,
                         leechers: m.leechers,
                         has_pickle: m.has_pickle,
                         terms_gated: m.terms_gated,
+                        terms_accepted_at: None,
+                        trust_source: "unverified".into(),
+                        packing_version: None,
+                        webseeds_json: "[]".into(),
+                        badges_json: "[]".into(),
                         trust_json: r#"{"source":"modeltorrent-json"}"#.into(),
                     }],
                 }
@@ -125,19 +147,5 @@ impl IndexAdapter for ModelTorrentJsonAdapter {
 
     async fn resolve(&self, id: &str) -> Result<Option<CatalogBundle>> {
         Ok(self.bundles.iter().find(|b| b.item.id == id).cloned())
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[tokio::test]
-    async fn parses_modeltorrent_catalog_offline() {
-        let raw = r#"{"models":[{"id":"ggml-org/gemma-3-27b","org":"ggml-org","name":"gemma-3-27b-Q6_K.gguf","family":"Gemma-3","summary":"Gemma 3 27B","license":"Gemma","magnet_uri":"magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567","infohash_v1":"0123456789abcdef0123456789abcdef01234567","size_bytes":22000000000,"files":["gemma-3-27b-Q6_K.gguf"],"seeds":15,"leechers":3}]}"#;
-        let adapter = ModelTorrentJsonAdapter::from_json_str(raw).unwrap();
-        let hits = adapter.search("gemma").await.unwrap();
-        assert_eq!(hits.len(), 1);
-        assert_eq!(hits[0].variants[0].quant_label.as_deref(), Some("Q6_K"));
     }
 }

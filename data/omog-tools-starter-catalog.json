@@ -1,0 +1,1004 @@
+{
+  "schema": "omog_tools_catalog_v1",
+  "generated_by": "Mimir · Master Researcher",
+  "verified_live": "Sun Dec 20, 2026, late morning CT",
+  "sources": [
+    "https://api.github.com/repos/<owner>/<repo>",
+    "/releases, /releases/latest, /tags, /git/ref/tags, /attestations/sha256:<digest>",
+    "https://pypi.org/pypi/<name>/json",
+    "https://aur.archlinux.org/rpc/v5/",
+    "https://archlinux.org/packages/search/json/"
+  ],
+  "scope": "Research only. No binaries or weights downloaded; only API JSON, README text, and HTTP headers (HEAD / 1-byte range) were fetched.",
+  "tools": [
+    {
+      "slug": "unsloth",
+      "name": "Unsloth",
+      "category": "training-uncensoring",
+      "summary": "Desktop app and Python library to run, fine-tune and RL-train LLMs and diffusion models locally with low memory use.",
+      "repo": "unslothai/unsloth",
+      "repo_url": "https://github.com/unslothai/unsloth",
+      "license": "Apache-2.0",
+      "latest_release": {
+        "tag": "v0.1.939-beta",
+        "published_at_utc": "2026-12-19T09:13:39Z",
+        "published_ct": "2026-12-19 03:13 CT",
+        "channel": "github_releases",
+        "prerelease": false,
+        "note": "Release tags are desktop-app versions (v0.1.x-beta). The Python package on PyPI uses a date version: unsloth 2026.12.13 (uploaded 2026-12-19)."
+      },
+      "release_assets": {
+        "kind": [
+          "desktop installers (.deb, AppImage, .dmg, .exe)",
+          "latest.json (Tauri updater manifest with per-platform signatures)",
+          "PyPI wheel (unsloth)",
+          "auto source tarball"
+        ],
+        "selected": [
+          {
+            "name": "latest.json",
+            "size_bytes": 7600,
+            "sha256": "fc0d457fe7fdbfdbb122f050cc41db8fff96aca218721e074d25d8992ef18ff1",
+            "url": "https://github.com/unslothai/unsloth/releases/download/v0.1.939-beta/latest.json"
+          },
+          {
+            "name": "Unsloth-Desktop-ARM64.app.tar.gz",
+            "size_bytes": 24554023,
+            "sha256": "00154c3d3269018730a0cb8c92bd99738c58bb0876fb9e6a25cada9321afce93",
+            "url": "https://github.com/unslothai/unsloth/releases/download/v0.1.939-beta/Unsloth-Desktop-ARM64.app.tar.gz"
+          },
+          {
+            "name": "Unsloth-Desktop-Linux.AppImage",
+            "size_bytes": 180574712,
+            "sha256": "711eb0942509c66665d9c2c7b7936bd70ead3f9b8187cdf8c40b6f1ca968fd28",
+            "url": "https://github.com/unslothai/unsloth/releases/download/v0.1.939-beta/Unsloth-Desktop-Linux.AppImage"
+          },
+          {
+            "name": "Unsloth-Desktop-MacOS.dmg",
+            "size_bytes": 24774165,
+            "sha256": "c25e41c0cc0cfd67724f1734c0c5ea9410fcfa4e9dafee9e4d653e2f4851e42c",
+            "url": "https://github.com/unslothai/unsloth/releases/download/v0.1.939-beta/Unsloth-Desktop-MacOS.dmg"
+          },
+          {
+            "name": "Unsloth-Desktop-Ubuntu-ARM64.deb",
+            "size_bytes": 26197746,
+            "sha256": "8a6f1022367070113774b3473a2b7401ec6b6feaa970644991c5fdfd0d51eb40",
+            "url": "https://github.com/unslothai/unsloth/releases/download/v0.1.939-beta/Unsloth-Desktop-Ubuntu-ARM64.deb"
+          },
+          {
+            "name": "Unsloth-Desktop-Ubuntu.deb",
+            "size_bytes": 26456122,
+            "sha256": "e1318ef3ac5ff5ad9ebc67ae16d188db4ebd47e9abc23db357b618664452c39f",
+            "url": "https://github.com/unslothai/unsloth/releases/download/v0.1.939-beta/Unsloth-Desktop-Ubuntu.deb"
+          },
+          {
+            "name": "Unsloth-Desktop-Windows-ARM64.exe",
+            "size_bytes": 23821048,
+            "sha256": "357a07cdf2758ff6f91eb367d931caa25b3dc88cd6273b424c8d03ddc128dc5b",
+            "url": "https://github.com/unslothai/unsloth/releases/download/v0.1.939-beta/Unsloth-Desktop-Windows-ARM64.exe"
+          },
+          {
+            "name": "Unsloth-Desktop-Windows-x64.exe",
+            "size_bytes": 24496336,
+            "sha256": "56778dba35094cc4e46052c246c491531e1a788a82455239cbbadc35d21b8cd5",
+            "url": "https://github.com/unslothai/unsloth/releases/download/v0.1.939-beta/Unsloth-Desktop-Windows-x64.exe"
+          },
+          {
+            "name": "Unsloth-Desktop-Windows.exe",
+            "size_bytes": 48479592,
+            "sha256": "a7a847f579c8694ae415d80de2401fe39b8bed00f3b3438a842c44fb1e1380c2",
+            "url": "https://github.com/unslothai/unsloth/releases/download/v0.1.939-beta/Unsloth-Desktop-Windows.exe"
+          }
+        ],
+        "sha256": "GitHub asset digest field present",
+        "signatures": "latest.json carries Tauri (minisign-format) signatures per platform",
+        "attestations": "No GitHub artifact attestations found (attestations endpoint returned 404)",
+        "upstream_torrent": false
+      },
+      "platforms": [
+        "linux-x86_64",
+        "linux-arm64",
+        "macos-arm64",
+        "windows",
+        "python"
+      ],
+      "aur_packages": [
+        {
+          "name": "unsloth-bin",
+          "version": "0.1.939.beta-1",
+          "repo": "AUR"
+        },
+        {
+          "name": "unsloth",
+          "version": "0.1.939.beta-1",
+          "repo": "AUR"
+        },
+        {
+          "name": "unsloth-git",
+          "version": "0.1.939.beta.r45.g525cbaa-1",
+          "repo": "AUR"
+        },
+        {
+          "name": "python-unsloth",
+          "version": "2026.12.13-1",
+          "repo": "AUR"
+        }
+      ],
+      "homelab_fit": "Runs on Linux and macOS; README lists NVIDIA, AMD, Intel GPUs and Vulkan. Strix Halo ROCm training not tested here.",
+      "seeding_strategy": "Mirror Unsloth-Desktop-Ubuntu.deb / .AppImage and the macOS dmg, verify against GitHub digest, build deterministic v1 torrent; store /mnt/Expansion/AI-Tools/training-uncensoring/unsloth/<version>/. GitHub release URL returns 302 to a signed release-assets.githubusercontent.com URL that expires in about 1 hour; CDN supports byte ranges (206). Usable as ws= only if the client follows redirects; omog's own seed is the reliable web seed.",
+      "include_in_starter": true,
+      "storage_path_template": "/mnt/Expansion/AI-Tools/training-uncensoring/unsloth/<version>/"
+    },
+    {
+      "slug": "oathburn",
+      "name": "Oathburn (maintained Heretic fork)",
+      "category": "training-uncensoring",
+      "summary": "Automatic abliteration / refusal removal for open-weight LLMs without training; maintained fork of Heretic.",
+      "repo": "Oathbreaker-AI/oathburn",
+      "repo_url": "https://github.com/Oathbreaker-AI/oathburn",
+      "license": "AGPL-3.0",
+      "latest_release": {
+        "tag": "v2.2.0rc2",
+        "published_at_utc": "2026-11-29T05:58:46Z",
+        "published_ct": "2026-11-28 23:58 CT",
+        "channel": "github_releases (prerelease only)",
+        "prerelease": true,
+        "note": "/releases/latest returns 404 because both releases are prereleases. PyPI oathburn 2.2.0rc2. Heretic itself (p-e-w/heretic) was archived by its author on 2026-11-28; last release v2.1.0 (2026-11-08)."
+      },
+      "release_assets": {
+        "kind": [
+          "release notes only (0 assets)",
+          "PyPI wheel + sdist",
+          "auto source tarball"
+        ],
+        "selected": [],
+        "sha256": "PyPI publishes digests per file (not fetched)",
+        "signatures": "none found",
+        "attestations": "n/a (no assets)",
+        "upstream_torrent": false
+      },
+      "platforms": [
+        "python",
+        "source"
+      ],
+      "aur_packages": [],
+      "homelab_fit": "Python; GPU backend for Strix Halo not verified.",
+      "upstream_status": "active fork; predecessor p-e-w/heretic archived 2026-11-28",
+      "seeding_strategy": "Snapshot the source tarball for tag v2.2.0rc2 (codeload) or PyPI sdist, record SHA-256 ourselves, deterministic v1 torrent; /mnt/Expansion/AI-Tools/training-uncensoring/oathburn/<version>/.",
+      "include_in_starter": true,
+      "storage_path_template": "/mnt/Expansion/AI-Tools/training-uncensoring/oathburn/<version>/"
+    },
+    {
+      "slug": "heretic",
+      "name": "Heretic (archived)",
+      "category": "training-uncensoring",
+      "summary": "Original training-free abliteration tool; archived read-only by its author on Nov 28, 2026.",
+      "repo": "p-e-w/heretic",
+      "repo_url": "https://github.com/p-e-w/heretic",
+      "license": "AGPL-3.0",
+      "latest_release": {
+        "tag": "v2.1.0",
+        "published_at_utc": "2026-11-08T07:14:03Z",
+        "published_ct": "2026-11-08 01:14 CT",
+        "channel": "github_releases",
+        "prerelease": false
+      },
+      "release_assets": {
+        "kind": [
+          "heretic-2.1.0.zip",
+          "heretic-2.1.0.zip.sigstore.json (sigstore bundle)"
+        ],
+        "selected": [
+          {
+            "name": "heretic-2.1.0.zip",
+            "size_bytes": 471476,
+            "sha256": "419def399af74e88f5c1e3e6eb15972bf02fb5d715fdaa6a2af9c7bc21989be3",
+            "url": "https://github.com/p-e-w/heretic/releases/download/v2.1.0/heretic-2.1.0.zip"
+          },
+          {
+            "name": "heretic-2.1.0.zip.sigstore.json",
+            "size_bytes": 6795,
+            "sha256": "789955ca95a30cb2ffbcfd219a8ec98a75f9655e0ecd563efae708155c22a4ad",
+            "url": "https://github.com/p-e-w/heretic/releases/download/v2.1.0/heretic-2.1.0.zip.sigstore.json"
+          }
+        ],
+        "sha256": "GitHub asset digest field present",
+        "signatures": "sigstore bundle asset",
+        "attestations": "No GitHub artifact attestations found (attestations endpoint returned 404)",
+        "upstream_torrent": false
+      },
+      "platforms": [
+        "python",
+        "source"
+      ],
+      "aur_packages": [],
+      "homelab_fit": "Archived; use Oathburn for new installs.",
+      "upstream_status": "archived",
+      "include_in_starter": false,
+      "seeding_strategy": "Optional preservation snapshot of v2.1.0 zip + sigstore bundle only.",
+      "storage_path_template": "/mnt/Expansion/AI-Tools/training-uncensoring/heretic/<version>/"
+    },
+    {
+      "slug": "axolotl",
+      "name": "Axolotl",
+      "category": "training-uncensoring",
+      "summary": "Config-driven fine-tuning framework for LLMs (SFT, LoRA, preference tuning).",
+      "repo": "axolotl-ai-cloud/axolotl",
+      "repo_url": "https://github.com/axolotl-ai-cloud/axolotl",
+      "license": "Apache-2.0",
+      "latest_release": {
+        "tag": "v0.22.0",
+        "published_at_utc": "2026-12-14T10:43:31Z",
+        "published_ct": "2026-12-14 04:43 CT",
+        "channel": "github_releases",
+        "prerelease": false
+      },
+      "release_assets": {
+        "kind": [
+          "release notes only (0 assets)",
+          "PyPI axolotl 0.22.0",
+          "auto source tarball"
+        ],
+        "selected": [],
+        "sha256": "none published by upstream on the release",
+        "signatures": "none found",
+        "attestations": "n/a",
+        "upstream_torrent": false
+      },
+      "platforms": [
+        "python",
+        "source"
+      ],
+      "aur_packages": [],
+      "homelab_fit": "Python; README lists AMD GPU support. Strix Halo not tested here.",
+      "seeding_strategy": "Snapshot source tarball of tag v0.22.0, hash it, deterministic v1 torrent; /mnt/Expansion/AI-Tools/training-uncensoring/axolotl/<version>/.",
+      "include_in_starter": true,
+      "storage_path_template": "/mnt/Expansion/AI-Tools/training-uncensoring/axolotl/<version>/"
+    },
+    {
+      "slug": "llamafactory",
+      "name": "LLaMA-Factory",
+      "category": "training-uncensoring",
+      "summary": "Unified fine-tuning toolkit for 100+ LLMs and VLMs with CLI, Web UI and multi-backend support.",
+      "repo": "hiyouga/LlamaFactory",
+      "repo_url": "https://github.com/hiyouga/LlamaFactory",
+      "license": "Apache-2.0",
+      "latest_release": {
+        "tag": "v0.9.5",
+        "published_at_utc": "2026-05-30T15:57:58Z",
+        "published_ct": "2026-05-30 09:57 CT",
+        "channel": "github_releases",
+        "prerelease": false,
+        "note": "Old URL hiyouga/LLaMA-Factory redirects (301) to hiyouga/LlamaFactory. Repo is active (pushed 2026-12-18) but the last release is from May 2026."
+      },
+      "release_assets": {
+        "kind": [
+          "release notes only (0 assets)",
+          "PyPI llamafactory 0.9.5",
+          "auto source tarball"
+        ],
+        "selected": [],
+        "sha256": "none on release",
+        "signatures": "none found",
+        "attestations": "n/a",
+        "upstream_torrent": false
+      },
+      "platforms": [
+        "python",
+        "source"
+      ],
+      "aur_packages": [],
+      "homelab_fit": "Python; README links AMD ROCm docs.",
+      "seeding_strategy": "Snapshot source tarball of tag v0.9.5, hash, deterministic v1 torrent; /mnt/Expansion/AI-Tools/training-uncensoring/llamafactory/<version>/.",
+      "include_in_starter": true,
+      "storage_path_template": "/mnt/Expansion/AI-Tools/training-uncensoring/llamafactory/<version>/"
+    },
+    {
+      "slug": "llama-cpp",
+      "name": "llama.cpp",
+      "category": "inference-engine",
+      "summary": "C/C++ inference engine for GGUF models with Vulkan, ROCm/HIP, Metal and CPU backends.",
+      "repo": "ggml-org/llama.cpp",
+      "repo_url": "https://github.com/ggml-org/llama.cpp",
+      "license": "MIT",
+      "latest_release": {
+        "tag": "v1.2.0",
+        "published_at_utc": "2026-12-16T10:52:54Z",
+        "published_ct": "2026-12-16 04:52 CT",
+        "channel": "github_releases (stable) + prerelease builds",
+        "prerelease": false,
+        "note": "/releases/latest = stable v1.2.0, which ships only nightly-tag.txt. Prebuilt binaries are on the bNNNNN build releases, all flagged prerelease; newest b13549.",
+        "latest_build": {
+          "tag": "b13549",
+          "published_at_utc": "2026-12-20T17:21:14Z",
+          "published_ct": "2026-12-20 11:21 CT",
+          "prerelease": true,
+          "asset_count": 36
+        }
+      },
+      "release_assets": {
+        "kind": [
+          "Linux x64/arm64 CPU tarballs",
+          "Linux Vulkan x64/arm64 tarballs",
+          "macOS arm64 tarball",
+          "CUDA/SYCL/OpenVINO tarballs",
+          "Windows zips incl. ROCm",
+          "auto source tarball"
+        ],
+        "selected": [
+          {
+            "name": "llama-b13549-bin-macos-arm64.tar.gz",
+            "size_bytes": 17874164,
+            "sha256": "fc2fe255f74a3651fb40bc532cb920d725104e2b8763cdfa894cd3263a1cbfc5",
+            "url": "https://github.com/ggml-org/llama.cpp/releases/download/b13549/llama-b13549-bin-macos-arm64.tar.gz"
+          },
+          {
+            "name": "llama-b13549-bin-ubuntu-arm64.tar.gz",
+            "size_bytes": 20209378,
+            "sha256": "ca8a301dacddafacb1d93dcf648c07305411e7a34b4374f246cbd9b27cfe31b1",
+            "url": "https://github.com/ggml-org/llama.cpp/releases/download/b13549/llama-b13549-bin-ubuntu-arm64.tar.gz"
+          },
+          {
+            "name": "llama-b13549-bin-ubuntu-vulkan-x64.tar.gz",
+            "size_bytes": 29470478,
+            "sha256": "2fe5acfddc219dc88c3e58cfdfc2d76171e9bcfc85801224967be9b032d9071f",
+            "url": "https://github.com/ggml-org/llama.cpp/releases/download/b13549/llama-b13549-bin-ubuntu-vulkan-x64.tar.gz"
+          },
+          {
+            "name": "llama-b13549-bin-ubuntu-x64.tar.gz",
+            "size_bytes": 24802213,
+            "sha256": "048e3f1e8403502d3086d53c08e55ecde4bbe07d3ca92f891af8829be355db97",
+            "url": "https://github.com/ggml-org/llama.cpp/releases/download/b13549/llama-b13549-bin-ubuntu-x64.tar.gz"
+          }
+        ],
+        "sha256": "GitHub asset digest field present",
+        "signatures": "tag v1.2.0 is an annotated but unsigned tag",
+        "attestations": "GitHub artifact attestations present on all 36 b13549 assets (checked via /repos/ggml-org/llama.cpp/attestations/sha256:<digest>)",
+        "upstream_torrent": false,
+        "note": "No Linux ROCm prebuilt in b13549 assets (ROCm appears only as a Windows zip). Strix Halo uses Vulkan build or a local ROCm build."
+      },
+      "platforms": [
+        "linux-x86_64",
+        "vulkan",
+        "rocm (source build)",
+        "macos-arm64",
+        "source"
+      ],
+      "aur_packages": [
+        {
+          "name": "llama-cpp",
+          "version": "1.1.1-1",
+          "repo": "Arch extra (official)"
+        },
+        {
+          "name": "llama.cpp-gfx1151",
+          "version": "b13527-1",
+          "repo": "AUR"
+        },
+        {
+          "name": "llama.cpp-vulkan-bin",
+          "version": "b13146-1",
+          "repo": "AUR"
+        },
+        {
+          "name": "llama.cpp-rocm-bin",
+          "version": "b13146-1",
+          "repo": "AUR"
+        }
+      ],
+      "homelab_fit": "Strix Halo Vulkan/ROCm (homelab already builds both).",
+      "seeding_strategy": "Mirror selected b-build assets (vulkan-x64, cpu x64, macos-arm64), verify digest + attestation, deterministic v1 torrent; /mnt/Expansion/AI-Tools/inference-engine/llama-cpp/<build>/. Track builds, not just stable tags. GitHub release URL returns 302 to a signed release-assets.githubusercontent.com URL that expires in about 1 hour; CDN supports byte ranges (206). Usable as ws= only if the client follows redirects; omog's own seed is the reliable web seed.",
+      "include_in_starter": true,
+      "storage_path_template": "/mnt/Expansion/AI-Tools/inference-engine/llama-cpp/<version>/"
+    },
+    {
+      "slug": "ollama",
+      "name": "Ollama",
+      "category": "inference-engine",
+      "summary": "Local model runner and server with a simple CLI and model library.",
+      "repo": "ollama/ollama",
+      "repo_url": "https://github.com/ollama/ollama",
+      "license": "MIT",
+      "latest_release": {
+        "tag": "v0.40.25",
+        "published_at_utc": "2026-12-19T09:09:59Z",
+        "published_ct": "2026-12-19 03:09 CT",
+        "channel": "github_releases",
+        "prerelease": false
+      },
+      "release_assets": {
+        "kind": [
+          "Linux amd64/arm64 .tar.zst",
+          "Linux amd64 ROCm .tar.zst",
+          "Linux amd64 MLX .tar.zst",
+          "macOS tgz/zip/dmg",
+          "Windows zips/exe",
+          "sha256sum.txt",
+          "install scripts"
+        ],
+        "selected": [
+          {
+            "name": "ollama-darwin.tgz",
+            "size_bytes": 195338844,
+            "sha256": "156f23311c9c6fe4c103f9f8dcbb9333856993d670991ab77205cfe23eadd988",
+            "url": "https://github.com/ollama/ollama/releases/download/v0.40.25/ollama-darwin.tgz"
+          },
+          {
+            "name": "Ollama-darwin.zip",
+            "size_bytes": 238525777,
+            "sha256": "f5aef5fd69ab8da5d075bff558caaae58f663cc10894e7ca1f5ce854aa765c2d",
+            "url": "https://github.com/ollama/ollama/releases/download/v0.40.25/Ollama-darwin.zip"
+          },
+          {
+            "name": "ollama-linux-amd64-mlx.tar.zst",
+            "size_bytes": 1122354772,
+            "sha256": "315336bf1501f11c7dad5949c214297dc1776c4a78ef1df45244ba32cf1eddc5",
+            "url": "https://github.com/ollama/ollama/releases/download/v0.40.25/ollama-linux-amd64-mlx.tar.zst"
+          },
+          {
+            "name": "ollama-linux-amd64-rocm.tar.zst",
+            "size_bytes": 1088215264,
+            "sha256": "7f2078a8515bfb6f01a272469e012e602ac6957e05c4b136e44c755f5ad5b265",
+            "url": "https://github.com/ollama/ollama/releases/download/v0.40.25/ollama-linux-amd64-rocm.tar.zst"
+          },
+          {
+            "name": "ollama-linux-amd64.tar.zst",
+            "size_bytes": 1756992961,
+            "sha256": "48dae470e2cf4a5d42d36dcf8a9364facef4bd277bf2a7a5e7518a9991d4ef99",
+            "url": "https://github.com/ollama/ollama/releases/download/v0.40.25/ollama-linux-amd64.tar.zst"
+          },
+          {
+            "name": "sha256sum.txt",
+            "size_bytes": 1368,
+            "sha256": "2239f1811ea0444290e7c6b3a7525f311fad62f148e177d46e6750a581a91b67",
+            "url": "https://github.com/ollama/ollama/releases/download/v0.40.25/sha256sum.txt"
+          }
+        ],
+        "sha256": "sha256sum.txt asset + GitHub digest field",
+        "signatures": "none found",
+        "attestations": "No GitHub artifact attestations found (attestations endpoint returned 404)",
+        "upstream_torrent": false
+      },
+      "platforms": [
+        "linux-x86_64",
+        "rocm",
+        "vulkan (Arch package ollama-vulkan)",
+        "macos-arm64"
+      ],
+      "aur_packages": [
+        {
+          "name": "ollama",
+          "version": "0.40.24-1",
+          "repo": "Arch extra (official)"
+        },
+        {
+          "name": "ollama-rocm",
+          "version": "0.40.24-1",
+          "repo": "Arch extra (official)"
+        },
+        {
+          "name": "ollama-vulkan",
+          "version": "0.40.24-1",
+          "repo": "Arch extra (official)"
+        },
+        {
+          "name": "ollama-bin",
+          "version": "0.40.24-1",
+          "repo": "AUR"
+        }
+      ],
+      "homelab_fit": "Strix Halo via ROCm or Vulkan packages.",
+      "seeding_strategy": "Mirror Linux amd64, ROCm and macOS archives + sha256sum.txt; verify; deterministic v1 torrent; /mnt/Expansion/AI-Tools/inference-engine/ollama/<version>/. GitHub release URL returns 302 to a signed release-assets.githubusercontent.com URL that expires in about 1 hour; CDN supports byte ranges (206). Usable as ws= only if the client follows redirects; omog's own seed is the reliable web seed.",
+      "include_in_starter": true,
+      "storage_path_template": "/mnt/Expansion/AI-Tools/inference-engine/ollama/<version>/"
+    },
+    {
+      "slug": "omlx",
+      "name": "oMLX",
+      "category": "inference-engine",
+      "summary": "LLM inference server for Apple Silicon with continuous batching and tiered KV cache, managed from the macOS menu bar.",
+      "repo": "jundot/omlx",
+      "repo_url": "https://github.com/jundot/omlx",
+      "license": "Apache-2.0",
+      "latest_release": {
+        "tag": "v0.8.7",
+        "published_at_utc": "2026-12-18T17:20:52Z",
+        "published_ct": "2026-12-18 11:20 CT",
+        "channel": "github_releases",
+        "prerelease": false,
+        "note": "v0.8.6 release has 0 assets."
+      },
+      "release_assets": {
+        "kind": [
+          "macOS universal2 wheels (cp311/cp312/cp313, macosx_15_0)",
+          "macOS .dmg (macos15, macos26-27)"
+        ],
+        "selected": [
+          {
+            "name": "omlx-0.8.7-cp311-cp311-macosx_15_0_universal2.whl",
+            "size_bytes": 42076523,
+            "sha256": "86043e1b8485bba83dcbd6c58f407eb517c7be899b008beace631931f077854f",
+            "url": "https://github.com/jundot/omlx/releases/download/v0.8.7/omlx-0.8.7-cp311-cp311-macosx_15_0_universal2.whl"
+          },
+          {
+            "name": "omlx-0.8.7-cp312-cp312-macosx_15_0_universal2.whl",
+            "size_bytes": 42072307,
+            "sha256": "f00d4d61cf995a8061d133d40c0ccc5e19b9ed0ebf36522d0ef053ee1f4be58c",
+            "url": "https://github.com/jundot/omlx/releases/download/v0.8.7/omlx-0.8.7-cp312-cp312-macosx_15_0_universal2.whl"
+          },
+          {
+            "name": "omlx-0.8.7-cp313-cp313-macosx_15_0_universal2.whl",
+            "size_bytes": 42072217,
+            "sha256": "b5d047d62de54743f689d979b5a2a54abad6b8c50ec8fa30e801b8699c62d3e7",
+            "url": "https://github.com/jundot/omlx/releases/download/v0.8.7/omlx-0.8.7-cp313-cp313-macosx_15_0_universal2.whl"
+          },
+          {
+            "name": "oMLX-0.8.7-macos15-sequoia.dmg",
+            "size_bytes": 392761168,
+            "sha256": "ea8a5a989fe841f5c47d120a8bcadce81491608c598dfd7fcad0a96922bb1320",
+            "url": "https://github.com/jundot/omlx/releases/download/v0.8.7/oMLX-0.8.7-macos15-sequoia.dmg"
+          },
+          {
+            "name": "oMLX-0.8.7-macos26-27.dmg",
+            "size_bytes": 405687208,
+            "sha256": "61cf3c0fceaf49dd9e0c212b01eec222296379a932f7f8014a0f96d7fa3d6131",
+            "url": "https://github.com/jundot/omlx/releases/download/v0.8.7/oMLX-0.8.7-macos26-27.dmg"
+          }
+        ],
+        "sha256": "GitHub asset digest field present",
+        "signatures": "none found",
+        "attestations": "No GitHub artifact attestations found (attestations endpoint returned 404)",
+        "upstream_torrent": false
+      },
+      "platforms": [
+        "macos-arm64",
+        "python"
+      ],
+      "aur_packages": [],
+      "homelab_fit": "M2 Air only (Apple Silicon, macOS 15+); not for the Linux homelab.",
+      "seeding_strategy": "Mirror dmg + wheels, verify digest, deterministic v1 torrent; /mnt/Expansion/AI-Tools/inference-engine/omlx/<version>/. GitHub release URL returns 302 to a signed release-assets.githubusercontent.com URL that expires in about 1 hour; CDN supports byte ranges (206). Usable as ws= only if the client follows redirects; omog's own seed is the reliable web seed.",
+      "include_in_starter": true,
+      "storage_path_template": "/mnt/Expansion/AI-Tools/inference-engine/omlx/<version>/"
+    },
+    {
+      "slug": "freetoken",
+      "name": "FreeToken",
+      "category": "inference-engine",
+      "summary": "Edge-native Mixture-of-Experts serving engine for running large MoE models on consumer hardware.",
+      "repo": "FlashML-org/FreeToken",
+      "repo_url": "https://github.com/FlashML-org/FreeToken",
+      "license": "Apache-2.0",
+      "latest_release": {
+        "tag": "v0.2.5",
+        "published_at_utc": "2026-12-12T08:13:14Z",
+        "published_ct": "2026-12-12 02:13 CT",
+        "channel": "github_releases",
+        "prerelease": false,
+        "note": "A 'nightly' prerelease exists (published 2026-09-09) and sorts first in /releases; filter prereleases. Paper arXiv 2608.16157 lists corresponding author Shuo Yang at a berkeley.edu address."
+      },
+      "release_assets": {
+        "kind": [
+          "manylinux x86_64 wheels cp310-cp313",
+          "freetoken_kernel_cache wheel (+cu130, CUDA 13)",
+          "PyPI freetoken 0.2.5"
+        ],
+        "selected": [
+          {
+            "name": "freetoken-0.2.5-cp310-cp310-manylinux_2_27_x86_64.whl",
+            "size_bytes": 5334163,
+            "sha256": "d0720db750e594ff4cc9feb467f65835ecbb3430b65b1f86e79b84200e6710a2",
+            "url": "https://github.com/FlashML-org/FreeToken/releases/download/v0.2.5/freetoken-0.2.5-cp310-cp310-manylinux_2_27_x86_64.whl"
+          },
+          {
+            "name": "freetoken-0.2.5-cp311-cp311-manylinux_2_27_x86_64.whl",
+            "size_bytes": 5337252,
+            "sha256": "48121a6fc6ddfc734802a49a14206a4e470953141cf59bfd4d4cd2d4fff739e1",
+            "url": "https://github.com/FlashML-org/FreeToken/releases/download/v0.2.5/freetoken-0.2.5-cp311-cp311-manylinux_2_27_x86_64.whl"
+          },
+          {
+            "name": "freetoken-0.2.5-cp312-cp312-manylinux_2_27_x86_64.whl",
+            "size_bytes": 5340582,
+            "sha256": "bdb0dc434e6bb62f2c731df9af63e24145c65c5b350f2617241b7c1250cab39f",
+            "url": "https://github.com/FlashML-org/FreeToken/releases/download/v0.2.5/freetoken-0.2.5-cp312-cp312-manylinux_2_27_x86_64.whl"
+          },
+          {
+            "name": "freetoken-0.2.5-cp313-cp313-manylinux_2_27_x86_64.whl",
+            "size_bytes": 5340755,
+            "sha256": "f7ed597ec93452694fec01c9816520f090ad4b702393dc2f33e7b75f99004b98",
+            "url": "https://github.com/FlashML-org/FreeToken/releases/download/v0.2.5/freetoken-0.2.5-cp313-cp313-manylinux_2_27_x86_64.whl"
+          },
+          {
+            "name": "freetoken_kernel_cache-0.2.5+cu130-py3-none-linux_x86_64.whl",
+            "size_bytes": 74211818,
+            "sha256": "07c9bc05a6da732ec11ecda54b20fe24b79ec977bdb99bfbcf09283b0ce84927",
+            "url": "https://github.com/FlashML-org/FreeToken/releases/download/v0.2.5/freetoken_kernel_cache-0.2.5%2Bcu130-py3-none-linux_x86_64.whl"
+          }
+        ],
+        "sha256": "GitHub asset digest field present",
+        "signatures": "none found",
+        "attestations": "No GitHub artifact attestations found (attestations endpoint returned 404)",
+        "upstream_torrent": false
+      },
+      "platforms": [
+        "linux-x86_64",
+        "cuda",
+        "rocm (experimental, RDNA3/RDNA4 only)",
+        "python"
+      ],
+      "aur_packages": [
+        {
+          "name": "freetoken-desktop-bin",
+          "version": "0.2.0_beta.29-1",
+          "repo": "AUR"
+        }
+      ],
+      "homelab_fit": "Weak today: AMD guide lists RDNA3/RDNA4 only; roadmap issue #541 has 'Strix Halo UMA support' unchecked. NVIDIA-first.",
+      "seeding_strategy": "Mirror wheels for preservation/other rigs; deterministic v1 torrent; /mnt/Expansion/AI-Tools/inference-engine/freetoken/<version>/. GitHub release URL returns 302 to a signed release-assets.githubusercontent.com URL that expires in about 1 hour; CDN supports byte ranges (206). Usable as ws= only if the client follows redirects; omog's own seed is the reliable web seed.",
+      "include_in_starter": true,
+      "storage_path_template": "/mnt/Expansion/AI-Tools/inference-engine/freetoken/<version>/"
+    },
+    {
+      "slug": "vllm",
+      "name": "vLLM",
+      "category": "inference-engine",
+      "summary": "High-throughput LLM inference and serving engine with OpenAI-compatible API.",
+      "repo": "vllm-project/vllm",
+      "repo_url": "https://github.com/vllm-project/vllm",
+      "license": "Apache-2.0",
+      "latest_release": {
+        "tag": "v0.35.0",
+        "published_at_utc": "2026-12-08T11:07:57Z",
+        "published_ct": "2026-12-08 05:07 CT",
+        "channel": "github_releases",
+        "prerelease": false,
+        "note": "Tags v0.36.0rc0/rc1 exist but are not releases in the first page."
+      },
+      "release_assets": {
+        "kind": [
+          "wheels: CUDA x86_64/aarch64, CPU x86_64/aarch64/macOS arm64, XPU x86_64",
+          "sdist tar.gz"
+        ],
+        "selected": [
+          {
+            "name": "vllm-0.35.0+cpu-cp38-abi3-macosx_11_0_arm64.whl",
+            "size_bytes": 37675350,
+            "sha256": "31e7b8ca7809374be4040c48911f433a8e8a1a27909e7f96231585a0388653c7",
+            "url": "https://github.com/vllm-project/vllm/releases/download/v0.35.0/vllm-0.35.0%2Bcpu-cp38-abi3-macosx_11_0_arm64.whl"
+          },
+          {
+            "name": "vllm-0.35.0+cpu-cp38-abi3-manylinux_2_39_aarch64.whl",
+            "size_bytes": 82838224,
+            "sha256": "a7259f16009f8bb4a0008508500afa6525cbe52b56c2c11085f2dc5e4c7a1f86",
+            "url": "https://github.com/vllm-project/vllm/releases/download/v0.35.0/vllm-0.35.0%2Bcpu-cp38-abi3-manylinux_2_39_aarch64.whl"
+          },
+          {
+            "name": "vllm-0.35.0+cpu-cp38-abi3-manylinux_2_39_x86_64.whl",
+            "size_bytes": 167391909,
+            "sha256": "e4f71bdf01b433772c7b10f7bc4134e47ffba5f0ebe6a5eb6e9b39a3f5e0cc56",
+            "url": "https://github.com/vllm-project/vllm/releases/download/v0.35.0/vllm-0.35.0%2Bcpu-cp38-abi3-manylinux_2_39_x86_64.whl"
+          },
+          {
+            "name": "vllm-0.35.0+xpu-cp38-abi3-manylinux_2_34_x86_64.whl",
+            "size_bytes": 41624633,
+            "sha256": "21ad49f366907eeaa604ba81659b8bcf21ee4c7a725c0e2399d04fdce002488b",
+            "url": "https://github.com/vllm-project/vllm/releases/download/v0.35.0/vllm-0.35.0%2Bxpu-cp38-abi3-manylinux_2_34_x86_64.whl"
+          },
+          {
+            "name": "vllm-0.35.0-cp38-abi3-manylinux_2_28_aarch64.whl",
+            "size_bytes": 215593061,
+            "sha256": "c83a6cbd23f42e80015d7952c68addc8c4d5605fe13f8374c48d927024ddfe4c",
+            "url": "https://github.com/vllm-project/vllm/releases/download/v0.35.0/vllm-0.35.0-cp38-abi3-manylinux_2_28_aarch64.whl"
+          },
+          {
+            "name": "vllm-0.35.0-cp38-abi3-manylinux_2_28_x86_64.whl",
+            "size_bytes": 214877383,
+            "sha256": "c1d271311e83a8272ef2b596f28f1145599dde26acdcc38046bb306fc762475b",
+            "url": "https://github.com/vllm-project/vllm/releases/download/v0.35.0/vllm-0.35.0-cp38-abi3-manylinux_2_28_x86_64.whl"
+          },
+          {
+            "name": "vllm-0.35.0.tar.gz",
+            "size_bytes": 54895214,
+            "sha256": "758a8282ddf63ef398bed8a94f4721f7030c97b87a9224ff3fae7039d83a538a",
+            "url": "https://github.com/vllm-project/vllm/releases/download/v0.35.0/vllm-0.35.0.tar.gz"
+          }
+        ],
+        "sha256": "GitHub asset digest field present",
+        "signatures": "none found",
+        "attestations": "No GitHub artifact attestations found (attestations endpoint returned 404)",
+        "upstream_torrent": false
+      },
+      "platforms": [
+        "linux-x86_64",
+        "cuda",
+        "rocm (source/AUR)",
+        "macos-arm64 (CPU wheel)",
+        "python"
+      ],
+      "aur_packages": [
+        {
+          "name": "python-vllm-rocm",
+          "version": "0.34.0-1",
+          "repo": "AUR"
+        },
+        {
+          "name": "python-vllm-cuda",
+          "version": "0.34.0-1",
+          "repo": "AUR"
+        }
+      ],
+      "homelab_fit": "Possible via ROCm build; heavier than llama.cpp on Strix Halo.",
+      "seeding_strategy": "Mirror sdist + selected wheels; verify digest; deterministic v1 torrent; /mnt/Expansion/AI-Tools/inference-engine/vllm/<version>/. GitHub release URL returns 302 to a signed release-assets.githubusercontent.com URL that expires in about 1 hour; CDN supports byte ranges (206). Usable as ws= only if the client follows redirects; omog's own seed is the reliable web seed.",
+      "include_in_starter": true,
+      "storage_path_template": "/mnt/Expansion/AI-Tools/inference-engine/vllm/<version>/"
+    },
+    {
+      "slug": "mlx-lm",
+      "name": "MLX LM",
+      "category": "inference-engine",
+      "summary": "Run and fine-tune LLMs with Apple's MLX on Apple Silicon.",
+      "repo": "ml-explore/mlx-lm",
+      "repo_url": "https://github.com/ml-explore/mlx-lm",
+      "license": "MIT",
+      "latest_release": {
+        "tag": "v0.32.2",
+        "published_at_utc": "2026-10-16T02:49:02Z",
+        "published_ct": "2026-10-15 20:49 CT",
+        "channel": "github_releases",
+        "prerelease": false
+      },
+      "release_assets": {
+        "kind": [
+          "release notes only (0 assets)",
+          "PyPI mlx-lm 0.32.2",
+          "auto source tarball"
+        ],
+        "selected": [],
+        "sha256": "none on release",
+        "signatures": "none found",
+        "attestations": "n/a",
+        "upstream_torrent": false
+      },
+      "platforms": [
+        "macos-arm64",
+        "python"
+      ],
+      "aur_packages": [],
+      "homelab_fit": "M2 Air MLX.",
+      "seeding_strategy": "Snapshot source tarball / PyPI sdist, hash, deterministic v1 torrent; /mnt/Expansion/AI-Tools/inference-engine/mlx-lm/<version>/.",
+      "include_in_starter": true,
+      "storage_path_template": "/mnt/Expansion/AI-Tools/inference-engine/mlx-lm/<version>/"
+    },
+    {
+      "slug": "hermes-agent",
+      "name": "Hermes Agent",
+      "category": "agent-harness",
+      "summary": "Nous Research's self-improving agent with tools, skills, memory, CLI and desktop apps.",
+      "repo": "NousResearch/hermes-agent",
+      "repo_url": "https://github.com/NousResearch/hermes-agent",
+      "license": "MIT",
+      "latest_release": {
+        "tag": "v1.0.8",
+        "published_at_utc": "2026-12-20T08:07:16Z",
+        "published_ct": "2026-12-20 02:07 CT",
+        "channel": "github_releases",
+        "prerelease": false,
+        "note": "Daily 'canary.*' prereleases are interleaved. pyproject at HEAD says 1.0.6; PyPI hermes-agent is 0.19.0 (2026-07-20), a different version line. Desktop installers are linked from release notes to hermes-assets.nousresearch.com, not attached as GitHub assets."
+      },
+      "release_assets": {
+        "kind": [
+          "release notes only on GitHub (0 assets)",
+          "desktop installers on hermes-assets.nousresearch.com (Linux x86_64 AppImage ~1.02 GB, mac arm64 dmg ~0.87 GB)",
+          "install.sh from hermesagent.com",
+          "auto source tarball"
+        ],
+        "selected": [
+          {
+            "name": "HermesBundled-1.0.8-linux-x86_64.AppImage",
+            "size_bytes": 1015016675,
+            "sha256": null,
+            "url": "https://hermes-assets.nousresearch.com/releases/tag/rc.1-v1.0.8/HermesBundled-1.0.8-linux-x86_64.AppImage"
+          },
+          {
+            "name": "HermesBundled-1.0.8-mac-arm64.dmg",
+            "size_bytes": 872911073,
+            "sha256": null,
+            "url": "https://hermes-assets.nousresearch.com/releases/tag/rc.1-v1.0.8/HermesBundled-1.0.8-mac-arm64.dmg"
+          }
+        ],
+        "sha256": "no SHA256SUMS found at the assets host (404)",
+        "signatures": "tag v1.0.8 annotated but unsigned",
+        "attestations": "n/a",
+        "upstream_torrent": false,
+        "note": "Nous asset host returns 200 directly (no redirect), Accept-Ranges: bytes."
+      },
+      "platforms": [
+        "linux-x86_64",
+        "macos-arm64",
+        "windows",
+        "python",
+        "source"
+      ],
+      "aur_packages": [
+        {
+          "name": "hermes-agent",
+          "version": "1.0.7-1",
+          "repo": "AUR (flagged out-of-date 2026-12-20)"
+        },
+        {
+          "name": "python-hermes-agent",
+          "version": "1.0.8-1",
+          "repo": "AUR"
+        },
+        {
+          "name": "hermes-agent-desktop-bin",
+          "version": "1.0.7-1",
+          "repo": "AUR"
+        }
+      ],
+      "homelab_fit": "Mick's Hermes agent on the homelab; Arch CLI.",
+      "seeding_strategy": "Mirror source tarball of v1.0.8 (hash ourselves) and optionally desktop installers; deterministic v1 torrent; /mnt/Expansion/AI-Tools/agent-harness/hermes-agent/<version>/.",
+      "include_in_starter": true,
+      "storage_path_template": "/mnt/Expansion/AI-Tools/agent-harness/hermes-agent/<version>/"
+    },
+    {
+      "slug": "opencode",
+      "name": "OpenCode",
+      "category": "agent-harness",
+      "summary": "Open-source coding agent for the terminal, desktop and IDE.",
+      "repo": "anomalyco/opencode",
+      "repo_url": "https://github.com/anomalyco/opencode",
+      "license": "MIT",
+      "latest_release": {
+        "tag": "v2.6.6",
+        "published_at_utc": "2026-12-20T07:28:46Z",
+        "published_ct": "2026-12-20 01:28 CT",
+        "channel": "github_releases",
+        "prerelease": false,
+        "note": "sst/opencode redirects (301) to anomalyco/opencode. GitHub reports language Rust (new codebase)."
+      },
+      "release_assets": {
+        "kind": [
+          "Linux x64/arm64 tar.gz (+baseline, musl)",
+          "macOS arm64/x64 zips",
+          "Windows zips",
+          "desktop .deb/.rpm/.AppImage/.dmg/.exe",
+          "SHA256SUMS"
+        ],
+        "selected": [
+          {
+            "name": "opencode-darwin-arm64.zip",
+            "size_bytes": 114364389,
+            "sha256": "bb743972e90a818371c432e7076646b7fb2872b94c8b3ebd31717de4c636253d",
+            "url": "https://github.com/anomalyco/opencode/releases/download/v2.6.6/opencode-darwin-arm64.zip"
+          },
+          {
+            "name": "opencode-linux-x64.tar.gz",
+            "size_bytes": 130344867,
+            "sha256": "66c939505a2f03124afbe472501be419ab12c41458563ae09932c8bc6aa5072e",
+            "url": "https://github.com/anomalyco/opencode/releases/download/v2.6.6/opencode-linux-x64.tar.gz"
+          },
+          {
+            "name": "SHA256SUMS",
+            "size_bytes": 2338,
+            "sha256": "be863e60797a7e161b3f9432f0fb9d896fe3cea6feae67027934fb1437f507e6",
+            "url": "https://github.com/anomalyco/opencode/releases/download/v2.6.6/SHA256SUMS"
+          }
+        ],
+        "sha256": "SHA256SUMS asset + GitHub digest field",
+        "signatures": "none found",
+        "attestations": "GitHub artifact attestations present on all 25 v2.6.6 assets; SHA256SUMS asset also published",
+        "upstream_torrent": false
+      },
+      "platforms": [
+        "linux-x86_64",
+        "linux-arm64",
+        "macos-arm64",
+        "windows"
+      ],
+      "aur_packages": [
+        {
+          "name": "opencode",
+          "version": "2.6.4-1",
+          "repo": "Arch extra (official)"
+        },
+        {
+          "name": "opencode-desktop",
+          "version": "2.6.4-1",
+          "repo": "Arch extra (official)"
+        },
+        {
+          "name": "opencode-beta",
+          "version": "2.6.6-1",
+          "repo": "AUR"
+        },
+        {
+          "name": "opencode-bin",
+          "version": "1.19.6-1",
+          "repo": "AUR (flagged out-of-date 2026-11-18)"
+        }
+      ],
+      "homelab_fit": "Arch CLI on the homelab; macOS arm64 build for the Air.",
+      "seeding_strategy": "Mirror linux-x64 and darwin-arm64 archives + SHA256SUMS, verify digest + attestation; deterministic v1 torrent; /mnt/Expansion/AI-Tools/agent-harness/opencode/<version>/. GitHub release URL returns 302 to a signed release-assets.githubusercontent.com URL that expires in about 1 hour; CDN supports byte ranges (206). Usable as ws= only if the client follows redirects; omog's own seed is the reliable web seed.",
+      "include_in_starter": true,
+      "storage_path_template": "/mnt/Expansion/AI-Tools/agent-harness/opencode/<version>/"
+    },
+    {
+      "slug": "goose",
+      "name": "Goose",
+      "category": "agent-harness",
+      "summary": "Open-source, extensible AI agent (CLI + desktop) from the Agentic AI Foundation at the Linux Foundation.",
+      "repo": "aaif-goose/goose",
+      "repo_url": "https://github.com/aaif-goose/goose",
+      "license": "Apache-2.0",
+      "latest_release": {
+        "tag": "v1.64.0",
+        "published_at_utc": "2026-12-17T17:58:54Z",
+        "published_ct": "2026-12-17 11:58 CT",
+        "channel": "github_releases",
+        "prerelease": false,
+        "note": "block/goose redirects (301) to aaif-goose/goose. /tags lists old v2.0.0-rc-* tags first, so use releases, not tags, for 'latest'."
+      },
+      "release_assets": {
+        "kind": [
+          "Linux CLI tar.gz/tar.bz2 (gnu, musl, vulkan variants)",
+          "macOS arm64/x64 CLI archives",
+          "desktop .deb/.rpm/.flatpak/.dmg/.zip",
+          "source tar.gz/zip",
+          "download_cli.sh"
+        ],
+        "selected": [
+          {
+            "name": "goose-aarch64-apple-darwin.tar.gz",
+            "size_bytes": 57879310,
+            "sha256": "ac65eeffd92a30e0efe35bcf49455ca62335d3e3b4c0e599ed985c4ee1889568",
+            "url": "https://github.com/aaif-goose/goose/releases/download/v1.64.0/goose-aarch64-apple-darwin.tar.gz"
+          },
+          {
+            "name": "goose-source-v1.64.0.tar.gz",
+            "size_bytes": 317183463,
+            "sha256": "2a038a5bce12ae6763e2a59ec4a37942ae6097759b85b9f7a7c478c075ac5c92",
+            "url": "https://github.com/aaif-goose/goose/releases/download/v1.64.0/goose-source-v1.64.0.tar.gz"
+          },
+          {
+            "name": "goose-x86_64-unknown-linux-gnu-vulkan.tar.gz",
+            "size_bytes": 72642882,
+            "sha256": "dc7b19c857d5f0be9307c4516689777647d9a2f1279985cded3920a0931ee6e3",
+            "url": "https://github.com/aaif-goose/goose/releases/download/v1.64.0/goose-x86_64-unknown-linux-gnu-vulkan.tar.gz"
+          },
+          {
+            "name": "goose-x86_64-unknown-linux-gnu.tar.gz",
+            "size_bytes": 63649249,
+            "sha256": "a0a1f491f9adf74ed78ba81c0b75465aac3d7ff41dade4ff38c818336ad36b00",
+            "url": "https://github.com/aaif-goose/goose/releases/download/v1.64.0/goose-x86_64-unknown-linux-gnu.tar.gz"
+          }
+        ],
+        "sha256": "GitHub asset digest field present",
+        "signatures": "none found",
+        "attestations": "GitHub artifact attestations present on all 47 v1.64.0 assets",
+        "upstream_torrent": false
+      },
+      "platforms": [
+        "linux-x86_64",
+        "vulkan (local-model desktop/CLI builds)",
+        "macos-arm64",
+        "windows"
+      ],
+      "aur_packages": [
+        {
+          "name": "goose-desktop-bin",
+          "version": "1.64.0-1",
+          "repo": "AUR"
+        },
+        {
+          "name": "goose-cli",
+          "version": "1.62.0-1",
+          "repo": "AUR"
+        }
+      ],
+      "homelab_fit": "Arch CLI; Vulkan local-model builds exist.",
+      "seeding_strategy": "Mirror Linux gnu CLI + macOS arm64 CLI archives; verify digest + attestation; deterministic v1 torrent; /mnt/Expansion/AI-Tools/agent-harness/goose/<version>/. GitHub release URL returns 302 to a signed release-assets.githubusercontent.com URL that expires in about 1 hour; CDN supports byte ranges (206). Usable as ws= only if the client follows redirects; omog's own seed is the reliable web seed.",
+      "include_in_starter": true,
+      "storage_path_template": "/mnt/Expansion/AI-Tools/agent-harness/goose/<version>/"
+    }
+  ]
+}

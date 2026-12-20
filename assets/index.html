@@ -1,0 +1,398 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="omarchy">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Omog — Open AI Weights, Datasets &amp; Curated Tools</title>
+  <link rel="icon" type="image/svg+xml" href="/assets/icon.svg">
+  <link rel="stylesheet" href="/assets/tokens.css">
+  <link id="omog-theme-link" rel="stylesheet" href="/theme/omarchy-live.css">
+  <style>
+    *, *::before, *::after { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: var(--font-sans, "IBM Plex Sans", ui-sans-serif, system-ui, sans-serif);
+      background: var(--omog-bg, #1a1b26);
+      color: var(--omog-fg, #c0caf5);
+      line-height: 1.5;
+      font-variant-numeric: tabular-nums;
+    }
+    .mono { font-family: var(--font-mono, "JetBrains Mono", "DejaVu Sans Mono", ui-monospace, monospace); }
+    header.topbar {
+      display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
+      gap: 0.75rem; padding: 0.75rem 1.25rem;
+      background: var(--omog-bg-deep, #16161e); border-bottom: 1px solid var(--omog-border, #2e3348);
+    }
+    .brand { display: flex; align-items: center; gap: 0.75rem; color: var(--omog-fg-bright, #fff); }
+    .brand img.wordmark { height: 26px; width: auto; display: block; }
+    .topbar-group { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; }
+    nav.tabs {
+      display: flex; gap: 0.35rem; padding: 0.5rem 1.25rem;
+      background: var(--omog-bg-deep, #16161e); border-bottom: 1px solid var(--omog-border, #2e3348);
+    }
+    button, select, input[type="text"], input[type="number"] {
+      font: inherit; font-size: 0.875rem; padding: 0.35rem 0.7rem; border-radius: 2px;
+      border: 1px solid var(--omog-border, #2e3348); background: var(--omog-surface, #24283b); color: var(--omog-fg, #c0caf5);
+    }
+    button { cursor: pointer; }
+    button:hover:not(:disabled) { border-color: var(--omog-accent, #7aa2f7); }
+    button:disabled { opacity: 0.45; cursor: not-allowed; }
+    button.active { background: var(--omog-accent, #7aa2f7); color: var(--omog-bg-deep, #16161e); border-color: var(--omog-accent, #7aa2f7); font-weight: 600; }
+    button.danger { border-color: var(--omog-danger, #f7768e); color: var(--omog-danger, #f7768e); }
+    button.danger.solid { background: var(--omog-danger, #f7768e); color: #111; font-weight: 600; }
+    main { max-width: 1360px; margin: 0 auto; padding: 1.15rem 1.25rem 3rem; }
+    .toolbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.65rem; margin-bottom: 1rem; }
+    .chip-row { display: flex; flex-wrap: wrap; gap: 0.35rem; align-items: center; }
+    .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(360px, 1fr)); gap: 0.85rem; }
+    .card {
+      background: var(--omog-surface, #24283b); border: 1px solid var(--omog-border, #2e3348);
+      border-top: 2px solid var(--omog-accent, #7aa2f7); border-radius: 2px; padding: 0.9rem 1rem;
+      display: flex; flex-direction: column; gap: 0.5rem;
+    }
+    .card.tool-card { border-top-color: var(--omog-tool, #bb9af7); }
+    .card.dataset-card { border-top-color: var(--omog-info, #7dcfff); }
+    .card.endangered { border-color: var(--omog-endangered, #ff9e64); }
+    .card.quarantined { border-color: var(--omog-danger, #f7768e); border-top-color: var(--omog-danger, #f7768e); }
+    .eyebrow { font-size: 0.72rem; text-transform: uppercase; letter-spacing: 0.08em; color: var(--omog-muted, #7f87a8); display: flex; justify-content: space-between; gap: 0.5rem; }
+    .card h3 { margin: 0; font-size: 1rem; color: var(--omog-fg-bright, #fff); }
+    .muted { color: var(--omog-muted, #7f87a8); font-size: 0.84rem; }
+    .pill-row { display: flex; flex-wrap: wrap; gap: 0.35rem; align-items: center; }
+    .pill { display: inline-flex; align-items: center; gap: 0.25rem; font-size: 0.72rem; padding: 0.12rem 0.45rem; border-radius: 2px; border: 1px solid var(--omog-border, #3b4261); font-family: var(--font-mono, monospace); }
+    .pill.accent { border-color: var(--omog-accent, #7aa2f7); color: var(--omog-accent, #7aa2f7); }
+    .pill[data-badge="sha256-verified"], .pill[data-badge="safetensors-only"], .pill[data-badge="swarm-seeded"], .pill[data-badge="upstream-signed"] { border-color: var(--omog-ok, #9ece6a); color: var(--omog-ok, #9ece6a); }
+    .pill[data-badge="pickle-warning"], .pill[data-badge="v2-only-unsupported"], .pill[data-badge="unvetted"], .pill.warn { border-color: var(--omog-warn, #e0af68); color: var(--omog-warn, #e0af68); }
+    .pill[data-badge="upstream-release-only"] { border-color: var(--omog-tool, #bb9af7); color: var(--omog-tool, #bb9af7); }
+    .pill[data-badge="webseed-backed"] { border-color: var(--omog-info, #7dcfff); color: var(--omog-info, #7dcfff); }
+    .pill[data-badge="archived-upstream"] { border-style: dotted; color: var(--omog-muted, #8891b0); }
+    .pill.danger { border-color: var(--omog-danger, #f7768e); color: var(--omog-danger, #f7768e); }
+    .pill.gate-on { border: 1px solid var(--omog-fg-bright, #fff); color: var(--omog-fg-bright, #fff); font-weight: 600; }
+    table { width: 100%; border-collapse: collapse; font-size: 0.85rem; }
+    th, td { text-align: left; padding: 0.55rem 0.65rem; border-bottom: 1px solid var(--omog-border, #2e3348); vertical-align: top; }
+    th { font-size: 0.74rem; text-transform: uppercase; letter-spacing: 0.06em; color: var(--omog-muted, #7f87a8); }
+    .panel { background: var(--omog-surface, #24283b); border: 1px solid var(--omog-border, #2e3348); padding: 1rem 1.15rem; margin-bottom: 1rem; border-radius: 2px; }
+    .panel-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(360px, 1fr)); gap: 1rem; margin-bottom: 1rem; }
+    .dimmed { opacity: 0.5; }
+    details.quarantine-details { margin-top: 0.45rem; border: 1px solid var(--omog-danger, #f7768e); background: rgba(247,118,142,0.08); padding: 0.5rem 0.7rem; border-radius: 2px; }
+    details.quarantine-details summary { cursor: pointer; font-weight: 600; color: var(--omog-danger, #f7768e); list-style: none; display: flex; align-items: center; gap: 0.4rem; }
+    .info-tip { border-radius: 999px; padding: 0.05rem 0.4rem; font-size: 0.72rem; border: 1px solid var(--omog-danger, #f7768e); color: var(--omog-danger, #f7768e); background: transparent; }
+    .modal-backdrop { position: fixed; inset: 0; background: rgba(0,0,0,0.72); display: none; align-items: center; justify-content: center; z-index: 50; padding: 1rem; }
+    .modal-backdrop.open { display: flex; }
+    .modal { background: var(--omog-bg-deep, #16161e); border: 1px solid var(--omog-accent, #7aa2f7); max-width: 720px; width: 100%; max-height: 90vh; overflow-y: auto; padding: 1.25rem; border-radius: 2px; }
+    .modal.danger-modal { border-color: var(--omog-danger, #f7768e); max-width: 560px; }
+    .wizard-steps { display: flex; gap: 0.5rem; margin-bottom: 1rem; flex-wrap: wrap; }
+    .wizard-step-pill { padding: 0.25rem 0.6rem; border: 1px solid var(--omog-border, #3b4261); font-size: 0.78rem; }
+    .wizard-step-pill.current { border-color: var(--omog-accent, #7aa2f7); color: var(--omog-accent, #7aa2f7); font-weight: 600; }
+    footer { max-width: 1360px; margin: 0 auto; padding: 0.75rem 1.25rem 2rem; border-top: 1px solid var(--omog-border, #2e3348); display: flex; justify-content: space-between; flex-wrap: wrap; gap: 0.5rem; font-size: 0.8rem; color: var(--omog-muted, #7f87a8); }
+    .hidden { display: none !important; }
+  </style>
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <img class="wordmark" src="/assets/wordmark.svg" alt="Omog wordmark">
+      <span class="pill mono gate-on" id="vetting-top-pill">■ Vetting ON (default)</span>
+    </div>
+    <div class="topbar-group">
+      <div class="chip-row" id="scope-switch" aria-label="Catalog scope">
+        <button data-scope="all" class="active">All</button>
+        <button data-scope="model">Models</button>
+        <button data-scope="dataset">Datasets</button>
+        <button data-scope="tool">AI Tools</button>
+      </div>
+      <select id="theme-select" aria-label="Theme">
+        <option value="omarchy">Omarchy (live)</option>
+        <option value="omarchy-tokyo-night">Tokyo Night</option>
+        <option value="omarchy-gruvbox">Gruvbox</option>
+        <option value="omarchy-catppuccin">Catppuccin</option>
+        <option value="dark">Dark</option>
+        <option value="light">Light</option>
+        <option value="high-contrast">High Contrast</option>
+      </select>
+      <button id="open-wizard-btn">Setup Wizard</button>
+      <button id="sync-btn" title="Read-only metadata poll (zero downloads)">Sync Metadata</button>
+    </div>
+  </header>
+  <nav class="tabs" aria-label="Main views">
+    <button data-tab="drops" class="active">1 Drops</button>
+    <button data-tab="inspect">2 Inspect</button>
+    <button data-tab="swarm">3 Swarm</button>
+    <button data-tab="library">4 Library &amp; Agent Queue</button>
+  </nav>
+  <main>
+    <section id="view-drops">
+      <div class="toolbar">
+        <div class="chip-row">
+          <input id="search-input" type="text" placeholder="/ Search models, datasets, tools..." size="34">
+          <span class="muted mono">Vetting filter:</span>
+          <button class="vet-chip active" data-vet="all">All</button>
+          <button class="vet-chip" data-vet="vetted">Vetted</button>
+          <button class="vet-chip" data-vet="unvetted">Unvetted</button>
+        </div>
+        <span class="muted mono" id="drops-count">Loading catalog...</span>
+      </div>
+      <div id="drops-grid" class="grid"></div>
+    </section>
+    <section id="view-inspect" class="hidden">
+      <div id="inspect-content" class="panel">Select an item from Drops to inspect its Quant Matrix, trust ledger, and packages.</div>
+    </section>
+    <section id="view-swarm" class="hidden">
+      <div class="panel-grid">
+        <div class="panel">
+          <div class="eyebrow"><span>STAGE 02 · VETTING GATE</span><span id="swarm-vet-pill" class="pill gate-on">■ Vetting ON (default)</span></div>
+          <p class="muted">Malicious-code scanning runs before promotion or seeding: per-file SHA-256, pickle &amp; PyTorch zip code-exec scan, GGUF/SafeTensors header &amp; payload bounds, suspicious script checks, and automatic quarantine on failure.</p>
+          <div class="chip-row"><button id="toggle-vetting-btn">Turn Vetting OFF (requires confirmation)…</button></div>
+        </div>
+        <div class="panel" id="give-back-panel">
+          <div class="eyebrow"><span>GIVE-BACK SEEDING</span><span id="giveback-pill" class="pill">OFF · opt-in</span></div>
+          <p class="muted">Over 2,300 open-weight swarms are endangered, with fewer than 5 seeds each. If you opt in, Omog shares spare upload with the thinnest swarms, up to a ratio and disk cap you choose. Even a small cap helps keep them from vanishing.</p>
+          <label class="chip-row"><input type="checkbox" id="gb-toggle"><strong>Opt in to Give-Back Seeding</strong></label>
+          <div id="gb-controls" class="chip-row dimmed" style="margin-top:0.5rem;">
+            <label class="mono">Max ratio <input type="number" id="gb-ratio" value="3.0" step="0.5" min="1.0" max="10.0" disabled style="width:72px"></label>
+            <label class="mono">Disk cap (GB) <input type="number" id="gb-cap" value="500" step="50" min="50" max="4000" disabled style="width:90px"></label>
+            <button id="gb-save" disabled>Save Rules</button>
+          </div>
+        </div>
+      </div>
+      <div class="toolbar"><div class="chip-row"><span class="muted mono">Swarm vetting filter:</span><button class="vet-chip active" data-vet="all">All</button><button class="vet-chip" data-vet="vetted">Vetted</button><button class="vet-chip" data-vet="unvetted">Unvetted</button></div></div>
+      <div class="panel"><table><thead><tr><th>Transfer</th><th>Stage</th><th>Tier</th><th>Vetting</th><th>Progress</th><th>Ratio</th></tr></thead><tbody id="swarm-tbody"></tbody></table></div>
+    </section>
+    <section id="view-library" class="hidden">
+      <div class="panel"><div class="eyebrow"><span>AGENT APPROVAL QUEUE</span><span class="mono">y approve · n reject</span></div><div id="queue-list" style="margin-top:0.6rem;"></div></div>
+      <div class="toolbar"><div class="chip-row"><span class="muted mono">Library vetting filter:</span><button class="vet-chip active" data-vet="all">All</button><button class="vet-chip" data-vet="vetted">Vetted</button><button class="vet-chip" data-vet="unvetted">Unvetted</button></div></div>
+      <div class="panel"><div class="eyebrow"><span>LOCAL ARCHIVE LIBRARY</span><span>Models · Datasets · Curated AI Tools</span></div><table><thead><tr><th>Item</th><th>Type</th><th>Category</th><th>Vetting</th><th>Path</th><th>Verification</th></tr></thead><tbody id="library-tbody"></tbody></table></div>
+    </section>
+  </main>
+  <footer><span>Omog · Peer-to-peer open AI weights, datasets &amp; tools · <em>Mogging the oligarchy.</em></span><span class="mono" id="sse-status">SSE: connecting…</span></footer>
+  <div id="wizard-modal" class="modal-backdrop" role="dialog" aria-modal="true" aria-label="Omog Setup Wizard">
+    <div class="modal">
+      <div class="eyebrow"><span>FIRST-RUN SETUP WIZARD</span><button id="wizard-close">Close · Esc</button></div>
+      <div class="wizard-steps">
+        <span class="wizard-step-pill current" data-wstep="1">1 · Storage Layout</span>
+        <span class="wizard-step-pill" data-wstep="2">2 · Quotas &amp; Rig</span>
+        <span class="wizard-step-pill" data-wstep="3">3 · Safety Gate</span>
+        <span class="wizard-step-pill" data-wstep="4">4 · Give-Back (Opt-In)</span>
+      </div>
+      <div id="wstep-1">
+        <h3>Step 1 · Choose Storage Layout</h3>
+        <p class="muted">Nothing here blocks setup — choose Two-tier (NVMe Staging → Archive), Single-Drive, or Custom/Partial paths.</p>
+        <div class="chip-row" style="margin-bottom:0.75rem;">
+          <label><input type="radio" name="wlayout" value="two_tier" checked> Two-tier (ideal)</label>
+          <label><input type="radio" name="wlayout" value="single_drive"> Single-Drive</label>
+          <label><input type="radio" name="wlayout" value="custom"> Custom / Partial</label>
+        </div>
+        <div style="display:grid; gap:0.5rem;">
+          <label class="mono">Staging Dir <input type="text" id="w-staging" value="/mnt/Vault/torrents/incomplete" style="width:100%"></label>
+          <label><input type="checkbox" id="w-archive-enabled" checked> Use separate Archive tier (uncheck to keep verified items in staging)</label>
+          <label class="mono">Archive Models Dir <input type="text" id="w-weights" value="/mnt/Expansion/Models" style="width:100%"></label>
+          <label class="mono">Archive AI-Tools Dir <input type="text" id="w-tools" value="/mnt/Expansion/AI-Tools" style="width:100%"></label>
+        </div>
+      </div>
+      <div id="wstep-2" class="hidden">
+        <h3>Step 2 · Quotas &amp; Rig Profile</h3>
+        <div style="display:grid; gap:0.6rem;">
+          <label class="mono">NVMe Staging Quota (GB) <input type="number" id="w-nvme-quota" value="500"></label>
+          <label class="mono">Archive Free-Space Floor (GB) <input type="number" id="w-floor" value="200"></label>
+          <label class="mono">Rig GPU VRAM Budget (GB) <input type="number" id="w-vram" value="110"></label>
+        </div>
+      </div>
+      <div id="wstep-3" class="hidden">
+        <h3>Step 3 · Malicious-Code Safety Gate</h3>
+        <p class="muted"><strong>Recommended &amp; ON by default.</strong> Protects against malicious pickle/code-execution payloads, spoofed GGUF/SafeTensors headers, tampered SHA-256 files, and unexpected scripts inside weight packs.</p>
+        <p class="muted">If you explicitly override this to OFF, every item promoted or seeded while vetting is disabled is automatically tagged <code>unvetted</code> / potentially insecure.</p>
+        <label class="chip-row"><input type="checkbox" id="w-vetting" checked><strong>Enable Malicious-Code Vetting (ON by default)</strong></label>
+        <p id="w-vetting-note" class="muted mono" style="margin-top:0.5rem;">Status: Vetting ON (default).</p>
+      </div>
+      <div id="wstep-4" class="hidden">
+        <h3>Step 4 · Community Give-Back Seeding (Opt-In)</h3>
+        <p class="muted">Some open weights only survive because a few people keep sharing them. At the last hub check, over 2,300 open-weight swarms were endangered, with fewer than 5 seeds each. If you opt in, your spare upload and a disk cap you choose help keep those files downloadable. Leave it off and Omog still works the same for you.</p>
+        <label class="chip-row"><input type="checkbox" id="w-giveback"><strong>Opt in to Give-Back Seeding (OFF by default)</strong></label>
+        <div id="w-gb-caps" class="chip-row dimmed" style="margin-top:0.6rem;">
+          <label class="mono">Max Ratio <input type="number" id="w-gb-ratio" value="3.0" step="0.5" disabled style="width:72px"></label>
+          <label class="mono">Disk Cap (GB) <input type="number" id="w-gb-cap" value="500" step="50" disabled style="width:90px"></label>
+        </div>
+      </div>
+      <div class="toolbar" style="margin-top:1.1rem; margin-bottom:0;">
+        <span class="muted mono" id="wizard-footer-note">Step 1 of 4 · nothing here blocks setup</span>
+        <div class="chip-row">
+          <button id="wizard-back" disabled>Back</button>
+          <button id="wizard-next" class="active">Next</button>
+          <button id="wizard-finish" class="active hidden">Save Setup</button>
+        </div>
+      </div>
+    </div>
+  </div>
+  <div id="disable-vetting-modal" class="modal-backdrop" role="dialog" aria-modal="true" aria-label="Confirm Disable Vetting">
+    <div class="modal danger-modal">
+      <div class="eyebrow"><span style="color:var(--omog-danger)">⚠ SECURITY OVERRIDE REQUIRED</span><button id="dv-cancel">Cancel</button></div>
+      <h3>Disable Malicious-Code Vetting?</h3>
+      <p class="muted"><strong>Security risks:</strong> Turning vetting OFF disables scanning for malicious Python pickle code-execution payloads, spoofed GGUF/SafeTensors headers, tampered or corrupted SHA-256 files, and unexpected scripts inside model downloads.</p>
+      <p class="muted"><strong>Automatic <code>unvetted</code> tagging &amp; filtering:</strong> Any item promoted or seeded while vetting is turned OFF is automatically flagged as <code>unvetted</code> (potentially insecure) in SQLite, <code>omog-meta.json</code>, API responses, and the UI, and will be excluded when filtering for <em>Vetted</em> items.</p>
+      <label class="chip-row" style="margin:0.75rem 0;"><input type="checkbox" id="dv-ack"><span>I understand the security risks and that promoted/seeded items will be tagged <code>unvetted</code>.</span></label>
+      <label class="mono" style="display:block; margin-bottom:0.85rem;">Type <strong>DISABLE VETTING</strong> to unlock confirmation:<input type="text" id="dv-phrase" placeholder="DISABLE VETTING" style="width:100%; margin-top:0.3rem;"></label>
+      <div class="chip-row" style="justify-content:flex-end;">
+        <button id="dv-cancel-2">Keep Vetting ON</button>
+        <button id="dv-confirm" class="danger solid" disabled>Confirm Disable Vetting</button>
+      </div>
+    </div>
+  </div>
+  <script>
+    const state = { tab: "drops", scope: "all", vetFilter: "all", query: "", vettingEnabled: true, pendingVettingSource: null, wizardConfirmPhrase: null, wizardStep: 1 };
+    function esc(s) { return String(s == null ? "" : s).replace(/[&<>"]/g, function(c) { return {"&":"&amp;","<":"&lt;",">":"&gt;","\"":"&quot;"}[c]; }); }
+    function parseJson(s, fb) { try { return JSON.parse(s); } catch (e) { return fb; } }
+    function renderQuarantineDetails(qr) {
+      if (!qr) return "";
+      var steps = (qr.remediation_steps || []).map(function(st) { return "<li>" + esc(st) + "</li>"; }).join("");
+      return '<details class="quarantine-details"><summary><span>▸ Why was this quarantined?</span><button type="button" class="info-tip" title="' + esc(qr.check_name + ": " + qr.reason) + '">i</button></summary>' +
+        '<div style="margin-top:0.45rem;font-size:0.82rem;"><div><strong>Failing file:</strong> <code class="mono">' + esc(qr.failing_file) + '</code></div>' +
+        '<div><strong>Check:</strong> <code class="mono">' + esc(qr.check_name) + '</code> (' + esc(qr.severity) + ')</div>' +
+        '<div><strong>Reason:</strong> ' + esc(qr.reason) + '</div><ul style="margin:0.35rem 0 0.5rem 1.2rem;padding:0;">' + steps + '</ul>' +
+        '<div class="chip-row"><button type="button" onclick="deleteQuarantine(\'' + esc(qr.transfer_id) + '\')" class="danger">Delete from Quarantine</button></div></div></details>';
+    }
+    function renderBadges(badges, vs) {
+      var h = (badges || []).map(function(b) { return '<span class="pill" data-badge="' + esc(b) + '">' + esc(b) + '</span>'; }).join("");
+      if (vs === "unvetted") h += '<span class="pill" data-badge="unvetted">⚠ unvetted</span>';
+      else if (vs === "quarantined") h += '<span class="pill danger">✕ quarantined</span>';
+      return h;
+    }
+    function renderPackages(pkgs) {
+      return (pkgs || []).slice(0, 2).map(function(p) {
+        var lbl = p.manager === "arch-extra" ? ("Arch extra · " + p.name + " " + p.version) : ("AUR · " + p.name + " " + p.version + (p.out_of_date ? " · out-of-date" : ""));
+        return '<span class="pill ' + (p.out_of_date ? "warn" : "") + '">' + esc(lbl) + '</span>';
+      }).join("");
+    }
+    function renderPlatforms(plats) {
+      return (plats || []).map(function(pl) {
+        var acc = (pl === "vulkan" || pl === "rocm") ? "accent" : "";
+        var lbl = pl === "macos-arm64" ? "macos-arm64 · MLX" : pl;
+        return '<span class="pill ' + acc + '">' + esc(lbl) + '</span>';
+      }).join("");
+    }
+    async function loadDrops() {
+      var params = new URLSearchParams({ item_type: state.scope, q: state.query, vetting: state.vetFilter });
+      var res = await fetch("/v1/drops?" + params.toString());
+      var data = await res.json();
+      var items = data.items || [];
+      document.getElementById("drops-count").textContent = items.length + " items · scope=" + state.scope + " · vetting=" + state.vetFilter;
+      document.getElementById("drops-grid").innerHTML = items.map(function(it) {
+        var badges = parseJson(it.badges_json, []); var plats = parseJson(it.platforms_json, []); var pkgs = parseJson(it.packages_json, []);
+        var cls = it.item_type === "tool" ? "tool-card" : (it.item_type === "dataset" ? "dataset-card" : "");
+        return '<article class="card ' + cls + '"><div class="eyebrow"><span>' + esc(it.item_type.toUpperCase()) + " · " + esc(it.category) + '</span><span class="mono">' + esc(it.source_adapter) + " · " + esc(it.version) + '</span></div>' +
+          '<h3>' + esc(it.org) + " / " + esc(it.name) + '</h3><div class="pill-row">' + renderPlatforms(plats) + " " + renderPackages(pkgs) + '</div>' +
+          '<p class="muted" style="margin:0;">' + esc(it.summary) + '</p><div class="pill-row">' + renderBadges(badges, it.vetting_status) + '</div>' +
+          '<div class="toolbar" style="margin:0.25rem 0 0;"><span class="mono muted">' + esc(it.license) + '</span><button onclick="inspectItem(\'' + esc(it.id) + '\')">Inspect</button></div></article>';
+      }).join("") || '<div class="panel muted">No matching items for the current filter.</div>';
+    }
+    async function inspectItem(id) {
+      switchTab("inspect");
+      var res = await fetch("/v1/inspect/" + encodeURIComponent(id));
+      var data = await res.json(); var it = data.item; var variants = data.variants || []; var badges = parseJson(it.badges_json, []);
+      var rows = variants.map(function(v) {
+        return '<tr><td class="mono">' + esc(v.quant_label || v.id) + '</td><td class="mono">' + (v.size_bytes / 1e9).toFixed(2) + ' GB</td><td class="mono">' + v.est_vram_gb.toFixed(1) + ' GB (+' + v.est_kv_gb_per_8k.toFixed(1) + ' KV)</td><td class="mono">' + v.seeds + " / " + v.leechers + '</td><td>' +
+          (v.terms_gated ? '<span class="pill warn">terms_gated</span>' : "") + (v.has_pickle ? '<span class="pill" data-badge="pickle-warning">pickle-warning</span>' : "") + (v.magnet_v2_only ? '<span class="pill" data-badge="v2-only-unsupported">v2-only-unsupported</span>' : "") + '</td></tr>';
+      }).join("");
+      document.getElementById("inspect-content").innerHTML = '<div class="eyebrow"><span>' + esc(it.item_type.toUpperCase()) + " · " + esc(it.category) + '</span><span class="mono">' + esc(it.trust_source) + '</span></div>' +
+        '<h2 style="margin:0.25rem 0;">' + esc(it.org) + " / " + esc(it.name) + ' <span class="muted mono">' + esc(it.version) + '</span></h2><div class="pill-row" style="margin-bottom:0.75rem;">' + renderBadges(badges, it.vetting_status) + '</div>' +
+        renderQuarantineDetails(data.quarantine_report) + '<p class="muted">' + esc(it.summary) + '</p><table><thead><tr><th>Quant / Asset</th><th>Size</th><th>Est. VRAM</th><th>Seeds / Leech</th><th>Flags</th></tr></thead><tbody>' + rows + '</tbody></table>';
+    }
+    async function loadSwarm() {
+      var res = await fetch("/v1/swarm?vetting=" + encodeURIComponent(state.vetFilter));
+      var data = await res.json(); state.vettingEnabled = !!data.vetting_enabled; syncVettingChrome();
+      var gb = (data.seed_rules || []).find(function(r) { return r.id === "give-back-endangered"; });
+      if (gb) { document.getElementById("gb-toggle").checked = !!gb.enabled; document.getElementById("gb-ratio").value = gb.max_ratio; document.getElementById("gb-cap").value = gb.nvme_quota_gb; updateGiveBackUi(!!gb.enabled); }
+      document.getElementById("swarm-tbody").innerHTML = (data.transfers || []).map(function(t) {
+        var pct = t.total_bytes ? Math.round((t.progress_bytes / t.total_bytes) * 100) : 0;
+        return '<tr><td class="mono">' + esc(t.id) + '<div class="muted">' + esc(t.variant_id) + '</div>' + renderQuarantineDetails(t.quarantine_report) + '</td><td class="mono">' + esc(t.stage) + '</td><td class="mono">' + esc(t.target_tier) + '</td><td>' + renderBadges([], t.vetting_status) + '</td><td class="mono">' + pct + '%</td><td class="mono">' + Number(t.ratio || 0).toFixed(2) + '</td></tr>';
+      }).join("") || '<tr><td colspan="6" class="muted">No active transfers (zero live downloads until you pick one).</td></tr>';
+    }
+    async function loadLibrary() {
+      var res = await Promise.all([fetch("/v1/library?item_type=" + encodeURIComponent(state.scope) + "&vetting=" + encodeURIComponent(state.vetFilter)), fetch("/v1/queue")]);
+      var lib = (await res[0].json()).library || []; var queue = (await res[1].json()).queue || [];
+      document.getElementById("queue-list").innerHTML = queue.map(function(q) {
+        return '<div class="card" style="margin-bottom:0.5rem;"><div class="eyebrow"><span>' + esc(q.agent_id) + '</span><span class="mono">' + esc(q.status) + '</span></div><div><strong class="mono">' + esc(q.variant_id) + '</strong> — ' + esc(q.reason) + '</div><div class="chip-row"><span class="pill">' + esc(q.peer_health) + '</span>' + (q.terms_gated ? '<span class="pill warn">terms_gated</span>' : "") + '<button onclick="queueAction(\'' + esc(q.req_id) + '\',\'approve\')" ' + (q.terms_gated ? "disabled" : "") + '>Approve (y)</button><button onclick="queueAction(\'' + esc(q.req_id) + '\',\'reject\')" class="danger">Reject (n)</button></div></div>';
+      }).join("") || '<div class="muted">No pending agent requests.</div>';
+      document.getElementById("library-tbody").innerHTML = lib.map(function(e) {
+        return '<tr><td class="mono">' + esc(e.id) + renderQuarantineDetails(e.quarantine_report) + '</td><td class="mono">' + esc(e.item_type) + '</td><td class="mono">' + esc(e.category) + '</td><td>' + renderBadges([], e.vetting_status) + '</td><td class="mono">' + esc(e.dest_path) + '</td><td class="mono">' + esc(e.header_check) + '</td></tr>';
+      }).join("") || '<tr><td colspan="6" class="muted">No local archive entries yet.</td></tr>';
+    }
+    async function deleteQuarantine(id) { await fetch("/v1/quarantine/" + encodeURIComponent(id), { method: "DELETE" }); loadSwarm(); loadLibrary(); }
+    async function queueAction(id, action) { await fetch("/v1/queue/" + encodeURIComponent(id) + "/" + action, { method: "POST" }); loadLibrary(); }
+    function syncVettingChrome() {
+      var top = document.getElementById("vetting-top-pill"); var sw = document.getElementById("swarm-vet-pill"); var btn = document.getElementById("toggle-vetting-btn");
+      if (state.vettingEnabled) { top.textContent = "■ Vetting ON (default)"; top.className = "pill mono gate-on"; sw.textContent = "■ Vetting ON (default)"; sw.className = "pill gate-on"; btn.textContent = "Turn Vetting OFF (requires confirmation)…"; }
+      else { top.textContent = "⚠ Vetting OFF · items tagged unvetted"; top.className = "pill mono warn"; sw.textContent = "⚠ Vetting OFF · unvetted mode"; sw.className = "pill warn"; btn.textContent = "Re-enable Malicious-Code Vetting (Recommended)"; }
+    }
+    function updateGiveBackUi(on) {
+      document.getElementById("giveback-pill").textContent = on ? "ON · Give-Back Active" : "OFF · opt-in";
+      document.getElementById("gb-controls").classList.toggle("dimmed", !on);
+      document.getElementById("gb-ratio").disabled = !on; document.getElementById("gb-cap").disabled = !on; document.getElementById("gb-save").disabled = !on;
+    }
+    function switchTab(tab) {
+      state.tab = tab;
+      document.querySelectorAll("nav.tabs button").forEach(function(b) { b.classList.toggle("active", b.dataset.tab === tab); });
+      ["drops", "inspect", "swarm", "library"].forEach(function(t) { document.getElementById("view-" + t).classList.toggle("hidden", t !== tab); });
+      if (tab === "drops") loadDrops(); if (tab === "swarm") loadSwarm(); if (tab === "library") loadLibrary();
+    }
+    function openDisableVettingModal(src) {
+      state.pendingVettingSource = src; document.getElementById("dv-ack").checked = false; document.getElementById("dv-phrase").value = ""; document.getElementById("dv-confirm").disabled = true;
+      document.getElementById("disable-vetting-modal").classList.add("open");
+    }
+    function updateDvConfirm() { document.getElementById("dv-confirm").disabled = !(document.getElementById("dv-ack").checked && document.getElementById("dv-phrase").value.trim() === "DISABLE VETTING"); }
+    function closeDvModal(cancelled) {
+      document.getElementById("disable-vetting-modal").classList.remove("open");
+      if (cancelled && state.pendingVettingSource === "wizard") { document.getElementById("w-vetting").checked = true; state.wizardConfirmPhrase = null; }
+    }
+    function setWizardStep(step) {
+      state.wizardStep = Math.max(1, Math.min(4, step));
+      for (var i = 1; i <= 4; i++) document.getElementById("wstep-" + i).classList.toggle("hidden", i !== state.wizardStep);
+      document.querySelectorAll(".wizard-step-pill").forEach(function(el) { el.classList.toggle("current", Number(el.dataset.wstep) === state.wizardStep); });
+      document.getElementById("wizard-back").disabled = state.wizardStep === 1;
+      document.getElementById("wizard-next").classList.toggle("hidden", state.wizardStep === 4);
+      document.getElementById("wizard-finish").classList.toggle("hidden", state.wizardStep !== 4);
+      document.getElementById("wizard-footer-note").textContent = "Step " + state.wizardStep + " of 4 · nothing here blocks setup";
+    }
+    document.querySelectorAll("nav.tabs button").forEach(function(b) { b.addEventListener("click", function() { switchTab(b.dataset.tab); }); });
+    document.querySelectorAll("#scope-switch button").forEach(function(b) { b.addEventListener("click", function() { state.scope = b.dataset.scope; document.querySelectorAll("#scope-switch button").forEach(function(x) { x.classList.toggle("active", x === b); }); if (state.tab === "drops") loadDrops(); if (state.tab === "library") loadLibrary(); }); });
+    document.querySelectorAll(".vet-chip").forEach(function(b) { b.addEventListener("click", function() { state.vetFilter = b.dataset.vet; document.querySelectorAll(".vet-chip").forEach(function(x) { x.classList.toggle("active", x.dataset.vet === state.vetFilter); }); if (state.tab === "drops") loadDrops(); if (state.tab === "swarm") loadSwarm(); if (state.tab === "library") loadLibrary(); }); });
+    document.getElementById("search-input").addEventListener("input", function(e) { state.query = e.target.value; loadDrops(); });
+    document.getElementById("theme-select").addEventListener("change", function(e) { var m = e.target.value; document.documentElement.setAttribute("data-theme", m); document.getElementById("omog-theme-link").href = "/v1/theme.css?mode=" + encodeURIComponent(m) + "&t=" + Date.now(); });
+    document.getElementById("sync-btn").addEventListener("click", async function() { var btn = document.getElementById("sync-btn"); btn.disabled = true; btn.textContent = "Syncing…"; await fetch("/v1/sync", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ adapter: "nostrface" }) }); btn.disabled = false; btn.textContent = "Sync Metadata"; loadDrops(); });
+    document.getElementById("gb-toggle").addEventListener("change", async function(e) { var on = e.target.checked; updateGiveBackUi(on); await fetch("/v1/seed-rules", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ enabled: on, max_ratio: Number(document.getElementById("gb-ratio").value || 3.0), nvme_quota_gb: Number(document.getElementById("gb-cap").value || 500) }) }); });
+    document.getElementById("gb-save").addEventListener("click", async function() { await fetch("/v1/seed-rules", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ enabled: document.getElementById("gb-toggle").checked, max_ratio: Number(document.getElementById("gb-ratio").value || 3.0), nvme_quota_gb: Number(document.getElementById("gb-cap").value || 500) }) }); });
+    document.getElementById("toggle-vetting-btn").addEventListener("click", async function() { if (state.vettingEnabled) { openDisableVettingModal("settings"); } else { await fetch("/v1/settings/vetting", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ vetting_enabled: true }) }); state.vettingEnabled = true; syncVettingChrome(); } });
+    document.getElementById("dv-ack").addEventListener("change", updateDvConfirm);
+    document.getElementById("dv-phrase").addEventListener("input", updateDvConfirm);
+    document.getElementById("dv-cancel").addEventListener("click", function() { closeDvModal(true); });
+    document.getElementById("dv-cancel-2").addEventListener("click", function() { closeDvModal(true); });
+    document.getElementById("dv-confirm").addEventListener("click", async function() {
+      var phrase = document.getElementById("dv-phrase").value.trim();
+      if (state.pendingVettingSource === "settings") {
+        var resp = await fetch("/v1/settings/vetting", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ vetting_enabled: false, confirm_disable_vetting: phrase }) });
+        if (resp.ok) { state.vettingEnabled = false; syncVettingChrome(); }
+      } else if (state.pendingVettingSource === "wizard") {
+        state.wizardConfirmPhrase = phrase; document.getElementById("w-vetting-note").textContent = "⚠ Override confirmed: Vetting OFF — promoted/seeded items will be tagged unvetted.";
+      }
+      closeDvModal(false);
+    });
+    document.getElementById("open-wizard-btn").addEventListener("click", function() { setWizardStep(1); document.getElementById("wizard-modal").classList.add("open"); });
+    document.getElementById("wizard-close").addEventListener("click", function() { document.getElementById("wizard-modal").classList.remove("open"); });
+    document.getElementById("wizard-back").addEventListener("click", function() { setWizardStep(state.wizardStep - 1); });
+    document.getElementById("wizard-next").addEventListener("click", function() { setWizardStep(state.wizardStep + 1); });
+    document.getElementById("w-vetting").addEventListener("change", function(e) { if (!e.target.checked) openDisableVettingModal("wizard"); else { state.wizardConfirmPhrase = null; document.getElementById("w-vetting-note").textContent = "Status: Vetting ON (default)."; } });
+    document.getElementById("w-giveback").addEventListener("change", function(e) { var on = e.target.checked; document.getElementById("w-gb-caps").classList.toggle("dimmed", !on); document.getElementById("w-gb-ratio").disabled = !on; document.getElementById("w-gb-cap").disabled = !on; });
+    document.getElementById("wizard-finish").addEventListener("click", async function() {
+      var layout = document.querySelector('input[name="wlayout"]:checked').value;
+      var vetOn = document.getElementById("w-vetting").checked;
+      var body = { storage_layout: layout, staging_dir: document.getElementById("w-staging").value, archive_enabled: document.getElementById("w-archive-enabled").checked, weights_library_dir: document.getElementById("w-weights").value, tools_library_dir: document.getElementById("w-tools").value, nvme_seeding_quota_gb: Number(document.getElementById("w-nvme-quota").value || 500), archive_free_floor_gb: Number(document.getElementById("w-floor").value || 200), rig_vram_gb: Number(document.getElementById("w-vram").value || 110), vetting_enabled: vetOn, confirm_disable_vetting: vetOn ? null : state.wizardConfirmPhrase, give_back_enabled: document.getElementById("w-giveback").checked, give_back_max_ratio: Number(document.getElementById("w-gb-ratio").value || 3.0), give_back_disk_cap_gb: Number(document.getElementById("w-gb-cap").value || 500) };
+      var resp = await fetch("/v1/setup", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+      if (resp.ok) { state.vettingEnabled = vetOn; syncVettingChrome(); document.getElementById("wizard-modal").classList.remove("open"); loadSwarm(); }
+    });
+    document.addEventListener("keydown", function(e) { if (e.target.tagName === "INPUT" || e.target.tagName === "TEXTAREA") return; if (e.key === "1") switchTab("drops"); if (e.key === "2") switchTab("inspect"); if (e.key === "3") switchTab("swarm"); if (e.key === "4") switchTab("library"); if (e.key === "/") { e.preventDefault(); document.getElementById("search-input").focus(); } if (e.key === "Escape") { document.getElementById("wizard-modal").classList.remove("open"); closeDvModal(true); } });
+    var sse = new EventSource("/v1/events");
+    sse.onopen = function() { document.getElementById("sse-status").textContent = "SSE: connected"; };
+    sse.onmessage = function(ev) { if (ev.data === "theme:changed" && document.getElementById("theme-select").value === "omarchy") { document.getElementById("omog-theme-link").href = "/theme/omarchy-live.css?t=" + Date.now(); } if (ev.data.indexOf("catalog:") === 0 || ev.data.indexOf("queue:") === 0) { if (state.tab === "drops") loadDrops(); if (state.tab === "library") loadLibrary(); } };
+    if (location.hash.indexOf("view=onboarding") >= 0) { setWizardStep(1); document.getElementById("wizard-modal").classList.add("open"); }
+    fetch("/v1/health").then(function(r) { return r.json(); }).then(function(h) { state.vettingEnabled = !!h.vetting_enabled; syncVettingChrome(); });
+    loadDrops();
+  </script>
+</body>
+</html>

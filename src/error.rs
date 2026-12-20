@@ -1,25 +1,13 @@
 use std::path::PathBuf;
 use thiserror::Error;
 
-/// Exit codes for the omog CLI (agent-native contract).
-pub mod exit_code {
-    pub const OK: i32 = 0;
-    pub const ERROR: i32 = 1;
-    pub const USAGE: i32 = 2;
-    pub const VERIFY_FAILED: i32 = 3;
-    pub const TERMS_GATED: i32 = 4;
-}
-
 #[derive(Debug, Error)]
 pub enum OmogError {
-    #[error("configuration error: {0}")]
-    Config(String),
-
-    #[error("database error: {0}")]
-    Database(#[from] rusqlite::Error),
-
     #[error("I/O error: {0}")]
     Io(#[from] std::io::Error),
+
+    #[error("SQLite error: {0}")]
+    Db(#[from] rusqlite::Error),
 
     #[error("JSON error: {0}")]
     Json(#[from] serde_json::Error),
@@ -27,37 +15,55 @@ pub enum OmogError {
     #[error("TOML parse error: {0}")]
     Toml(#[from] toml::de::Error),
 
-    #[error("verification failed: {0}")]
-    VerifyFailed(String),
+    #[error("TOML serialize error: {0}")]
+    TomlSer(#[from] toml::ser::Error),
 
-    #[error("unsafe path {path}: {reason}")]
+    #[error("HTTP error: {0}")]
+    Http(String),
+
+    #[error("Invalid configuration: {0}")]
+    InvalidConfig(String),
+
+    #[error("Explicit confirmation required: {0}")]
+    ConfirmationRequired(String),
+
+    #[error("Unsafe path {path:?}: {reason}")]
     UnsafePath { path: PathBuf, reason: String },
 
-    #[error("terms-gated asset cannot be auto-approved or auto-accepted: {0}")]
-    TermsGated(String),
+    #[error("Verification failed: {0}")]
+    VerifyFailed(String),
 
-    #[error("not found: {0}")]
+    #[error("Invalid argument: {0}")]
+    InvalidArg(String),
+
+    #[error("Not found: {0}")]
     NotFound(String),
 
-    #[error("engine error: {0}")]
+    #[error("Engine error: {0}")]
     Engine(String),
+}
 
-    #[error("adapter error: {0}")]
-    Adapter(String),
+pub type Result<T> = std::result::Result<T, OmogError>;
 
-    #[error("invalid argument: {0}")]
-    InvalidArg(String),
+pub mod exit_code {
+    pub const OK: i32 = 0;
+    pub const GENERAL: i32 = 1;
+    pub const INVALID_ARG: i32 = 2;
+    pub const NOT_FOUND: i32 = 3;
+    pub const VERIFY_FAILED: i32 = 4;
+    pub const UNSAFE_PATH: i32 = 5;
+    pub const CONFIRMATION_REQUIRED: i32 = 6;
 }
 
 impl OmogError {
     pub fn exit_code(&self) -> i32 {
         match self {
-            OmogError::InvalidArg(_) => exit_code::USAGE,
-            OmogError::VerifyFailed(_) | OmogError::UnsafePath { .. } => exit_code::VERIFY_FAILED,
-            OmogError::TermsGated(_) => exit_code::TERMS_GATED,
-            _ => exit_code::ERROR,
+            OmogError::InvalidConfig(_) | OmogError::InvalidArg(_) => exit_code::INVALID_ARG,
+            OmogError::NotFound(_) => exit_code::NOT_FOUND,
+            OmogError::VerifyFailed(_) => exit_code::VERIFY_FAILED,
+            OmogError::UnsafePath { .. } => exit_code::UNSAFE_PATH,
+            OmogError::ConfirmationRequired(_) => exit_code::CONFIRMATION_REQUIRED,
+            _ => exit_code::GENERAL,
         }
     }
 }
-
-pub type Result<T> = std::result::Result<T, OmogError>;

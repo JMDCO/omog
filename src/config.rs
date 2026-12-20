@@ -3,20 +3,40 @@ use serde::{Deserialize, Serialize};
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 
+/// Exact confirmation phrase required to explicitly disable malicious-code vetting.
+pub const DISABLE_VETTING_PHRASE: &str = "DISABLE VETTING";
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct OmogConfig {
+    /// Storage layout preset: "two_tier" | "single_drive" | "custom"
+    pub storage_layout: String,
     pub staging_dir: PathBuf,
     pub quarantine_dir: PathBuf,
     pub state_dir: PathBuf,
+    /// When false, verified items remain in staging/verified (no archive tier required).
+    pub archive_enabled: bool,
     pub weights_library_dir: PathBuf,
+    /// When false, curated AI tools share weights_library_dir instead of a separate folder.
+    pub separate_tools_dir: bool,
     pub tools_library_dir: PathBuf,
     pub bind_addrs: Vec<String>,
     pub bind_interface: Option<String>,
     pub omarchy_theme_dir: PathBuf,
     pub default_theme_mode: String,
+    pub theme_follow_omarchy: bool,
     pub rig_vram_gb: f32,
     pub nvme_seeding_quota_gb: u64,
+    pub archive_free_floor_gb: u64,
+    /// Malicious-code vetting gate. Defaults to ON (true).
+    /// Turning OFF requires explicit confirmation ("DISABLE VETTING") and flags promoted/seeded items as `unvetted`.
+    pub vetting_enabled: bool,
+    /// Community Give-Back Seeding. Strictly opt-in (OFF by default).
+    pub give_back_enabled: bool,
+    pub give_back_max_ratio: f64,
+    pub give_back_disk_cap_gb: u64,
+    pub give_back_rare_threshold: u32,
+    pub setup_completed: bool,
 }
 
 impl Default for OmogConfig {
@@ -25,19 +45,55 @@ impl Default for OmogConfig {
             .map(PathBuf::from)
             .unwrap_or_else(|| PathBuf::from("/tmp"));
         Self {
+            storage_layout: "two_tier".to_string(),
             staging_dir: PathBuf::from("/mnt/Vault/torrents/incomplete"),
             quarantine_dir: PathBuf::from("/mnt/Vault/torrents/quarantine"),
             state_dir: PathBuf::from("/mnt/Vault/torrents/state"),
+            archive_enabled: true,
             weights_library_dir: PathBuf::from("/mnt/Expansion/Models"),
+            separate_tools_dir: true,
             tools_library_dir: PathBuf::from("/mnt/Expansion/AI-Tools"),
             bind_addrs: vec!["127.0.0.1:7879".to_string()],
             bind_interface: None,
             omarchy_theme_dir: home.join(".local/state/omarchy/current"),
             default_theme_mode: "omarchy".to_string(),
+            theme_follow_omarchy: true,
             rig_vram_gb: 110.0,
-            nvme_seeding_quota_gb: 250,
+            nvme_seeding_quota_gb: 500,
+            archive_free_floor_gb: 200,
+            vetting_enabled: true,
+            give_back_enabled: false,
+            give_back_max_ratio: 3.0,
+            give_back_disk_cap_gb: 500,
+            give_back_rare_threshold: 5,
+            setup_completed: false,
         }
     }
+}
+
+/// Validates any request to disable malicious-code vetting.
+/// Turning vetting ON always succeeds; turning vetting OFF requires the exact confirmation phrase.
+pub fn validate_vetting_override(vetting_enabled: bool, confirm_phrase: Option<&str>) -> Result<()> {
+    if vetting_enabled {
+        return Ok(());
+    }
+    let provided = confirm_phrase.unwrap_or("").trim();
+    if provided != DISABLE_VETTING_PHRASE {
+        return Err(OmogError::ConfirmationRequired(format!(
+            "Disabling malicious-code vetting requires explicit confirmation phrase '{DISABLE_VETTING_PHRASE}'. Items promoted or seeded while vetting is off are automatically flagged as 'unvetted'."
+        )));
+    }
+    Ok(())
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DetectedEnvironment {
+    pub detected_layout: String,
+    pub vault_exists: bool,
+    pub expansion_models_exists: bool,
+    pub expansion_tools_exists: bool,
+    pub omarchy_theme_present: bool,
+    pub recommended_vram_gb: f32,
 }
 
 impl OmogConfig {
@@ -55,6 +111,38 @@ impl OmogConfig {
         self.state_dir.join("omog.db")
     }
 
+    pub fn effective_tools_dir(&self) -> PathBuf {
+        if self.separate_tools_dir {
+            self.tools_library_dir.clone()
+        } else {
+            self.weights_library_dir.join("AI-Tools")
+        }
+    }
+
+    pub fn detect_environment(&self) -> DetectedEnvironment {
+        let vault_exists = Path::new("/mnt/Vault/torrents").exists() || self.staging_dir.exists();
+        let expansion_models_exists =
+            Path::new("/mnt/Expansion/Models").exists() || self.weights_library_dir.exists();
+        let expansion_tools_exists =
+            Path::new("/mnt/Expansion/AI-Tools").exists() || self.tools_library_dir.exists();
+        let omarchy_theme_present = self.omarchy_theme_dir.join("theme/colors.toml").exists();
+        let detected_layout = if vault_exists && expansion_models_exists {
+            "two_tier"
+        } else {
+            "single_drive"
+        }
+        .to_string();
+
+        DetectedEnvironment {
+            detected_layout,
+            vault_exists,
+            expansion_models_exists,
+            expansion_tools_exists,
+            omarchy_theme_present,
+            recommended_vram_gb: self.rig_vram_gb,
+        }
+    }
+
     pub fn load(path: Option<&Path>) -> Result<Self> {
         let mut cfg = Self::default();
         let file_path = path
@@ -67,6 +155,19 @@ impl OmogConfig {
         cfg.apply_env_overrides();
         cfg.validate()?;
         Ok(cfg)
+    }
+
+    pub fn save(&self, path: Option<&Path>) -> Result<PathBuf> {
+        self.validate()?;
+        let file_path = path
+            .map(PathBuf::from)
+            .unwrap_or_else(Self::default_config_path);
+        if let Some(parent) = file_path.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+        let body = toml::to_string_pretty(self)?;
+        std::fs::write(&file_path, body)?;
+        Ok(file_path)
     }
 
     pub fn apply_env_overrides(&mut self) {
@@ -110,30 +211,30 @@ impl OmogConfig {
     /// Enforce safety invariant: never bind the control plane to 0.0.0.0 or [::].
     pub fn validate(&self) -> Result<()> {
         if self.bind_addrs.is_empty() {
-            return Err(OmogError::Config("bind_addrs must not be empty".into()));
+            return Err(OmogError::InvalidConfig(
+                "bind_addrs must contain at least one loopback or Tailscale address".into(),
+            ));
         }
         for raw in &self.bind_addrs {
             let addr: SocketAddr = raw.parse().map_err(|e| {
-                OmogError::Config(format!("invalid bind address '{raw}': {e}"))
+                OmogError::InvalidConfig(format!("invalid bind address '{raw}': {e}"))
             })?;
             if addr.ip().is_unspecified() {
-                return Err(OmogError::Config(format!(
+                return Err(OmogError::InvalidConfig(format!(
                     "refusing to bind control plane to unspecified address '{raw}'; use 127.0.0.1 or a Tailscale IP"
                 )));
             }
         }
+        if !matches!(
+            self.storage_layout.as_str(),
+            "two_tier" | "single_drive" | "custom"
+        ) {
+            return Err(OmogError::InvalidConfig(format!(
+                "invalid storage_layout '{}'; expected two_tier, single_drive, or custom",
+                self.storage_layout
+            )));
+        }
         Ok(())
-    }
-
-    pub fn parsed_bind_addrs(&self) -> Result<Vec<SocketAddr>> {
-        self.validate()?;
-        self.bind_addrs
-            .iter()
-            .map(|raw| {
-                raw.parse::<SocketAddr>()
-                    .map_err(|e| OmogError::Config(format!("invalid bind address '{raw}': {e}")))
-            })
-            .collect()
     }
 }
 
@@ -142,20 +243,34 @@ mod tests {
     use super::*;
 
     #[test]
-    fn rejects_wildcard_bind() {
-        let cfg = OmogConfig {
-            bind_addrs: vec!["0.0.0.0:7879".into()],
-            ..Default::default()
-        };
+    fn rejects_unspecified_bind_addr() {
+        let mut cfg = OmogConfig { bind_addrs: vec!["0.0.0.0:7879".into()], ..Default::default() };
+        assert!(cfg.validate().is_err());
+
+        cfg.bind_addrs = vec!["[::]:7879".into()];
         assert!(cfg.validate().is_err());
     }
 
     #[test]
     fn accepts_loopback_and_tailscale() {
-        let cfg = OmogConfig {
-            bind_addrs: vec!["127.0.0.1:7879".into(), "100.92.177.57:7879".into()],
-            ..Default::default()
-        };
+        let cfg = OmogConfig { bind_addrs: vec!["127.0.0.1:7879".into(), "100.92.177.57:7879".into()], ..Default::default() };
         assert!(cfg.validate().is_ok());
+    }
+
+    #[test]
+    fn defaults_vetting_on_and_give_back_off() {
+        let cfg = OmogConfig::default();
+        assert!(cfg.vetting_enabled);
+        assert!(!cfg.give_back_enabled);
+        assert_eq!(cfg.give_back_max_ratio, 3.0);
+        assert_eq!(cfg.give_back_disk_cap_gb, 500);
+    }
+
+    #[test]
+    fn disable_vetting_requires_exact_confirmation() {
+        assert!(validate_vetting_override(true, None).is_ok());
+        assert!(validate_vetting_override(false, None).is_err());
+        assert!(validate_vetting_override(false, Some("disable vetting")).is_err());
+        assert!(validate_vetting_override(false, Some("DISABLE VETTING")).is_ok());
     }
 }

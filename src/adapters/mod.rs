@@ -1,183 +1,208 @@
 pub mod bitface;
+pub mod github_releases;
 pub mod huggingface;
 pub mod modeltorrent;
 pub mod nostrface;
 pub mod openface;
+pub mod starter_catalog;
 
 use crate::db::{CatalogItem, Database, VariantRecord};
 use crate::error::Result;
-use async_trait::async_trait;
+use serde::{Deserialize, Serialize};
 
-#[derive(Debug, Clone)]
-pub struct CatalogBundle {
-    pub item: CatalogItem,
-    pub variants: Vec<VariantRecord>,
-}
-
-#[async_trait]
+#[async_trait::async_trait]
 pub trait IndexAdapter: Send + Sync {
     fn name(&self) -> &str;
     async fn search(&self, query: &str) -> Result<Vec<CatalogBundle>>;
     async fn resolve(&self, id: &str) -> Result<Option<CatalogBundle>>;
 }
 
-#[async_trait]
-pub trait FeedAdapter: Send + Sync {
-    fn name(&self) -> &str;
-    async fn latest_drops(&self, limit: usize) -> Result<Vec<CatalogBundle>>;
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CatalogBundle {
+    pub item: CatalogItem,
+    pub variants: Vec<VariantRecord>,
 }
 
-/// Built-in curated open-source AI tools feed (offline metadata, zero live downloads).
-pub struct CuratedToolsFeed;
-
-impl CuratedToolsFeed {
-    pub fn curated_bundles() -> Vec<CatalogBundle> {
-        let tools = [
-            ("unslothai", "unsloth", "Fine-tuning", "2x faster LLM fine-tuning & dynamic GGUF quantization toolkit", "Apache-2.0", "tool-unsloth-v2026", 185_000_000u64, "1111111111111111111111111111111111111111"),
-            ("ggml-org", "llama.cpp", "Inference", "C/C++ LLM inference engine (Vulkan & ROCm backends, GGUF runtime)", "MIT", "tool-llamacpp-v1.2.0", 92_000_000u64, "2222222222222222222222222222222222222222"),
-            ("ollama", "ollama", "Inference", "Local model runner and OpenAI-compatible API server", "MIT", "tool-ollama-linux", 410_000_000u64, "3333333333333333333333333333333333333333"),
-            ("omlx", "oMLX", "Inference", "Apple Silicon MLX model server and local runtime", "Apache-2.0", "tool-omlx-release", 64_000_000u64, "4444444444444444444444444444444444444444"),
-            ("freetoken", "FreeToken", "Agent", "Open-source local AI agent and token router", "Apache-2.0", "tool-freetoken-release", 48_000_000u64, "5555555555555555555555555555555555555555"),
-            ("hermes", "Hermes", "Agent", "Autonomous coding and production assistant runtime", "MIT", "tool-hermes-release", 75_000_000u64, "6666666666666666666666666666666666666666"),
-            ("opencode", "OpenCode", "Agent", "Terminal-first open-source AI coding agent", "MIT", "tool-opencode-release", 54_000_000u64, "7777777777777777777777777777777777777777"),
-        ];
-
-        tools
-            .into_iter()
-            .map(|(org, name, family, summary, license, var_id, size_bytes, ih1)| {
-                let id = format!("{org}/{}", name.to_ascii_lowercase());
-                CatalogBundle {
-                    item: CatalogItem {
-                        id: id.clone(),
-                        asset_type: "tool".into(),
-                        org: org.into(),
-                        name: name.into(),
-                        family: family.into(),
-                        summary: summary.into(),
-                        license: license.into(),
-                        tags_json: serde_json::json!(["tool", family.to_ascii_lowercase(), "curated"]).to_string(),
-                        source_adapter: "curated-tools".into(),
-                        release_ts: "2026-12-19T00:00:00Z".into(),
-                        min_vram_gb: 0.0,
-                    },
-                    variants: vec![VariantRecord {
-                        id: var_id.into(),
-                        item_id: id,
-                        infohash_v1: Some(ih1.into()),
-                        infohash_v2: None,
-                        quant_label: Some("source-tarball".into()),
-                        files_json: serde_json::json!([format!("{name}-linux-x86_64.tar.gz")]).to_string(),
-                        size_bytes,
-                        est_vram_gb: 0.0,
-                        est_kv_gb_per_8k: 0.0,
-                        magnet_uri: format!("magnet:?xt=urn:btih:{ih1}&dn={name}"),
-                        seeds: 12,
-                        leechers: 1,
-                        has_pickle: false,
-                        terms_gated: false,
-                        trust_json: serde_json::json!({"sig_scheme":"minisign","verified_org":true}).to_string(),
-                    }],
-                }
-            })
-            .collect()
-    }
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SyncSummary {
+    pub adapter: String,
+    pub fetched_items: usize,
+    pub merged_swarms: usize,
+    pub notes: Vec<String>,
 }
 
-#[async_trait]
-impl FeedAdapter for CuratedToolsFeed {
-    fn name(&self) -> &str {
-        "curated-tools"
-    }
-
-    async fn latest_drops(&self, limit: usize) -> Result<Vec<CatalogBundle>> {
-        Ok(Self::curated_bundles().into_iter().take(limit).collect())
-    }
-}
-
-/// Seed the local SQLite database with offline curated tools & sample open-weight catalog entries
-/// if empty, so TUI / Web UI / CLI / MCP have rich data immediately without live network calls.
+/// Seeds the offline catalog with:
+/// - All 14 curated AI tools from Mimir's embedded `omog-tools-starter-catalog.json` (13 active + Heretic archived ref)
+/// - Representative open-weight models (endangered <5 seeds, verified org, terms-gated, pickle-warning)
+/// - First-class Dataset entry (`RyokoAI/ShareGPT52K`)
 pub fn seed_offline_catalog(db: &Database) -> Result<usize> {
-    if !db.list_catalog(None, None)?.is_empty() {
-        return Ok(0);
-    }
     let mut count = 0usize;
-    for bundle in CuratedToolsFeed::curated_bundles() {
+
+    // 1. All 14 curated AI tools from embedded starter catalog
+    for bundle in starter_catalog::load_starter_tool_bundles() {
         db.upsert_catalog_item(&bundle.item)?;
         for v in &bundle.variants {
-            db.upsert_variant(v)?;
+            let _ = db.upsert_variant(v)?;
         }
         count += 1;
     }
-    // Also seed sample open-weight entries demonstrating Quant Matrix, VRAM fit, and terms-gated flags.
-    let sample_weights = vec![
+
+    // 2. Curated sample models + dataset (zero downloads; offline metadata)
+    let sample_bundles = vec![
         CatalogBundle {
             item: CatalogItem {
-                id: "unsloth/qwen3-32b-gguf".into(),
-                asset_type: "weight".into(),
+                id: "model:unsloth/Qwen3-32B-GGUF".into(),
+                item_type: "model".into(),
+                slug: "qwen3-32b-gguf".into(),
                 org: "unsloth".into(),
                 name: "Qwen3-32B-GGUF".into(),
+                category: "llm".into(),
+                repo_id: "unsloth/Qwen3-32B-GGUF".into(),
+                version: "main".into(),
+                revision: "a91f402".into(),
                 family: "Qwen3".into(),
-                summary: "Dynamic GGUF quants of Qwen3 32B (Model Packing Standard v1.1 hybrid swarm)".into(),
+                summary: "Unsloth Dynamic GGUF quantizations of Qwen3-32B (MPS v1.1 merged swarm across hubs)".into(),
                 license: "Apache-2.0".into(),
-                tags_json: r#"["gguf","llm","mps-v1.1"]"#.into(),
+                platforms_json: r#"["linux-x86_64","vulkan","rocm","macos-arm64"]"#.into(),
+                formats_json: r#"["gguf"]"#.into(),
+                packages_json: "[]".into(),
+                upstream_status: "active".into(),
+                trust_source: "verified_org".into(),
+                badges_json: r#"["sha256-verified","upstream-signed","safetensors-only","mps-v1.1","swarm-seeded"]"#.into(),
+                tags_json: r#"["gguf","llm","qwen3","mps-v1.1"]"#.into(),
                 source_adapter: "nostrface".into(),
                 release_ts: "2026-12-19T18:00:00Z".into(),
-                min_vram_gb: 21.5,
+                min_vram_gb: 22.4,
+                vetting_status: "vetted".into(),
             },
             variants: vec![
                 VariantRecord {
                     id: "qwen3-32b-q4km".into(),
-                    item_id: "unsloth/qwen3-32b-gguf".into(),
-                    infohash_v1: Some("a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1".into()),
-                    infohash_v2: Some("b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1".into()),
+                    item_id: "model:unsloth/Qwen3-32B-GGUF".into(),
+                    infohash_v1: Some("1111111111111111111111111111111111111111".into()),
+                    infohash_v2: Some("2222222222222222222222222222222222222222222222222222222222222222".into()),
                     quant_label: Some("Q4_K_M".into()),
                     files_json: r#"["Qwen3-32B-Q4_K_M.gguf"]"#.into(),
                     size_bytes: 19_800_000_000,
-                    est_vram_gb: 22.2,
-                    est_kv_gb_per_8k: 1.1,
-                    magnet_uri: "magnet:?xt=urn:btih:a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1&dn=Qwen3-32B-Q4_K_M".into(),
-                    seeds: 28,
+                    est_vram_gb: 22.4,
+                    est_kv_gb_per_8k: 1.8,
+                    magnet_uri: "magnet:?xt=urn:btih:1111111111111111111111111111111111111111&dn=Qwen3-32B-Q4_K_M".into(),
+                    magnet_v2_only: false,
+                    seeds: 23,
                     leechers: 6,
                     has_pickle: false,
                     terms_gated: false,
-                    trust_json: r#"{"nostr_sig":true,"sha256_manifest":true}"#.into(),
+                    terms_accepted_at: None,
+                    trust_source: "verified_org".into(),
+                    packing_version: Some("mps-1.1".into()),
+                    webseeds_json: "[]".into(),
+                    badges_json: r#"["sha256-verified","upstream-signed","mps-v1.1","swarm-seeded"]"#.into(),
+                    trust_json: r#"{"verified_org":true,"sha256_manifest":true}"#.into(),
                 },
                 VariantRecord {
                     id: "qwen3-32b-q80".into(),
-                    item_id: "unsloth/qwen3-32b-gguf".into(),
-                    infohash_v1: Some("a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2".into()),
+                    item_id: "model:unsloth/Qwen3-32B-GGUF".into(),
+                    infohash_v1: Some("3333333333333333333333333333333333333333".into()),
                     infohash_v2: None,
                     quant_label: Some("Q8_0".into()),
                     files_json: r#"["Qwen3-32B-Q8_0.gguf"]"#.into(),
                     size_bytes: 34_800_000_000,
                     est_vram_gb: 39.0,
-                    est_kv_gb_per_8k: 1.9,
-                    magnet_uri: "magnet:?xt=urn:btih:a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2&dn=Qwen3-32B-Q8_0".into(),
-                    seeds: 4,
+                    est_kv_gb_per_8k: 2.1,
+                    magnet_uri: "magnet:?xt=urn:btih:3333333333333333333333333333333333333333&dn=Qwen3-32B-Q8_0".into(),
+                    magnet_v2_only: false,
+                    seeds: 3,
                     leechers: 2,
                     has_pickle: false,
                     terms_gated: false,
-                    trust_json: r#"{"nostr_sig":true,"sha256_manifest":true}"#.into(),
+                    terms_accepted_at: None,
+                    trust_source: "indexer_key".into(),
+                    packing_version: Some("mps-1.1".into()),
+                    webseeds_json: "[]".into(),
+                    badges_json: r#"["sha256-verified","mps-v1.1"]"#.into(),
+                    trust_json: r#"{"signed_by":"indexer_key","endangered":true}"#.into(),
                 },
             ],
         },
         CatalogBundle {
             item: CatalogItem {
-                id: "meta-llama/llama-4-scout-17b-16e".into(),
-                asset_type: "weight".into(),
+                id: "dataset:RyokoAI/ShareGPT52K".into(),
+                item_type: "dataset".into(),
+                slug: "sharegpt52k".into(),
+                org: "RyokoAI".into(),
+                name: "ShareGPT52K".into(),
+                category: "dataset".into(),
+                repo_id: "RyokoAI/ShareGPT52K".into(),
+                version: "main".into(),
+                revision: "f81c20b".into(),
+                family: "instruct-dataset".into(),
+                summary: "Open multi-turn conversation dataset indexed on NostrFace (endangered swarm <5 seeds)".into(),
+                license: "Apache-2.0".into(),
+                platforms_json: r#"["linux-x86_64","python"]"#.into(),
+                formats_json: r#"["parquet","jsonl"]"#.into(),
+                packages_json: "[]".into(),
+                upstream_status: "active".into(),
+                trust_source: "indexer_key".into(),
+                badges_json: r#"["sha256-verified","safetensors-only","mps-v1.1"]"#.into(),
+                tags_json: r#"["dataset","sharegpt","endangered"]"#.into(),
+                source_adapter: "nostrface".into(),
+                release_ts: "2026-12-19T14:00:00Z".into(),
+                min_vram_gb: 0.0,
+                vetting_status: "vetted".into(),
+            },
+            variants: vec![VariantRecord {
+                id: "sharegpt52k-main".into(),
+                item_id: "dataset:RyokoAI/ShareGPT52K".into(),
+                infohash_v1: Some("5555555555555555555555555555555555555555".into()),
+                infohash_v2: None,
+                quant_label: Some("parquet".into()),
+                files_json: r#"["sg_90k_part1.json","sg_90k_part2.json"]"#.into(),
+                size_bytes: 678_000_000,
+                est_vram_gb: 0.0,
+                est_kv_gb_per_8k: 0.0,
+                magnet_uri: "magnet:?xt=urn:btih:5555555555555555555555555555555555555555&dn=ShareGPT52K".into(),
+                magnet_v2_only: false,
+                seeds: 2,
+                leechers: 1,
+                has_pickle: false,
+                terms_gated: false,
+                terms_accepted_at: None,
+                trust_source: "indexer_key".into(),
+                packing_version: Some("mps-1.1".into()),
+                webseeds_json: "[]".into(),
+                badges_json: r#"["sha256-verified","mps-v1.1"]"#.into(),
+                trust_json: r#"{"signed_by":"indexer_key","endangered":true}"#.into(),
+            }],
+        },
+        CatalogBundle {
+            item: CatalogItem {
+                id: "model:meta-llama/llama-4-scout-17b-16e".into(),
+                item_type: "model".into(),
+                slug: "llama-4-scout-17b-16e".into(),
                 org: "meta-llama".into(),
                 name: "Llama-4-Scout-17B-16E".into(),
+                category: "llm".into(),
+                repo_id: "meta-llama/llama-4-scout-17b-16e".into(),
+                version: "main".into(),
+                revision: "c33d09a".into(),
                 family: "Llama-4".into(),
                 summary: "Terms-gated MoE weights (never auto-approved; requires explicit human review)".into(),
                 license: "Llama-4-Community".into(),
+                platforms_json: r#"["linux-x86_64","vulkan","rocm"]"#.into(),
+                formats_json: r#"["gguf"]"#.into(),
+                packages_json: "[]".into(),
+                upstream_status: "active".into(),
+                trust_source: "verified_org".into(),
+                badges_json: r#"["upstream-signed","swarm-seeded"]"#.into(),
                 tags_json: r#"["moe","terms-gated"]"#.into(),
                 source_adapter: "openface".into(),
                 release_ts: "2026-12-18T12:00:00Z".into(),
                 min_vram_gb: 68.0,
+                vetting_status: "vetted".into(),
             },
             variants: vec![VariantRecord {
                 id: "llama4-scout-q4km".into(),
-                item_id: "meta-llama/llama-4-scout-17b-16e".into(),
+                item_id: "model:meta-llama/llama-4-scout-17b-16e".into(),
                 infohash_v1: Some("a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3".into()),
                 infohash_v2: None,
                 quant_label: Some("Q4_K_M".into()),
@@ -186,20 +211,183 @@ pub fn seed_offline_catalog(db: &Database) -> Result<usize> {
                 est_vram_gb: 71.7,
                 est_kv_gb_per_8k: 3.6,
                 magnet_uri: "magnet:?xt=urn:btih:a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3&dn=Llama-4-Scout-Q4_K_M".into(),
+                magnet_v2_only: false,
                 seeds: 19,
                 leechers: 5,
                 has_pickle: false,
                 terms_gated: true,
+                terms_accepted_at: None,
+                trust_source: "verified_org".into(),
+                packing_version: Some("mps-1.1".into()),
+                webseeds_json: "[]".into(),
+                badges_json: r#"["upstream-signed","mps-v1.1","swarm-seeded"]"#.into(),
                 trust_json: r#"{"verified_org":true,"terms_gated":true}"#.into(),
             }],
         },
     ];
-    for bundle in sample_weights {
+
+    for bundle in sample_bundles {
         db.upsert_catalog_item(&bundle.item)?;
         for v in &bundle.variants {
-            db.upsert_variant(v)?;
+            let _ = db.upsert_variant(v)?;
         }
         count += 1;
     }
+
     Ok(count)
+}
+
+/// Runs live read-only HTTP/JSON/RSS metadata polling for the requested adapter (or all enabled adapters)
+/// and merges results into SQLite deduplicating by `infohash_v1` / `infohash_v2`.
+/// Respects Pirate Face `robots.txt` `/api` disallow and NEVER downloads payload files!
+pub async fn sync_live_adapters(db: &Database, adapter: Option<&str>) -> Result<Vec<SyncSummary>> {
+    let target = adapter.unwrap_or("all").to_ascii_lowercase();
+    let mut summaries = Vec::new();
+
+    if target == "all" || target == "nostrface" {
+        match nostrface::fetch_nostrface_drops(25).await {
+            Ok(bundles) => {
+                let mut merged = 0usize;
+                for b in &bundles {
+                    db.upsert_catalog_item(&b.item)?;
+                    for v in &b.variants {
+                        if db.upsert_variant(v)? {
+                            merged += 1;
+                        }
+                    }
+                }
+                summaries.push(SyncSummary {
+                    adapter: "nostrface".into(),
+                    fetched_items: bundles.len(),
+                    merged_swarms: merged,
+                    notes: vec!["Polled https://nostrface.co/feed.xml (read-only RSS)".into()],
+                });
+            }
+            Err(e) => summaries.push(SyncSummary {
+                adapter: "nostrface".into(),
+                fetched_items: 0,
+                merged_swarms: 0,
+                notes: vec![format!("Poll error: {e}")],
+            }),
+        }
+    }
+
+    if target == "all" || target == "openface" {
+        match openface::fetch_openface_stats().await {
+            Ok(stats) => summaries.push(SyncSummary {
+                adapter: "openface".into(),
+                fetched_items: 0,
+                merged_swarms: 0,
+                notes: vec![format!(
+                    "OpenFace /api/v1/stats reachable (keys: {})",
+                    stats
+                        .as_object()
+                        .map(|m| m.len())
+                        .unwrap_or(0)
+                )],
+            }),
+            Err(e) => summaries.push(SyncSummary {
+                adapter: "openface".into(),
+                fetched_items: 0,
+                merged_swarms: 0,
+                notes: vec![format!("Poll error: {e}")],
+            }),
+        }
+    }
+
+    if target == "all" || target == "bitface" {
+        match bitface::fetch_bitface_models().await {
+            Ok(bundles) => {
+                let mut merged = 0usize;
+                for b in &bundles {
+                    db.upsert_catalog_item(&b.item)?;
+                    for v in &b.variants {
+                        if db.upsert_variant(v)? {
+                            merged += 1;
+                        }
+                    }
+                }
+                summaries.push(SyncSummary {
+                    adapter: "bitface".into(),
+                    fetched_items: bundles.len(),
+                    merged_swarms: merged,
+                    notes: vec!["Polled https://api.bitface.co/api/v1/models (v1 preferred, v2-only flagged)".into()],
+                });
+            }
+            Err(e) => summaries.push(SyncSummary {
+                adapter: "bitface".into(),
+                fetched_items: 0,
+                merged_swarms: 0,
+                notes: vec![format!("Poll error: {e}")],
+            }),
+        }
+    }
+
+    if target == "all" || target == "huggingface" {
+        match huggingface::fetch_hf_trending_gguf().await {
+            Ok(bundles) => {
+                for b in &bundles {
+                    db.upsert_catalog_item(&b.item)?;
+                    for v in &b.variants {
+                        let _ = db.upsert_variant(v)?;
+                    }
+                }
+                summaries.push(SyncSummary {
+                    adapter: "huggingface".into(),
+                    fetched_items: bundles.len(),
+                    merged_swarms: 0,
+                    notes: vec!["Polled Hugging Face trending GGUF discovery API (read-only)".into()],
+                });
+            }
+            Err(e) => summaries.push(SyncSummary {
+                adapter: "huggingface".into(),
+                fetched_items: 0,
+                merged_swarms: 0,
+                notes: vec![format!("Poll error: {e}")],
+            }),
+        }
+    }
+
+    if target == "github_releases" || target == "tools" {
+        let mut checked = 0usize;
+        let mut notes = Vec::new();
+        for rule in github_releases::default_tool_rules().into_iter().take(3) {
+            match github_releases::check_github_release(&rule, None).await {
+                Ok(Some(upd)) => {
+                    checked += 1;
+                    notes.push(format!("{} -> {}", upd.slug, upd.latest_tag));
+                }
+                Ok(None) => notes.push(format!("{}: no matching release", rule.slug)),
+                Err(e) => notes.push(format!("{}: {e}", rule.slug)),
+            }
+        }
+        summaries.push(SyncSummary {
+            adapter: "github_releases".into(),
+            fetched_items: checked,
+            merged_swarms: 0,
+            notes,
+        });
+    }
+
+    if target == "aur" || target == "aur_rpc" {
+        match github_releases::check_aur_packages(&["llama.cpp-gfx1151", "python-hermes-agent"]).await {
+            Ok(pkgs) => summaries.push(SyncSummary {
+                adapter: "aur_rpc".into(),
+                fetched_items: pkgs.len(),
+                merged_swarms: 0,
+                notes: pkgs
+                    .into_iter()
+                    .map(|p| format!("{} {} (out_of_date={})", p.name, p.version, p.out_of_date.is_some()))
+                    .collect(),
+            }),
+            Err(e) => summaries.push(SyncSummary {
+                adapter: "aur_rpc".into(),
+                fetched_items: 0,
+                merged_swarms: 0,
+                notes: vec![format!("Poll error: {e}")],
+            }),
+        }
+    }
+
+    Ok(summaries)
 }

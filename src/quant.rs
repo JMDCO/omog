@@ -101,6 +101,10 @@ pub fn estimate_kv_gb_per_8k(size_bytes: u64) -> f32 {
     (est * 100.0).round() / 100.0
 }
 
+pub fn estimate_vram_and_kv(size_bytes: u64, _quant: Option<&str>) -> (f32, f32) {
+    (estimate_vram_gb(size_bytes), estimate_kv_gb_per_8k(size_bytes))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

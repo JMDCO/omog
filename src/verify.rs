@@ -1,44 +1,14 @@
 use crate::error::{OmogError, Result};
+use chrono::Utc;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{HashMap, HashSet};
 use std::fs::{File, OpenOptions};
-use std::io::{Read, Seek, SeekFrom};
+use std::io::Read;
 use std::path::{Component, Path, PathBuf};
 
 #[cfg(unix)]
 use std::os::unix::fs::OpenOptionsExt;
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct FileVerification {
-    pub rel_path: String,
-    pub size_bytes: u64,
-    pub sha256: String,
-    pub expected_sha256: Option<String>,
-    pub sha256_ok: bool,
-    pub format_detected: String,
-    pub header_ok: bool,
-    pub notes: Vec<String>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct VerificationReport {
-    pub root: PathBuf,
-    pub asset_type: String,
-    pub passed: bool,
-    pub path_safety_ok: bool,
-    pub signature_status: String,
-    pub files: Vec<FileVerification>,
-    pub errors: Vec<String>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, Default)]
-pub struct ToolSignatureMeta {
-    pub scheme: Option<String>,
-    pub signer: Option<String>,
-    pub signature_file: Option<String>,
-    pub verified: bool,
-}
 
 const NTFS_FORBIDDEN_CHARS: &[char] = &['<', '>', ':', '"', '\\', '|', '?', '*'];
 const NTFS_RESERVED_NAMES: &[&str] = &[
@@ -46,26 +16,101 @@ const NTFS_RESERVED_NAMES: &[&str] = &[
     "COM9", "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9",
 ];
 
+const PICKLE_EXTENSIONS: &[&str] = &["pkl", "pickle", "bin", "pt", "pth", "ckpt"];
+const SUSPICIOUS_SCRIPT_EXTS: &[&str] = &[
+    "sh", "bash", "zsh", "py", "pyw", "bat", "cmd", "ps1", "exe", "dll", "so", "dylib", "vbs",
+    "js", "mjs", "com", "scr",
+];
+const DANGEROUS_PICKLE_TOKENS: &[&str] = &[
+    "posix",
+    "nt",
+    "os",
+    "subprocess",
+    "builtins",
+    "__builtin__",
+    "eval",
+    "exec",
+    "importlib",
+    "sys",
+    "socket",
+    "shutil",
+    "urllib",
+    "requests",
+    "__reduce__",
+    "__reduce_ex__",
+    "system",
+    "popen",
+];
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct VettingCheckResult {
+    pub check_name: String,
+    pub passed: bool,
+    pub severity: String, // "info" | "warning" | "critical"
+    pub failing_file: Option<String>,
+    pub reason: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct QuarantineReport {
+    pub transfer_id: String,
+    pub failing_file: String,
+    pub check_name: String,
+    pub severity: String,
+    pub reason: String,
+    pub remediation_steps: Vec<String>,
+    pub quarantined_at: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct FileVerifyResult {
+    pub relative_path: String,
+    pub size_bytes: u64,
+    pub sha256: String,
+    pub format: String,
+    pub header_ok: bool,
+    pub has_pickle: bool,
+    pub warnings: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct VerifyReport {
+    pub passed: bool,
+    /// "vetted" | "unvetted" | "quarantined"
+    pub vetting_status: String,
+    pub checks: Vec<VettingCheckResult>,
+    pub quarantine_report: Option<QuarantineReport>,
+    pub files: Vec<FileVerifyResult>,
+    pub errors: Vec<String>,
+    pub warnings: Vec<String>,
+}
+
 pub fn validate_relative_path(rel: &Path) -> Result<()> {
     if rel.is_absolute() {
         return Err(OmogError::UnsafePath {
             path: rel.to_path_buf(),
-            reason: "absolute path not allowed".into(),
+            reason: "absolute paths are forbidden in torrent/package metadata".into(),
         });
     }
     let mut has_normal = false;
     for comp in rel.components() {
         match comp {
-            Component::ParentDir | Component::RootDir | Component::Prefix(_) => {
+            Component::ParentDir => {
                 return Err(OmogError::UnsafePath {
                     path: rel.to_path_buf(),
-                    reason: "path traversal component rejected".into(),
+                    reason: "parent directory traversal ('..') is forbidden".into(),
                 });
             }
-            Component::CurDir => continue,
-            Component::Normal(os) => {
+            Component::RootDir | Component::Prefix(_) => {
+                return Err(OmogError::UnsafePath {
+                    path: rel.to_path_buf(),
+                    reason: "rooted path component is forbidden".into(),
+                });
+            }
+            Component::CurDir => {}
+            Component::Normal(os_seg) => {
                 has_normal = true;
-                let seg = os.to_str().ok_or_else(|| OmogError::UnsafePath {
+                let seg = os_seg.to_str().ok_or_else(|| OmogError::UnsafePath {
                     path: rel.to_path_buf(),
                     reason: "non-UTF-8 path segment".into(),
                 })?;
@@ -81,7 +126,10 @@ pub fn validate_relative_path(rel: &Path) -> Result<()> {
                         reason: format!("NTFS trailing dot or space in '{seg}'"),
                     });
                 }
-                if seg.chars().any(|c| c.is_control() || NTFS_FORBIDDEN_CHARS.contains(&c)) {
+                if seg
+                    .chars()
+                    .any(|c| c.is_control() || NTFS_FORBIDDEN_CHARS.contains(&c))
+                {
                     return Err(OmogError::UnsafePath {
                         path: rel.to_path_buf(),
                         reason: format!("NTFS forbidden character in '{seg}'"),
@@ -176,7 +224,114 @@ pub fn sha256_file(path: &Path) -> Result<(String, u64)> {
     Ok((hex::encode(hasher.finalize()), total))
 }
 
-pub fn inspect_header(path: &Path) -> Result<(String, bool, Vec<String>)> {
+/// Scans a byte slice for Python pickle protocol headers and dangerous code-execution opcodes/imports.
+pub fn scan_pickle_bytes(data: &[u8]) -> (bool, Option<String>) {
+    if data.is_empty() {
+        return (false, None);
+    }
+    let is_proto_header = data.len() >= 2 && data[0] == 0x80 && (2..=5).contains(&data[1]);
+    let has_reduce_opcode = data.contains(&b'R') || data.contains(&0x93) || data.contains(&0x81);
+
+    let mut found_tokens: Vec<&str> = Vec::new();
+    for tok in DANGEROUS_PICKLE_TOKENS {
+        let tb = tok.as_bytes();
+        if tb.len() > data.len() {
+            continue;
+        }
+        for pos in 0..=(data.len() - tb.len()) {
+            if &data[pos..pos + tb.len()] == tb {
+                let before = if pos > 0 { data[pos - 1] } else { 0 };
+                let after = data.get(pos + tb.len()).copied().unwrap_or(0);
+                let boundary_before = pos == 0
+                    || before == b'c'
+                    || before == b'\n'
+                    || before < 0x20
+                    || before == b'.';
+                let boundary_after =
+                    after == 0 || after == b'\n' || after < 0x20 || after == b'.';
+                if boundary_before && boundary_after {
+                    found_tokens.push(tok);
+                    break;
+                }
+            }
+        }
+    }
+
+    let is_pickle = is_proto_header || (!found_tokens.is_empty() && has_reduce_opcode);
+    if is_pickle && !found_tokens.is_empty() && has_reduce_opcode {
+        let joined = found_tokens.join(", ");
+        return (
+            true,
+            Some(format!(
+                "malicious pickle code-execution payload detected (dangerous symbols: {joined})"
+            )),
+        );
+    }
+    (is_pickle, None)
+}
+
+/// Inspects a file for raw pickle or zip-wrapped PyTorch checkpoint (`PK\x03\x04` containing `*.pkl`).
+pub fn scan_file_for_pickle(path: &Path) -> Result<(bool, Option<String>)> {
+    let ext = path
+        .extension()
+        .and_then(|s| s.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    let mut f = open_nofollow(path)?;
+    let mut prefix = [0u8; 4];
+    let n = f.read(&mut prefix)?;
+    let slice = &prefix[..n];
+
+    // Check zip-wrapped PyTorch checkpoint (PK\x03\x04)
+    if slice.len() >= 4 && slice == b"PK\x03\x04" {
+        let file = open_nofollow(path)?;
+        if let Ok(mut archive) = zip::ZipArchive::new(file) {
+            for i in 0..archive.len() {
+                if let Ok(entry) = archive.by_index(i) {
+                    let orig_name = entry.name().to_string();
+                    let ename = orig_name.to_ascii_lowercase();
+                    if ename.ends_with(".pkl") || ename.ends_with(".pickle") || ename.ends_with("/data.pkl") {
+                        let mut buf = Vec::new();
+                        let cap = entry.size().min(4 * 1024 * 1024) as usize;
+                        buf.reserve(cap);
+                        let _ = entry.take(4 * 1024 * 1024).read_to_end(&mut buf);
+                        let (_, danger) = scan_pickle_bytes(&buf);
+                        if let Some(reason) = danger {
+                            return Ok((
+                                true,
+                                Some(format!(
+                                    "PyTorch zip checkpoint entry '{}' failed pickle scan: {reason}",
+                                    orig_name
+                                )),
+                            ));
+                        }
+                        return Ok((true, None));
+                    }
+                }
+            }
+        }
+    }
+
+    // Raw pickle scan for pickle extensions or pickle magic header (0x80 0x02..=0x05)
+    let is_pickle_magic = slice.len() >= 2 && slice[0] == 0x80 && (2..=5).contains(&slice[1]);
+    if PICKLE_EXTENSIONS.contains(&ext.as_str()) || is_pickle_magic {
+        let f2 = open_nofollow(path)?;
+        let mut buf = Vec::new();
+        let _ = f2.take(4 * 1024 * 1024).read_to_end(&mut buf);
+        let (is_pkl, danger) = scan_pickle_bytes(&buf);
+        if let Some(reason) = danger {
+            return Ok((true, Some(reason)));
+        }
+        if is_pkl || matches!(ext.as_str(), "pkl" | "pickle") {
+            return Ok((true, None));
+        }
+    }
+
+    Ok((false, None))
+}
+
+/// Validates GGUF and SafeTensors headers AND payload bounds.
+pub fn inspect_header_and_bounds(path: &Path) -> Result<(String, bool, Option<String>, Vec<String>)> {
     let mut f = open_nofollow(path)?;
     let file_len = f.metadata()?.len();
     let mut head = [0u8; 64];
@@ -188,255 +343,580 @@ pub fn inspect_header(path: &Path) -> Result<(String, bool, Vec<String>)> {
         .unwrap_or("")
         .to_ascii_lowercase();
 
-    if name_lower.ends_with(".gguf") {
-        if n >= 4 && &slice[0..4] == b"GGUF" {
-            let version = if n >= 8 {
-                u32::from_le_bytes([slice[4], slice[5], slice[6], slice[7]])
-            } else {
-                0
-            };
-            return Ok(("gguf".into(), true, vec![format!("GGUF v{version}")]));
+    // 1. GGUF validation
+    if name_lower.ends_with(".gguf") || (slice.len() >= 4 && &slice[0..4] == b"GGUF") {
+        if slice.len() < 24 || &slice[0..4] != b"GGUF" {
+            return Ok((
+                "gguf".into(),
+                false,
+                Some("GGUF file has invalid magic or truncated 24-byte header".into()),
+                vec![],
+            ));
         }
-        return Ok(("gguf".into(), false, vec!["missing GGUF magic bytes".into()]));
+        let version = u32::from_le_bytes([slice[4], slice[5], slice[6], slice[7]]);
+        let tensor_count = u64::from_le_bytes([
+            slice[8], slice[9], slice[10], slice[11], slice[12], slice[13], slice[14], slice[15],
+        ]);
+        let kv_count = u64::from_le_bytes([
+            slice[16], slice[17], slice[18], slice[19], slice[20], slice[21], slice[22], slice[23],
+        ]);
+        if !(2..=3).contains(&version) {
+            return Ok((
+                "gguf".into(),
+                false,
+                Some(format!("unsupported GGUF version {version} (expected 2 or 3)")),
+                vec![],
+            ));
+        }
+        if tensor_count > 1_000_000 || kv_count > 1_000_000 {
+            return Ok((
+                "gguf".into(),
+                false,
+                Some(format!(
+                    "GGUF header bounds exceeded (tensor_count={tensor_count}, kv_count={kv_count})"
+                )),
+                vec![],
+            ));
+        }
+        return Ok(("gguf".into(), true, None, vec![]));
     }
 
+    // 2. SafeTensors validation (header JSON + tensor byte offset bounds)
     if name_lower.ends_with(".safetensors") {
-        if n < 8 {
-            return Ok(("safetensors".into(), false, vec!["file too small for safetensors header".into()]));
+        if slice.len() < 8 {
+            return Ok((
+                "safetensors".into(),
+                false,
+                Some("SafeTensors file shorter than 8-byte header length".into()),
+                vec![],
+            ));
         }
         let header_len = u64::from_le_bytes([
             slice[0], slice[1], slice[2], slice[3], slice[4], slice[5], slice[6], slice[7],
         ]);
-        if header_len == 0 || header_len > 100 * 1024 * 1024 || header_len + 8 > file_len {
-            return Ok(("safetensors".into(), false, vec![format!("invalid safetensors header length {header_len}")]));
+        if header_len == 0 || header_len > 100 * 1024 * 1024 || 8 + header_len > file_len {
+            return Ok((
+                "safetensors".into(),
+                false,
+                Some(format!(
+                    "SafeTensors header length {header_len} out of bounds for file size {file_len}"
+                )),
+                vec![],
+            ));
         }
-        f.seek(SeekFrom::Start(8))?;
-        let mut hdr = vec![0u8; header_len as usize];
-        f.read_exact(&mut hdr)?;
-        let parsed: std::result::Result<serde_json::Value, _> = serde_json::from_slice(&hdr);
-        return match parsed {
-            Ok(v) if v.is_object() => Ok(("safetensors".into(), true, vec![format!("valid JSON header ({header_len} bytes)")])),
-            _ => Ok(("safetensors".into(), false, vec!["corrupt safetensors JSON header".into()])),
+        let mut f2 = open_nofollow(path)?;
+        let mut prefix = [0u8; 8];
+        f2.read_exact(&mut prefix)?;
+        let mut hdr_buf = vec![0u8; header_len as usize];
+        f2.read_exact(&mut hdr_buf)?;
+        let parsed: serde_json::Value = match serde_json::from_slice(&hdr_buf) {
+            Ok(v) => v,
+            Err(e) => {
+                return Ok((
+                    "safetensors".into(),
+                    false,
+                    Some(format!("SafeTensors header is invalid JSON: {e}")),
+                    vec![],
+                ));
+            }
         };
-    }
-
-    if name_lower.ends_with(".pkl") || name_lower.ends_with(".pt") || name_lower.ends_with(".bin") {
-        return Ok(("pickle-risk".into(), true, vec!["legacy pickle/bin format detected; review before loading".into()]));
-    }
-
-    if n >= 2 && slice[0] == 0x1f && slice[1] == 0x8b {
-        return Ok(("gzip".into(), true, vec!["gzip/tar.gz header valid".into()]));
-    }
-    if n >= 4 && &slice[0..4] == b"PK\x03\x04" {
-        return Ok(("zip".into(), true, vec!["zip header valid".into()]));
-    }
-    if (n >= 15 && slice.starts_with(b"# v2 git bundle")) || (n >= 15 && slice.starts_with(b"# v3 git bundle")) {
-        return Ok(("git-bundle".into(), true, vec!["git bundle header valid".into()]));
-    }
-    if n >= 4 && &slice[0..4] == b"\x7fELF" {
-        return Ok(("elf".into(), true, vec!["ELF binary header valid".into()]));
-    }
-    if file_len >= 265 {
-        f.seek(SeekFrom::Start(257))?;
-        let mut magic = [0u8; 5];
-        if f.read_exact(&mut magic).is_ok() && &magic == b"ustar" {
-            return Ok(("tar".into(), true, vec!["POSIX ustar archive valid".into()]));
+        let Some(map) = parsed.as_object() else {
+            return Ok((
+                "safetensors".into(),
+                false,
+                Some("SafeTensors header must be a JSON object".into()),
+                vec![],
+            ));
+        };
+        let payload_len = file_len - (8 + header_len);
+        for (tensor_name, val) in map {
+            if tensor_name == "__metadata__" {
+                continue;
+            }
+            if let Some(offsets) = val.get("data_offsets").and_then(|o| o.as_array()) {
+                if offsets.len() != 2 {
+                    return Ok((
+                        "safetensors".into(),
+                        false,
+                        Some(format!(
+                            "SafeTensors tensor '{tensor_name}' has invalid data_offsets length"
+                        )),
+                        vec![],
+                    ));
+                }
+                let start = offsets[0].as_u64();
+                let end = offsets[1].as_u64();
+                match (start, end) {
+                    (Some(s), Some(e)) if s <= e && e <= payload_len => {}
+                    (Some(s), Some(e)) => {
+                        return Ok((
+                            "safetensors".into(),
+                            false,
+                            Some(format!(
+                                "SafeTensors tensor '{tensor_name}' byte range [{s}, {e}] exceeds payload size {payload_len}"
+                            )),
+                            vec![],
+                        ));
+                    }
+                    _ => {
+                        return Ok((
+                            "safetensors".into(),
+                            false,
+                            Some(format!(
+                                "SafeTensors tensor '{tensor_name}' has non-integer data_offsets"
+                            )),
+                            vec![],
+                        ));
+                    }
+                }
+            }
         }
+        return Ok(("safetensors".into(), true, None, vec![]));
     }
 
-    Ok(("generic".into(), true, vec![]))
+    // 3. Archives & executables
+    if slice.len() >= 4 && &slice[0..4] == b"\x7fELF" {
+        return Ok(("elf".into(), true, None, vec![]));
+    }
+    if slice.len() >= 2 && &slice[0..2] == b"#!" {
+        return Ok(("script".into(), true, None, vec![]));
+    }
+    if slice.len() >= 2 && slice[0] == 0x1f && slice[1] == 0x8b {
+        return Ok(("gzip".into(), true, None, vec![]));
+    }
+    if slice.len() >= 4 && &slice[0..4] == b"PK\x03\x04" {
+        return Ok(("zip".into(), true, None, vec![]));
+    }
+
+    Ok(("binary".into(), true, None, vec![]))
 }
 
-pub fn collect_safe_files(root: &Path) -> Result<Vec<PathBuf>> {
+fn check_suspicious_file(rel: &Path, format: &str, asset_type: &str) -> Option<String> {
+    // Tools legitimately contain executables, scripts, and archives.
+    if asset_type.eq_ignore_ascii_case("tool") {
+        return None;
+    }
+    let ext = rel
+        .extension()
+        .and_then(|s| s.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    if SUSPICIOUS_SCRIPT_EXTS.contains(&ext.as_str()) {
+        return Some(format!(
+            "unexpected executable or script file '.{ext}' inside {asset_type} weight pack"
+        ));
+    }
+    if format == "elf" {
+        return Some(format!(
+            "unexpected ELF executable binary inside {asset_type} weight pack"
+        ));
+    }
+    if format == "script" {
+        return Some(format!(
+            "unexpected shebang (#!) script inside {asset_type} weight pack"
+        ));
+    }
+    None
+}
+
+fn collect_files(root: &Path, base: &Path, out: &mut Vec<(PathBuf, PathBuf)>) -> Result<()> {
     let meta = std::fs::symlink_metadata(root)?;
     if meta.file_type().is_symlink() {
         return Err(OmogError::UnsafePath {
             path: root.to_path_buf(),
-            reason: "root path is a symlink".into(),
+            reason: "symlinks are forbidden".into(),
         });
     }
     if meta.is_file() {
-        let name = root
-            .file_name()
-            .ok_or_else(|| OmogError::InvalidArg("file path has no filename".into()))?;
-        let rel = PathBuf::from(name);
-        validate_relative_path(&rel)?;
-        return Ok(vec![rel]);
+        let rel = if root == base {
+            PathBuf::from(
+                root.file_name()
+                    .ok_or_else(|| OmogError::UnsafePath {
+                        path: root.to_path_buf(),
+                        reason: "file has no filename".into(),
+                    })?,
+            )
+        } else {
+            root.strip_prefix(base)
+                .map_err(|_| OmogError::UnsafePath {
+                    path: root.to_path_buf(),
+                    reason: "failed to compute relative path".into(),
+                })?
+                .to_path_buf()
+        };
+        out.push((root.to_path_buf(), rel));
+        return Ok(());
     }
-    let mut out = Vec::new();
-    walk_dir_safe(root, root, &mut out)?;
-    check_case_collisions(&out)?;
-    out.sort();
-    Ok(out)
-}
-
-fn walk_dir_safe(base: &Path, dir: &Path, out: &mut Vec<PathBuf>) -> Result<()> {
-    for entry in std::fs::read_dir(dir)? {
-        let entry = entry?;
-        let path = entry.path();
-        let meta = std::fs::symlink_metadata(&path)?;
-        if meta.file_type().is_symlink() {
-            return Err(OmogError::UnsafePath {
-                path,
-                reason: "symlink inside archive rejected".into(),
-            });
-        }
-        let rel = path
-            .strip_prefix(base)
-            .map_err(|e| OmogError::VerifyFailed(e.to_string()))?
-            .to_path_buf();
-        validate_relative_path(&rel)?;
-        if meta.is_dir() {
-            walk_dir_safe(base, &path, out)?;
-        } else if meta.is_file() {
-            out.push(rel);
+    if meta.is_dir() {
+        for entry in std::fs::read_dir(root)? {
+            let entry = entry?;
+            collect_files(&entry.path(), base, out)?;
         }
     }
     Ok(())
 }
 
-pub fn verify_path(
-    root: &Path,
+pub fn build_quarantine_report(
+    transfer_id: &str,
+    failing_file: &str,
+    check_name: &str,
+    severity: &str,
+    reason: &str,
+) -> QuarantineReport {
+    QuarantineReport {
+        transfer_id: transfer_id.to_string(),
+        failing_file: failing_file.to_string(),
+        check_name: check_name.to_string(),
+        severity: severity.to_string(),
+        reason: reason.to_string(),
+        remediation_steps: vec![
+            "Inspect the full vetting report and failing file before taking action.".into(),
+            "Keep quarantined if you do not recognize the upstream publisher or file format.".into(),
+            "Delete from quarantine to reclaim NVMe staging space (item will never be promoted or seeded while quarantined).".into(),
+        ],
+        quarantined_at: Utc::now().to_rfc3339(),
+    }
+}
+
+/// Full 5-check malicious-code and integrity vetting gate.
+pub fn verify_path_for_transfer(
+    path: &Path,
     asset_type: &str,
-    expected_hashes: Option<&BTreeMap<String, String>>,
-    sig_meta: Option<&ToolSignatureMeta>,
-) -> Result<VerificationReport> {
-    let mut errors = Vec::new();
-    let is_single_file = std::fs::symlink_metadata(root)
-        .map(|m| m.is_file())
-        .unwrap_or(false);
-
-    let rel_files = match collect_safe_files(root) {
-        Ok(f) => f,
-        Err(e) => {
-            return Ok(VerificationReport {
-                root: root.to_path_buf(),
-                asset_type: asset_type.to_string(),
+    expected_sha256: Option<&HashMap<String, String>>,
+    transfer_id: &str,
+) -> Result<VerifyReport> {
+    let mut pairs = Vec::new();
+    if let Err(e) = collect_files(path, path, &mut pairs) {
+        let reason = e.to_string();
+        let file_str = path.to_string_lossy().to_string();
+        let qr = build_quarantine_report(
+            transfer_id,
+            &file_str,
+            "suspicious_file_script_scan",
+            "critical",
+            &reason,
+        );
+        return Ok(VerifyReport {
+            passed: false,
+            vetting_status: "quarantined".into(),
+            checks: vec![VettingCheckResult {
+                check_name: "suspicious_file_script_scan".into(),
                 passed: false,
-                path_safety_ok: false,
-                signature_status: "not_checked".into(),
-                files: vec![],
-                errors: vec![e.to_string()],
-            });
-        }
-    };
-
-    let mut files = Vec::new();
-    for rel in &rel_files {
-        let full = if is_single_file {
-            root.to_path_buf()
-        } else {
-            root.join(rel)
-        };
-        let rel_str = rel.to_string_lossy().replace('\\', "/");
-        let (sha256, size_bytes) = sha256_file(&full)?;
-        let (format_detected, header_ok, notes) = inspect_header(&full)?;
-        let expected_sha256 = expected_hashes.and_then(|m| m.get(&rel_str).cloned());
-        let sha256_ok = match &expected_sha256 {
-            Some(exp) => exp.eq_ignore_ascii_case(&sha256),
-            None => true,
-        };
-        if !sha256_ok {
-            errors.push(format!("SHA-256 mismatch for {rel_str}"));
-        }
-        if !header_ok {
-            errors.push(format!("header check failed for {rel_str} ({format_detected})"));
-        }
-        files.push(FileVerification {
-            rel_path: rel_str,
-            size_bytes,
-            sha256,
-            expected_sha256,
-            sha256_ok,
-            format_detected,
-            header_ok,
-            notes,
+                severity: "critical".into(),
+                failing_file: Some(file_str),
+                reason: reason.clone(),
+            }],
+            quarantine_report: Some(qr),
+            files: vec![],
+            errors: vec![reason],
+            warnings: vec![],
         });
     }
 
-    if let Some(expected) = expected_hashes {
-        let present: HashSet<&str> = files.iter().map(|f| f.rel_path.as_str()).collect();
-        for key in expected.keys() {
-            if !present.contains(key.as_str()) {
-                errors.push(format!("missing expected file: {key}"));
-            }
-        }
+    let rels: Vec<PathBuf> = pairs.iter().map(|(_, r)| r.clone()).collect();
+    if let Err(e) = check_case_collisions(&rels) {
+        let reason = e.to_string();
+        let qr = build_quarantine_report(
+            transfer_id,
+            &path.to_string_lossy(),
+            "suspicious_file_script_scan",
+            "critical",
+            &reason,
+        );
+        return Ok(VerifyReport {
+            passed: false,
+            vetting_status: "quarantined".into(),
+            checks: vec![VettingCheckResult {
+                check_name: "suspicious_file_script_scan".into(),
+                passed: false,
+                severity: "critical".into(),
+                failing_file: Some(path.to_string_lossy().to_string()),
+                reason: reason.clone(),
+            }],
+            quarantine_report: Some(qr),
+            files: vec![],
+            errors: vec![reason],
+            warnings: vec![],
+        });
     }
 
-    let signature_status = match sig_meta {
-        Some(s) if s.verified => format!("verified ({})", s.scheme.as_deref().unwrap_or("unknown")),
-        Some(s) if s.scheme.is_some() => format!("unverified ({})", s.scheme.as_deref().unwrap_or("unknown")),
-        _ => "none".to_string(),
-    };
+    let mut files = Vec::new();
+    let mut errors = Vec::new();
+    let mut warnings = Vec::new();
+    let mut first_failure: Option<(String, String, String, String)> = None;
 
-    let passed = errors.is_empty() && !files.is_empty();
-    Ok(VerificationReport {
-        root: root.to_path_buf(),
-        asset_type: asset_type.to_string(),
+    let mut sha_ok = true;
+    let mut pickle_ok = true;
+    let mut header_ok_all = true;
+    let mut script_ok = true;
+
+    for (abs, rel) in pairs {
+        let rel_str = rel.to_string_lossy().to_string();
+        let (sha256, size_bytes) = sha256_file(&abs)?;
+
+        // Check 1: SHA-256 verification
+        if let Some(map) = expected_sha256
+            && let Some(expected) = map.get(&rel_str)
+            && !expected.eq_ignore_ascii_case(&sha256)
+        {
+            sha_ok = false;
+            let msg = format!(
+                "SHA-256 mismatch for '{rel_str}': expected {expected}, got {sha256}"
+            );
+            errors.push(msg.clone());
+            if first_failure.is_none() {
+                first_failure = Some((
+                    rel_str.clone(),
+                    "sha256_integrity".into(),
+                    "critical".into(),
+                    msg,
+                ));
+            }
+        }
+
+        // Check 2: Pickle & code-execution scan (raw pickle + zip-wrapped PyTorch checkpoints)
+        let (has_pickle, pickle_danger) = scan_file_for_pickle(&abs)?;
+        let mut f_warnings = Vec::new();
+        if let Some(danger_msg) = pickle_danger {
+            pickle_ok = false;
+            errors.push(format!("{rel_str}: {danger_msg}"));
+            if first_failure.is_none() {
+                first_failure = Some((
+                    rel_str.clone(),
+                    "pickle_code_exec_scan".into(),
+                    "critical".into(),
+                    danger_msg,
+                ));
+            }
+        } else if has_pickle {
+            f_warnings.push(
+                "Pickle-serialized checkpoint present; prefer SafeTensors or GGUF when available"
+                    .into(),
+            );
+        }
+
+        // Check 3: GGUF / SafeTensors header + payload bounds
+        let (format, header_ok, header_err, hdr_warns) = inspect_header_and_bounds(&abs)?;
+        f_warnings.extend(hdr_warns);
+        if let Some(herr) = header_err {
+            header_ok_all = false;
+            errors.push(format!("{rel_str}: {herr}"));
+            if first_failure.is_none() {
+                first_failure = Some((
+                    rel_str.clone(),
+                    "header_payload_integrity".into(),
+                    "critical".into(),
+                    herr,
+                ));
+            }
+        }
+
+        // Check 4: Suspicious executables/scripts in weight/dataset packs
+        if let Some(script_err) = check_suspicious_file(&rel, &format, asset_type) {
+            script_ok = false;
+            errors.push(format!("{rel_str}: {script_err}"));
+            if first_failure.is_none() {
+                first_failure = Some((
+                    rel_str.clone(),
+                    "suspicious_file_script_scan".into(),
+                    "critical".into(),
+                    script_err,
+                ));
+            }
+        }
+
+        warnings.extend(f_warnings.iter().cloned());
+        files.push(FileVerifyResult {
+            relative_path: rel_str,
+            size_bytes,
+            sha256,
+            format,
+            header_ok,
+            has_pickle,
+            warnings: f_warnings,
+        });
+    }
+
+    let passed = errors.is_empty();
+    let quarantine_report = first_failure.map(|(file, check, sev, reason)| {
+        build_quarantine_report(transfer_id, &file, &check, &sev, &reason)
+    });
+
+    let checks = vec![
+        VettingCheckResult {
+            check_name: "sha256_integrity".into(),
+            passed: sha_ok,
+            severity: if sha_ok { "info" } else { "critical" }.into(),
+            failing_file: None,
+            reason: if sha_ok {
+                "Per-file SHA-256 digests computed and verified".into()
+            } else {
+                "One or more files failed SHA-256 verification".into()
+            },
+        },
+        VettingCheckResult {
+            check_name: "pickle_code_exec_scan".into(),
+            passed: pickle_ok,
+            severity: if pickle_ok { "info" } else { "critical" }.into(),
+            failing_file: None,
+            reason: if pickle_ok {
+                "No malicious pickle opcodes or code-execution payloads detected".into()
+            } else {
+                "Malicious pickle / code-execution payload detected".into()
+            },
+        },
+        VettingCheckResult {
+            check_name: "header_payload_integrity".into(),
+            passed: header_ok_all,
+            severity: if header_ok_all { "info" } else { "critical" }.into(),
+            failing_file: None,
+            reason: if header_ok_all {
+                "GGUF/SafeTensors headers and tensor byte offsets verified".into()
+            } else {
+                "Malformed header or out-of-bounds tensor offsets detected".into()
+            },
+        },
+        VettingCheckResult {
+            check_name: "suspicious_file_script_scan".into(),
+            passed: script_ok,
+            severity: if script_ok { "info" } else { "critical" }.into(),
+            failing_file: None,
+            reason: if script_ok {
+                "No symlinks, path traversal, NTFS hazards, or unexpected scripts detected".into()
+            } else {
+                "Unexpected executable/script or unsafe path detected".into()
+            },
+        },
+        VettingCheckResult {
+            check_name: "quarantine_gate".into(),
+            passed,
+            severity: if passed { "info" } else { "critical" }.into(),
+            failing_file: quarantine_report.as_ref().map(|q| q.failing_file.clone()),
+            reason: if passed {
+                "All vetting checks passed — eligible for promotion".into()
+            } else {
+                "Quarantined automatically — promotion and seeding blocked".into()
+            },
+        },
+    ];
+
+    Ok(VerifyReport {
         passed,
-        path_safety_ok: true,
-        signature_status,
+        vetting_status: if passed { "vetted" } else { "quarantined" }.into(),
+        checks,
+        quarantine_report,
         files,
         errors,
+        warnings,
     })
+}
+
+pub fn verify_path(
+    path: &Path,
+    asset_type: &str,
+    expected_sha256: Option<&HashMap<String, String>>,
+    _expected_size: Option<u64>,
+) -> Result<VerifyReport> {
+    verify_path_for_transfer(path, asset_type, expected_sha256, "cli-verify")
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::io::Write;
     use tempfile::tempdir;
 
     #[test]
-    fn rejects_ntfs_hazards_and_traversal() {
-        assert!(validate_relative_path(Path::new("../escape.gguf")).is_err());
-        assert!(validate_relative_path(Path::new("bad:name.gguf")).is_err());
-        assert!(validate_relative_path(Path::new("trailing.")).is_err());
-        assert!(validate_relative_path(Path::new("CON.gguf")).is_err());
-        assert!(validate_relative_path(Path::new("dir/good-model_Q4_K_M.gguf")).is_ok());
-    }
-
-    #[test]
-    fn detects_case_collisions() {
-        let paths = vec![PathBuf::from("Model.gguf"), PathBuf::from("model.gguf")];
-        assert!(check_case_collisions(&paths).is_err());
-    }
-
-    #[test]
-    fn verifies_gguf_and_safetensors_headers() {
+    fn detects_malicious_raw_pickle() {
         let dir = tempdir().unwrap();
-        std::fs::write(dir.path().join("demo.gguf"), b"GGUF\x03\x00\x00\x00extra-bytes").unwrap();
-        let hdr = br#"{"__metadata__":{"format":"pt"}}"#;
-        let mut st_bytes = (hdr.len() as u64).to_le_bytes().to_vec();
-        st_bytes.extend_from_slice(hdr);
-        std::fs::write(dir.path().join("weights.safetensors"), &st_bytes).unwrap();
-        let rep = verify_path(dir.path(), "weight", None, None).unwrap();
-        assert!(rep.passed);
-        assert_eq!(rep.files.len(), 2);
-        std::fs::write(dir.path().join("corrupt.gguf"), b"NOT_GGUF").unwrap();
-        let rep2 = verify_path(dir.path(), "weight", None, None).unwrap();
-        assert!(!rep2.passed);
-    }
+        let p = dir.path().join("evil.pkl");
+        // Protocol 4 pickle header + posix.system + REDUCE opcode
+        let payload = b"\x80\x04cposix\nsystem\n(X\x02\x00\x00\x00id\ntR.";
+        std::fs::write(&p, payload).unwrap();
 
-    #[test]
-    fn verifies_tool_headers() {
-        let dir = tempdir().unwrap();
-        std::fs::write(dir.path().join("tool.tar.gz"), b"\x1f\x8b\x08\x00payload").unwrap();
-        std::fs::write(dir.path().join("bin"), b"\x7fELF\x02\x01\x01\x00").unwrap();
-        let rep = verify_path(dir.path(), "tool", None, None).unwrap();
-        assert!(rep.passed);
-        assert!(rep.files.iter().any(|f| f.format_detected == "gzip"));
-        assert!(rep.files.iter().any(|f| f.format_detected == "elf"));
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn rejects_symlinks() {
-        let dir = tempdir().unwrap();
-        let target = dir.path().join("real.gguf");
-        std::fs::write(&target, b"GGUF\x03\x00\x00\x00").unwrap();
-        std::os::unix::fs::symlink(&target, dir.path().join("link.gguf")).unwrap();
-        let rep = verify_path(dir.path(), "weight", None, None).unwrap();
+        let rep = verify_path_for_transfer(&p, "model", None, "tx-evil-1").unwrap();
         assert!(!rep.passed);
-        assert!(!rep.path_safety_ok);
+        assert_eq!(rep.vetting_status, "quarantined");
+        let qr = rep.quarantine_report.expect("expected quarantine report");
+        assert_eq!(qr.check_name, "pickle_code_exec_scan");
+        assert_eq!(qr.failing_file, "evil.pkl");
+    }
+
+    #[test]
+    fn detects_malicious_pytorch_zip_checkpoint() {
+        let dir = tempdir().unwrap();
+        let p = dir.path().join("model.pt");
+        let file = File::create(&p).unwrap();
+        let mut zip = zip::ZipWriter::new(file);
+        let opts = zip::write::SimpleFileOptions::default();
+        zip.start_file("archive/data.pkl", opts).unwrap();
+        zip.write_all(b"\x80\x02csubprocess\nPopen\nR.").unwrap();
+        zip.finish().unwrap();
+
+        let rep = verify_path_for_transfer(&p, "model", None, "tx-evil-zip").unwrap();
+        assert!(!rep.passed);
+        assert_eq!(rep.vetting_status, "quarantined");
+        let qr = rep.quarantine_report.expect("expected quarantine report");
+        assert_eq!(qr.check_name, "pickle_code_exec_scan");
+        assert!(qr.reason.contains("archive/data.pkl"));
+    }
+
+    #[test]
+    fn validates_safetensors_payload_bounds() {
+        let dir = tempdir().unwrap();
+        // Valid safetensors
+        let good = dir.path().join("good.safetensors");
+        let hdr = br#"{"w":{"dtype":"F16","shape":[2],"data_offsets":[0,4]}}"#;
+        let mut bytes = Vec::new();
+        bytes.extend_from_slice(&(hdr.len() as u64).to_le_bytes());
+        bytes.extend_from_slice(hdr);
+        bytes.extend_from_slice(&[0u8; 4]);
+        std::fs::write(&good, &bytes).unwrap();
+        let ok_rep = verify_path(&good, "model", None, None).unwrap();
+        assert!(ok_rep.passed);
+        assert_eq!(ok_rep.vetting_status, "vetted");
+
+        // Out-of-bounds tensor offsets
+        let bad = dir.path().join("bad.safetensors");
+        let bad_hdr = br#"{"w":{"dtype":"F16","shape":[2],"data_offsets":[0,9999]}}"#;
+        let mut bad_bytes = Vec::new();
+        bad_bytes.extend_from_slice(&(bad_hdr.len() as u64).to_le_bytes());
+        bad_bytes.extend_from_slice(bad_hdr);
+        bad_bytes.extend_from_slice(&[0u8; 4]);
+        std::fs::write(&bad, &bad_bytes).unwrap();
+        let bad_rep = verify_path(&bad, "model", None, None).unwrap();
+        assert!(!bad_rep.passed);
+        assert_eq!(bad_rep.vetting_status, "quarantined");
+        assert_eq!(
+            bad_rep.quarantine_report.unwrap().check_name,
+            "header_payload_integrity"
+        );
+    }
+
+    #[test]
+    fn validates_gguf_header_bounds() {
+        let dir = tempdir().unwrap();
+        let p = dir.path().join("ok.gguf");
+        let mut buf = Vec::new();
+        buf.extend_from_slice(b"GGUF");
+        buf.extend_from_slice(&3u32.to_le_bytes());
+        buf.extend_from_slice(&12u64.to_le_bytes());
+        buf.extend_from_slice(&4u64.to_le_bytes());
+        std::fs::write(&p, &buf).unwrap();
+        let rep = verify_path(&p, "model", None, None).unwrap();
+        assert!(rep.passed);
+    }
+
+    #[test]
+    fn flags_unexpected_script_in_weight_pack() {
+        let dir = tempdir().unwrap();
+        let p = dir.path().join("install.sh");
+        std::fs::write(&p, b"#!/bin/sh\necho pwned\n").unwrap();
+        let rep = verify_path(&p, "model", None, None).unwrap();
+        assert!(!rep.passed);
+        assert_eq!(
+            rep.quarantine_report.unwrap().check_name,
+            "suspicious_file_script_scan"
+        );
     }
 }

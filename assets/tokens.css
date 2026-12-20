@@ -1,0 +1,315 @@
+/* ==========================================================================
+   Omog · design tokens v1
+   Every color resolves from an Omarchy colors.toml key (--omarchy-*) through
+   semantic roles (--omog-*). Components only ever use --omog-* roles.
+
+   Omarchy (omacom/omarchy, quattro 4.0.0.alpha) palette keys, verified from
+   themes/<name>/colors.toml:
+     mode, accent, selection, muted,
+     background, dark_background, darker_background, lighter_background,
+     foreground, dark_foreground, light_foreground, bright_foreground,
+     red, yellow, orange, green, cyan, blue, magenta, brown (+ bright_* variants)
+   There is no "cursor" key (cursors use bright_foreground) and no color0..15
+   keys in colors.toml; Omarchy derives ANSI colors from the named keys.
+   The --omarchy-color0..15 and --omarchy-cursor aliases below follow that
+   derivation so legacy palettes still map.
+
+   Themes: set data-theme on <html>, or on any container to theme just that subtree.
+     omarchy            live palette injected at runtime (daemon writes
+                        /theme/omarchy-live.css from the active colors.toml)
+     omarchy-tokyo-night (default) · omarchy-gruvbox · omarchy-catppuccin
+     dark · light · high-contrast
+   Zero Tailwind. Plain CSS custom properties only.
+   ========================================================================== */
+
+/* ---------- 1. Palette presets (mirror colors.toml keys) ---------- */
+
+:root,
+[data-theme="omarchy-tokyo-night"] {
+  color-scheme: dark;
+  --omarchy-mode: dark;
+  --omarchy-accent: #7aa2f7;
+  --omarchy-selection: #292e42;
+  --omarchy-muted: #414868;
+  --omarchy-background: #1a1b26;
+  --omarchy-dark-background: #13141c;
+  --omarchy-darker-background: #0e0e14;
+  --omarchy-lighter-background: #24283b;
+  --omarchy-foreground: #a9b1d6;
+  --omarchy-dark-foreground: #565f89;
+  --omarchy-light-foreground: #b4bee6;
+  --omarchy-bright-foreground: #c0caf5;
+  --omarchy-red: #f7768e;
+  --omarchy-yellow: #e0af68;
+  --omarchy-orange: #eb927b;
+  --omarchy-green: #9ece6a;
+  --omarchy-cyan: #449dab;
+  --omarchy-blue: #7aa2f7;
+  --omarchy-magenta: #ad8ee6;
+  --omarchy-brown: #75493d;
+}
+
+[data-theme="omarchy-gruvbox"] {
+  color-scheme: dark;
+  --omarchy-mode: dark;
+  --omarchy-accent: #7daea3;
+  --omarchy-selection: #504945;
+  --omarchy-muted: #665c54;
+  --omarchy-background: #282828;
+  --omarchy-dark-background: #1e1e1e;
+  --omarchy-darker-background: #161616;
+  --omarchy-lighter-background: #3c3836;
+  --omarchy-foreground: #d4be98;
+  --omarchy-dark-foreground: #7c6f64;
+  --omarchy-light-foreground: #bdae93;
+  --omarchy-bright-foreground: #d4be98;
+  --omarchy-red: #ea6962;
+  --omarchy-yellow: #d8a657;
+  --omarchy-orange: #e1875c;
+  --omarchy-green: #a9b665;
+  --omarchy-cyan: #89b482;
+  --omarchy-blue: #7daea3;
+  --omarchy-magenta: #d3869b;
+  --omarchy-brown: #70432e;
+}
+
+[data-theme="omarchy-catppuccin"] {
+  color-scheme: dark;
+  --omarchy-mode: dark;
+  --omarchy-accent: #89b4fa;
+  --omarchy-selection: #45475a;
+  --omarchy-muted: #585b70;
+  --omarchy-background: #1e1e2e;
+  --omarchy-dark-background: #161622;
+  --omarchy-darker-background: #101019;
+  --omarchy-lighter-background: #313244;
+  --omarchy-foreground: #cdd6f4;
+  --omarchy-dark-foreground: #6c7086;
+  --omarchy-light-foreground: #bac2de;
+  --omarchy-bright-foreground: #cdd6f4;
+  --omarchy-red: #f38ba8;
+  --omarchy-yellow: #f9e2af;
+  --omarchy-orange: #f6b6ab;
+  --omarchy-green: #a6e3a1;
+  --omarchy-cyan: #94e2d5;
+  --omarchy-blue: #89b4fa;
+  --omarchy-magenta: #f5c2e7;
+  --omarchy-brown: #7b5b55;
+}
+
+/* Distro-portable neutral dark (no Omarchy required) */
+[data-theme="dark"] {
+  color-scheme: dark;
+  --omarchy-mode: dark;
+  --omarchy-accent: #e8b44a;
+  --omarchy-selection: #2c3036;
+  --omarchy-muted: #4a4f57;
+  --omarchy-background: #141618;
+  --omarchy-dark-background: #0f1012;
+  --omarchy-darker-background: #0a0b0c;
+  --omarchy-lighter-background: #1e2125;
+  --omarchy-foreground: #d6d9de;
+  --omarchy-dark-foreground: #6b717a;
+  --omarchy-light-foreground: #e4e6ea;
+  --omarchy-bright-foreground: #f2f3f5;
+  --omarchy-red: #f0716f;
+  --omarchy-yellow: #e3c063;
+  --omarchy-orange: #e8985a;
+  --omarchy-green: #8cc77a;
+  --omarchy-cyan: #6cc3c9;
+  --omarchy-blue: #7fa7e0;
+  --omarchy-magenta: #c39bd8;
+  --omarchy-brown: #8a6248;
+}
+
+/* Crisp warm-paper light */
+[data-theme="light"] {
+  color-scheme: light;
+  --omarchy-mode: light;
+  --omarchy-accent: #1f4fd1;
+  --omarchy-selection: #e3dccb;
+  --omarchy-muted: #b9b1a1;
+  --omarchy-background: #f5f3ec;
+  --omarchy-dark-background: #efeade;
+  --omarchy-darker-background: #e6e0d1;
+  --omarchy-lighter-background: #fbfaf6;
+  --omarchy-foreground: #1a1d24;
+  --omarchy-dark-foreground: #8a8375;
+  --omarchy-light-foreground: #3a362e;
+  --omarchy-bright-foreground: #0b0a08;
+  --omarchy-red: #b3261e;
+  --omarchy-yellow: #7d5a00;
+  --omarchy-orange: #a3470c;
+  --omarchy-green: #2c6b22;
+  --omarchy-cyan: #0c666d;
+  --omarchy-blue: #1f4fd1;
+  --omarchy-magenta: #8a2f78;
+  --omarchy-brown: #6b4423;
+}
+
+/* High contrast · WCAG AAA target, larger base type, bold borders */
+[data-theme="high-contrast"] {
+  color-scheme: dark;
+  --omarchy-mode: dark;
+  --omarchy-accent: #ffe600;
+  --omarchy-selection: #003a8c;
+  --omarchy-muted: #9a9a9a;
+  --omarchy-background: #000000;
+  --omarchy-dark-background: #000000;
+  --omarchy-darker-background: #000000;
+  --omarchy-lighter-background: #0d0d0d;
+  --omarchy-foreground: #ffffff;
+  --omarchy-dark-foreground: #c8c8c8;
+  --omarchy-light-foreground: #ffffff;
+  --omarchy-bright-foreground: #ffffff;
+  --omarchy-red: #ff6b6b;
+  --omarchy-yellow: #ffe600;
+  --omarchy-orange: #ffb347;
+  --omarchy-green: #5dff78;
+  --omarchy-cyan: #5ee7ff;
+  --omarchy-blue: #8ab4ff;
+  --omarchy-magenta: #ff9cf0;
+  --omarchy-brown: #d2a679;
+}
+
+/* ---------- 2. Legacy ANSI aliases (derived the way Omarchy templates do) ---------- */
+/* Declared on :root and every [data-theme] element so a nested themed panel
+   (e.g. the light half of the wordmark sheet) recomputes from its own palette. */
+:root,
+[data-theme] {
+  --omarchy-color0: var(--omarchy-background);
+  --omarchy-color1: var(--omarchy-red);
+  --omarchy-color2: var(--omarchy-green);
+  --omarchy-color3: var(--omarchy-yellow);
+  --omarchy-color4: var(--omarchy-blue);
+  --omarchy-color5: var(--omarchy-magenta);
+  --omarchy-color6: var(--omarchy-cyan);
+  --omarchy-color7: var(--omarchy-foreground);
+  --omarchy-color8: var(--omarchy-muted);
+  --omarchy-color15: var(--omarchy-bright-foreground);
+  --omarchy-cursor: var(--omarchy-bright-foreground);
+}
+
+/* ---------- 3. Semantic roles ---------- */
+:root,
+[data-theme] {
+  /* surfaces */
+  --omog-bg: var(--omarchy-background);
+  --omog-bg-sunken: var(--omarchy-dark-background);
+  --omog-bg-deep: var(--omarchy-darker-background);
+  --omog-surface: var(--omarchy-background);
+  --omog-surface-raised: var(--omarchy-lighter-background);
+  --omog-surface-hover: color-mix(in srgb, var(--omarchy-foreground) 6%, var(--omarchy-background));
+  --omog-selection: var(--omarchy-selection);
+
+  /* lines: hairline borders are mixed from foreground so they stay visible
+     on every palette (Omarchy "muted" is too close to the background on some) */
+  --omog-border: color-mix(in srgb, var(--omarchy-foreground) 22%, var(--omarchy-background));
+  --omog-border-strong: color-mix(in srgb, var(--omarchy-foreground) 48%, var(--omarchy-background));
+  --omog-grid-line: color-mix(in srgb, var(--omarchy-foreground) 10%, var(--omarchy-background));
+
+  /* text */
+  --omog-text: var(--omarchy-foreground);
+  --omog-text-strong: var(--omarchy-bright-foreground);
+  --omog-text-muted: color-mix(in srgb, var(--omarchy-foreground) 80%, var(--omarchy-background));
+  --omog-text-faint: color-mix(in srgb, var(--omarchy-foreground) 68%, var(--omarchy-background));
+  --omog-text-inverse: var(--omarchy-background);
+
+  /* accent */
+  --omog-accent: var(--omarchy-accent);
+  --omog-accent-soft: color-mix(in srgb, var(--omarchy-accent) 16%, var(--omarchy-background));
+  --omog-accent-line: color-mix(in srgb, var(--omarchy-accent) 55%, var(--omarchy-background));
+  --omog-on-accent: var(--omarchy-background);
+  --omog-focus: var(--omarchy-accent);
+  --omog-cursor: var(--omarchy-bright-foreground);
+
+  /* status hues */
+  --omog-ok: var(--omarchy-green);
+  --omog-warn: var(--omarchy-yellow);
+  --omog-danger: var(--omarchy-red);
+  --omog-endangered: var(--omarchy-orange);
+  --omog-indexer: var(--omarchy-cyan);
+  --omog-verified-org: var(--omarchy-green);
+  --omog-info: var(--omarchy-blue);
+  --omog-tool: var(--omarchy-magenta);
+  --omog-upload: var(--omarchy-cyan);
+  --omog-download: var(--omarchy-accent);
+
+  /* pill fills (hue at low alpha over surface) */
+  --omog-ok-soft: color-mix(in srgb, var(--omog-ok) 14%, var(--omarchy-background));
+  --omog-warn-soft: color-mix(in srgb, var(--omog-warn) 14%, var(--omarchy-background));
+  --omog-danger-soft: color-mix(in srgb, var(--omog-danger) 14%, var(--omarchy-background));
+  --omog-endangered-soft: color-mix(in srgb, var(--omog-endangered) 14%, var(--omarchy-background));
+  --omog-indexer-soft: color-mix(in srgb, var(--omog-indexer) 14%, var(--omarchy-background));
+  --omog-tool-soft: color-mix(in srgb, var(--omog-tool) 14%, var(--omarchy-background));
+  --omog-neutral-soft: color-mix(in srgb, var(--omarchy-foreground) 8%, var(--omarchy-background));
+
+  /* meters */
+  --omog-meter-track: color-mix(in srgb, var(--omarchy-foreground) 12%, var(--omarchy-background));
+  --omog-meter-fill: var(--omarchy-accent);
+  --omog-spark-down: var(--omarchy-accent);
+  --omog-spark-up: var(--omarchy-cyan);
+
+  /* typography */
+  --font-sans: "IBM Plex Sans", "Inter", "Noto Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-mono: "JetBrains Mono", "DejaVu Sans Mono", "IBM Plex Mono", "Geist Mono", "DejaVu Sans Mono", ui-monospace, monospace;
+  --omog-fs-xs: 0.75rem;    /* 12px · pills, eyebrows */
+  --omog-fs-sm: 0.8125rem;  /* 13px · telemetry */
+  --omog-fs-md: 0.9375rem;  /* 15px · body */
+  --omog-fs-lg: 1.125rem;   /* 18px · card titles */
+  --omog-fs-xl: 1.5rem;     /* 24px · section titles */
+  --omog-fs-2xl: 2rem;      /* 32px · big telemetry */
+  --omog-lh: 1.45;
+  --omog-track-label: 0.08em;
+
+  /* spacing (4px base) */
+  --omog-s1: 4px;
+  --omog-s2: 8px;
+  --omog-s3: 12px;
+  --omog-s4: 16px;
+  --omog-s5: 24px;
+  --omog-s6: 32px;
+  --omog-s7: 48px;
+
+  /* geometry: brutalist, near-square */
+  --omog-radius-0: 0px;
+  --omog-radius-1: 2px;
+  --omog-radius-2: 4px;
+  --omog-radius-pill: 999px;
+  --omog-border-w: 1px;
+  --omog-border-w-strong: 1px;
+  --omog-focus-w: 2px;
+}
+
+/* High-contrast overrides: stronger lines, larger type, heavier borders */
+[data-theme="high-contrast"] {
+  --omog-border: #ffffff;
+  --omog-border-strong: #ffffff;
+  --omog-grid-line: #6e6e6e;
+  --omog-text-muted: #ffffff;
+  --omog-text-faint: #e0e0e0;
+  --omog-surface-hover: #1a1a1a;
+  --omog-ok-soft: #000000;
+  --omog-warn-soft: #000000;
+  --omog-danger-soft: #000000;
+  --omog-endangered-soft: #000000;
+  --omog-indexer-soft: #000000;
+  --omog-tool-soft: #000000;
+  --omog-neutral-soft: #000000;
+  --omog-accent-soft: #1f1c00;
+  --omog-meter-track: #3a3a3a;
+  --omog-fs-xs: 0.875rem;
+  --omog-fs-sm: 0.9375rem;
+  --omog-fs-md: 1.0625rem;
+  --omog-fs-lg: 1.25rem;
+  --omog-fs-xl: 1.625rem;
+  --omog-fs-2xl: 2.125rem;
+  --omog-border-w: 2px;
+  --omog-border-w-strong: 3px;
+  --omog-focus-w: 3px;
+  font-size: 17px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root { --omog-motion: 0ms; }
+}

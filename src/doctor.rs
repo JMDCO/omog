@@ -1,77 +1,100 @@
 use crate::config::OmogConfig;
 use crate::theme::ThemePalette;
-use serde::{Deserialize, Serialize};
-use std::path::Path;
+use serde::Serialize;
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct PathCheck {
+#[derive(Debug, Clone, Serialize)]
+pub struct DoctorCheck {
     pub name: String,
-    pub path: String,
-    pub exists: bool,
-    pub is_dir: bool,
-    pub access: String,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct DoctorReport {
-    pub version: String,
     pub ok: bool,
-    pub bind_addrs: Vec<String>,
-    pub bind_addrs_safe: bool,
-    pub theme_name: String,
-    pub theme_source: String,
-    pub theme_mode: String,
-    pub rig_vram_gb: f32,
-    pub paths: Vec<PathCheck>,
-    pub warnings: Vec<String>,
+    pub detail: String,
 }
 
-fn check_dir_ro(name: &str, path: &Path, access: &str) -> PathCheck {
-    let meta = std::fs::metadata(path);
-    let (exists, is_dir) = match meta {
-        Ok(m) => (true, m.is_dir()),
-        Err(_) => (false, false),
-    };
-    PathCheck {
-        name: name.to_string(),
-        path: path.display().to_string(),
-        exists,
-        is_dir,
-        access: access.to_string(),
-    }
+#[derive(Debug, Clone, Serialize)]
+pub struct DoctorReport {
+    pub ok: bool,
+    pub storage_layout: String,
+    pub vetting_enabled: bool,
+    pub give_back_enabled: bool,
+    pub checks: Vec<DoctorCheck>,
 }
 
-/// Read-only health check: never writes to /mnt/Expansion/Models or /mnt/Expansion/AI-Tools.
 pub fn run_doctor(cfg: &OmogConfig) -> DoctorReport {
-    let bind_addrs_safe = cfg.validate().is_ok();
+    let mut checks = Vec::new();
+
+    let bind_ok = cfg.validate().is_ok();
+    checks.push(DoctorCheck {
+        name: "bind_addrs".into(),
+        ok: bind_ok,
+        detail: format!("configured: {:?} (0.0.0.0 forbidden)", cfg.bind_addrs),
+    });
+
+    checks.push(DoctorCheck {
+        name: "staging_dir".into(),
+        ok: cfg.staging_dir.exists(),
+        detail: format!("{}", cfg.staging_dir.display()),
+    });
+
+    checks.push(DoctorCheck {
+        name: "quarantine_dir".into(),
+        ok: cfg.quarantine_dir.exists(),
+        detail: format!("{}", cfg.quarantine_dir.display()),
+    });
+
+    checks.push(DoctorCheck {
+        name: "state_dir".into(),
+        ok: cfg.state_dir.exists(),
+        detail: format!("{}", cfg.state_dir.display()),
+    });
+
+    if cfg.archive_enabled {
+        checks.push(DoctorCheck {
+            name: "weights_library_dir".into(),
+            ok: cfg.weights_library_dir.exists(),
+            detail: format!("{} (read-only check)", cfg.weights_library_dir.display()),
+        });
+        checks.push(DoctorCheck {
+            name: "tools_library_dir".into(),
+            ok: cfg.effective_tools_dir().exists(),
+            detail: format!("{} (read-only check)", cfg.effective_tools_dir().display()),
+        });
+    }
+
     let palette = ThemePalette::load_for_mode(&cfg.default_theme_mode, &cfg.omarchy_theme_dir);
-    let paths = vec![
-        check_dir_ro("staging_dir", &cfg.staging_dir, "rw-expected"),
-        check_dir_ro("quarantine_dir", &cfg.quarantine_dir, "rw-expected"),
-        check_dir_ro("state_dir", &cfg.state_dir, "rw-expected"),
-        check_dir_ro("weights_library_dir", &cfg.weights_library_dir, "read-only-check"),
-        check_dir_ro("tools_library_dir", &cfg.tools_library_dir, "read-only-check"),
-    ];
-    let mut warnings = Vec::new();
-    if !bind_addrs_safe {
-        warnings.push("bind_addrs failed safety validation (must not use 0.0.0.0)".into());
-    }
-    for p in &paths {
-        if !p.exists || !p.is_dir {
-            warnings.push(format!("missing directory {}: {}", p.name, p.path));
-        }
-    }
-    let ok = bind_addrs_safe && paths.iter().all(|p| p.exists && p.is_dir);
+    checks.push(DoctorCheck {
+        name: "omarchy_theme".into(),
+        ok: true,
+        detail: format!("active={} source={}", palette.name, palette.source),
+    });
+
+    checks.push(DoctorCheck {
+        name: "vetting_gate".into(),
+        ok: true,
+        detail: if cfg.vetting_enabled {
+            "ON (default) — 5-check malicious-code & integrity scan active".into()
+        } else {
+            "OFF (override active) — promoted/seeded items automatically tagged unvetted".into()
+        },
+    });
+
+    checks.push(DoctorCheck {
+        name: "give_back_seeding".into(),
+        ok: true,
+        detail: if cfg.give_back_enabled {
+            format!(
+                "ON (opt-in) — ratio {:.1} · cap {} GB · <{} seeds",
+                cfg.give_back_max_ratio, cfg.give_back_disk_cap_gb, cfg.give_back_rare_threshold
+            )
+        } else {
+            "OFF (opt-in default)".into()
+        },
+    });
+
+    let ok = checks.iter().all(|c| c.ok);
     DoctorReport {
-        version: env!("CARGO_PKG_VERSION").to_string(),
         ok,
-        bind_addrs: cfg.bind_addrs.clone(),
-        bind_addrs_safe,
-        theme_name: palette.name,
-        theme_source: palette.source,
-        theme_mode: palette.mode,
-        rig_vram_gb: cfg.rig_vram_gb,
-        paths,
-        warnings,
+        storage_layout: cfg.storage_layout.clone(),
+        vetting_enabled: cfg.vetting_enabled,
+        give_back_enabled: cfg.give_back_enabled,
+        checks,
     }
 }

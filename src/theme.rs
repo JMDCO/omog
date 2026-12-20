@@ -1,196 +1,361 @@
+use notify::{Event, RecommendedWatcher, RecursiveMode, Watcher};
 use ratatui::style::Color;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use tokio::sync::broadcast;
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ThemePalette {
     pub name: String,
-    pub source: String,
-    pub mode: String,
-    pub bg: String,
-    pub bg_surface: String,
-    pub bg_elevated: String,
-    pub fg: String,
-    pub fg_muted: String,
+    pub mode: String, // "dark" | "light" | "high-contrast"
+    pub background: String,
+    pub dark_background: String,
+    pub darker_background: String,
+    pub lighter_background: String,
+    pub foreground: String,
+    pub dark_foreground: String,
+    pub light_foreground: String,
+    pub bright_foreground: String,
     pub accent: String,
     pub selection: String,
-    pub border: String,
-    pub ok: String,
-    pub warn: String,
-    pub err: String,
-    pub info: String,
+    pub muted: String,
+    pub red: String,
+    pub yellow: String,
+    pub orange: String,
+    pub green: String,
+    pub cyan: String,
+    pub blue: String,
+    pub magenta: String,
+    pub brown: String,
+    pub source: String,
 }
 
 impl ThemePalette {
+    pub fn tokyo_night() -> Self {
+        Self {
+            name: "omarchy-tokyo-night".into(),
+            mode: "dark".into(),
+            background: "#1a1b26".into(),
+            dark_background: "#16161e".into(),
+            darker_background: "#13141c".into(),
+            lighter_background: "#24283b".into(),
+            foreground: "#c0caf5".into(),
+            dark_foreground: "#565f89".into(),
+            light_foreground: "#a9b1d6".into(),
+            bright_foreground: "#ffffff".into(),
+            accent: "#7aa2f7".into(),
+            selection: "#283457".into(),
+            muted: "#565f89".into(),
+            red: "#f7768e".into(),
+            yellow: "#e0af68".into(),
+            orange: "#ff9e64".into(),
+            green: "#9ece6a".into(),
+            cyan: "#7dcfff".into(),
+            blue: "#7aa2f7".into(),
+            magenta: "#bb9af7".into(),
+            brown: "#cfc9c2".into(),
+            source: "preset:omarchy-tokyo-night".into(),
+        }
+    }
+
+    pub fn gruvbox() -> Self {
+        Self {
+            name: "omarchy-gruvbox".into(),
+            mode: "dark".into(),
+            background: "#282828".into(),
+            dark_background: "#1d2021".into(),
+            darker_background: "#141617".into(),
+            lighter_background: "#3c3836".into(),
+            foreground: "#ebdbb2".into(),
+            dark_foreground: "#928374".into(),
+            light_foreground: "#d5c4a1".into(),
+            bright_foreground: "#fbf1c7".into(),
+            accent: "#83a598".into(),
+            selection: "#504945".into(),
+            muted: "#928374".into(),
+            red: "#fb4934".into(),
+            yellow: "#fabd2f".into(),
+            orange: "#fe8019".into(),
+            green: "#b8bb26".into(),
+            cyan: "#8ec07c".into(),
+            blue: "#83a598".into(),
+            magenta: "#d3869b".into(),
+            brown: "#d65d0e".into(),
+            source: "preset:omarchy-gruvbox".into(),
+        }
+    }
+
+    pub fn catppuccin() -> Self {
+        Self {
+            name: "omarchy-catppuccin".into(),
+            mode: "dark".into(),
+            background: "#1e1e2e".into(),
+            dark_background: "#181825".into(),
+            darker_background: "#11111b".into(),
+            lighter_background: "#313244".into(),
+            foreground: "#cdd6f4".into(),
+            dark_foreground: "#6c7086".into(),
+            light_foreground: "#bac2de".into(),
+            bright_foreground: "#ffffff".into(),
+            accent: "#89b4fa".into(),
+            selection: "#45475a".into(),
+            muted: "#6c7086".into(),
+            red: "#f38ba8".into(),
+            yellow: "#f9e2af".into(),
+            orange: "#fab387".into(),
+            green: "#a6e3a1".into(),
+            cyan: "#89dceb".into(),
+            blue: "#89b4fa".into(),
+            magenta: "#cba6f7".into(),
+            brown: "#f2cdcd".into(),
+            source: "preset:omarchy-catppuccin".into(),
+        }
+    }
+
     pub fn dark() -> Self {
         Self {
-            name: "omog-dark".into(),
-            source: "builtin".into(),
+            name: "dark".into(),
             mode: "dark".into(),
-            bg: "#0f1419".into(),
-            bg_surface: "#171d24".into(),
-            bg_elevated: "#1f2731".into(),
-            fg: "#e6edf3".into(),
-            fg_muted: "#8b949e".into(),
+            background: "#111418".into(),
+            dark_background: "#0b0e11".into(),
+            darker_background: "#080a0d".into(),
+            lighter_background: "#1b2028".into(),
+            foreground: "#e6edf3".into(),
+            dark_foreground: "#8b949e".into(),
+            light_foreground: "#c9d1d9".into(),
+            bright_foreground: "#ffffff".into(),
             accent: "#58a6ff".into(),
             selection: "#263344".into(),
-            border: "#30363d".into(),
-            ok: "#3fb950".into(),
-            warn: "#d29922".into(),
-            err: "#f85149".into(),
-            info: "#39c5cf".into(),
+            muted: "#8b949e".into(),
+            red: "#f85149".into(),
+            yellow: "#d29922".into(),
+            orange: "#f0883e".into(),
+            green: "#3fb950".into(),
+            cyan: "#39c5cf".into(),
+            blue: "#58a6ff".into(),
+            magenta: "#bc8cff".into(),
+            brown: "#a371f7".into(),
+            source: "preset:dark".into(),
         }
     }
 
     pub fn light() -> Self {
         Self {
-            name: "omog-light".into(),
-            source: "builtin".into(),
+            name: "light".into(),
             mode: "light".into(),
-            bg: "#ffffff".into(),
-            bg_surface: "#f3f5f8".into(),
-            bg_elevated: "#eaeef3".into(),
-            fg: "#1f2933".into(),
-            fg_muted: "#5b6672".into(),
-            accent: "#2f5c8c".into(),
-            selection: "#d4dae1".into(),
-            border: "#cbd2d9".into(),
-            ok: "#2e7d32".into(),
-            warn: "#a67500".into(),
-            err: "#b71c1c".into(),
-            info: "#00796b".into(),
+            background: "#f6f3ee".into(),
+            dark_background: "#ede8e0".into(),
+            darker_background: "#e3ddd3".into(),
+            lighter_background: "#ffffff".into(),
+            foreground: "#1c1917".into(),
+            dark_foreground: "#57534e".into(),
+            light_foreground: "#44403c".into(),
+            bright_foreground: "#000000".into(),
+            accent: "#1d4ed8".into(),
+            selection: "#dbeafe".into(),
+            muted: "#6b6560".into(),
+            red: "#b91c1c".into(),
+            yellow: "#a16207".into(),
+            orange: "#c2410c".into(),
+            green: "#15803d".into(),
+            cyan: "#0e7490".into(),
+            blue: "#1d4ed8".into(),
+            magenta: "#7e22ce".into(),
+            brown: "#78350f".into(),
+            source: "preset:light".into(),
         }
     }
 
     pub fn high_contrast() -> Self {
         Self {
-            name: "omog-high-contrast".into(),
-            source: "builtin".into(),
+            name: "high-contrast".into(),
             mode: "high-contrast".into(),
-            bg: "#000000".into(),
-            bg_surface: "#0d0d0d".into(),
-            bg_elevated: "#1a1a1a".into(),
-            fg: "#ffffff".into(),
-            fg_muted: "#d4d4d4".into(),
-            accent: "#ffd700".into(),
-            selection: "#0047ab".into(),
-            border: "#ffffff".into(),
-            ok: "#00ff7f".into(),
-            warn: "#ffae00".into(),
-            err: "#ff4d4d".into(),
-            info: "#00e5ff".into(),
+            background: "#000000".into(),
+            dark_background: "#000000".into(),
+            darker_background: "#000000".into(),
+            lighter_background: "#121212".into(),
+            foreground: "#ffffff".into(),
+            dark_foreground: "#d4d4d4".into(),
+            light_foreground: "#f5f5f5".into(),
+            bright_foreground: "#ffffff".into(),
+            accent: "#ffd400".into(),
+            selection: "#333300".into(),
+            muted: "#cccccc".into(),
+            red: "#ff5555".into(),
+            yellow: "#ffff55".into(),
+            orange: "#ffaa00".into(),
+            green: "#55ff55".into(),
+            cyan: "#55ffff".into(),
+            blue: "#55aaff".into(),
+            magenta: "#ff55ff".into(),
+            brown: "#ffaa55".into(),
+            source: "preset:high-contrast".into(),
         }
     }
 
-    pub fn load_for_mode(mode: &str, omarchy_current_dir: &Path) -> Self {
+    /// Parses Omarchy `quattro` named keys directly from `colors.toml`.
+    pub fn from_omarchy_toml(toml_str: &str, theme_name: Option<String>, source: String) -> Self {
+        let mut p = Self::tokyo_night();
+        p.name = theme_name.unwrap_or_else(|| "omarchy".into());
+        p.source = source;
+
+        let parsed: toml::Value = match toml::from_str(toml_str) {
+            Ok(v) => v,
+            Err(_) => return p,
+        };
+        let mut flat: HashMap<String, String> = HashMap::new();
+        if let Some(tbl) = parsed.as_table() {
+            for (k, v) in tbl {
+                if let Some(s) = v.as_str() {
+                    flat.insert(k.to_ascii_lowercase(), s.to_string());
+                } else if let Some(sub) = v.as_table() {
+                    for (sk, sv) in sub {
+                        if let Some(s) = sv.as_str() {
+                            flat.insert(sk.to_ascii_lowercase(), s.to_string());
+                        }
+                    }
+                }
+            }
+        }
+
+        let pick = |keys: &[&str], fallback: &str| -> String {
+            for k in keys {
+                if let Some(v) = flat.get(*k) {
+                    return v.clone();
+                }
+            }
+            fallback.to_string()
+        };
+
+        p.mode = pick(&["mode"], &p.mode);
+        p.background = pick(&["background", "color0"], &p.background);
+        p.dark_background = pick(&["dark_background", "background"], &p.dark_background);
+        p.darker_background = pick(&["darker_background", "dark_background", "background"], &p.darker_background);
+        p.lighter_background = pick(&["lighter_background", "selection", "background"], &p.lighter_background);
+        p.foreground = pick(&["foreground", "color7"], &p.foreground);
+        p.dark_foreground = pick(&["dark_foreground", "muted"], &p.dark_foreground);
+        p.light_foreground = pick(&["light_foreground", "foreground"], &p.light_foreground);
+        p.bright_foreground = pick(&["bright_foreground", "color15", "cursor", "foreground"], &p.bright_foreground);
+        p.accent = pick(&["accent", "blue", "color4"], &p.accent);
+        p.selection = pick(&["selection", "lighter_background"], &p.selection);
+        p.muted = pick(&["muted", "color8", "dark_foreground"], &p.muted);
+        p.red = pick(&["red", "color1"], &p.red);
+        p.yellow = pick(&["yellow", "color3"], &p.yellow);
+        p.orange = pick(&["orange", "yellow", "color3"], &p.orange);
+        p.green = pick(&["green", "color2"], &p.green);
+        p.cyan = pick(&["cyan", "color6"], &p.cyan);
+        p.blue = pick(&["blue", "color4", "accent"], &p.blue);
+        p.magenta = pick(&["magenta", "color5"], &p.magenta);
+        p.brown = pick(&["brown", "orange"], &p.brown);
+        p
+    }
+
+    pub fn load_for_mode(mode: &str, omarchy_dir: &Path) -> Self {
         match mode.to_ascii_lowercase().as_str() {
+            "omarchy-tokyo-night" | "tokyo-night" => Self::tokyo_night(),
+            "omarchy-gruvbox" | "gruvbox" => Self::gruvbox(),
+            "omarchy-catppuccin" | "catppuccin" => Self::catppuccin(),
             "dark" => Self::dark(),
             "light" => Self::light(),
             "high-contrast" | "hc" => Self::high_contrast(),
-            _ => Self::load_omarchy(omarchy_current_dir).unwrap_or_else(Self::dark),
+            _ => {
+                let colors_path = omarchy_dir.join("theme/colors.toml");
+                if let Ok(text) = std::fs::read_to_string(&colors_path) {
+                    let name = std::fs::read_to_string(omarchy_dir.join("theme.name"))
+                        .ok()
+                        .map(|s| s.trim().to_string())
+                        .filter(|s| !s.is_empty());
+                    Self::from_omarchy_toml(&text, name, colors_path.to_string_lossy().to_string())
+                } else {
+                    Self::tokyo_night()
+                }
+            }
         }
     }
 
-    pub fn load_omarchy(omarchy_current_dir: &Path) -> Option<Self> {
-        let colors_path = omarchy_current_dir.join("theme/colors.toml");
-        let fallback_colors_path = omarchy_current_dir.join("colors.toml");
-        let path = if colors_path.exists() {
-            colors_path
-        } else if fallback_colors_path.exists() {
-            fallback_colors_path
-        } else {
-            return None;
-        };
-
-        let raw = std::fs::read_to_string(&path).ok()?;
-        let table: HashMap<String, toml::Value> = toml::from_str(&raw).ok()?;
-        let get = |k: &str| -> Option<String> {
-            table.get(k).and_then(|v| v.as_str()).map(|s| s.trim().to_string())
-        };
-
-        let name = std::fs::read_to_string(omarchy_current_dir.join("theme.name"))
-            .ok()
-            .map(|s| s.trim().to_string())
-            .filter(|s| !s.is_empty())
-            .unwrap_or_else(|| "omarchy-active".to_string());
-
-        let mode = get("mode").unwrap_or_else(|| "dark".to_string());
-        let base = if mode.eq_ignore_ascii_case("light") {
-            Self::light()
-        } else {
-            Self::dark()
-        };
-
-        let bg = get("background").or_else(|| get("color0")).unwrap_or(base.bg);
-        let bg_surface = get("dark_background")
-            .or_else(|| get("lighter_background"))
-            .unwrap_or(base.bg_surface);
-        let bg_elevated = get("darker_background")
-            .or_else(|| get("selection"))
-            .unwrap_or(base.bg_elevated);
-        let fg = get("foreground").or_else(|| get("color7")).unwrap_or(base.fg);
-        let fg_muted = get("light_foreground")
-            .or_else(|| get("dark_foreground"))
-            .or_else(|| get("muted"))
-            .or_else(|| get("color8"))
-            .unwrap_or(base.fg_muted);
-        let accent = get("accent")
-            .or_else(|| get("blue"))
-            .or_else(|| get("color4"))
-            .unwrap_or(base.accent);
-        let selection = get("selection").unwrap_or(base.selection);
-        let border = get("muted")
-            .or_else(|| get("selection"))
-            .unwrap_or(base.border);
-        let ok = get("green").or_else(|| get("color2")).unwrap_or(base.ok);
-        let warn = get("yellow")
-            .or_else(|| get("orange"))
-            .or_else(|| get("color3"))
-            .unwrap_or(base.warn);
-        let err = get("red").or_else(|| get("color1")).unwrap_or(base.err);
-        let info = get("cyan").or_else(|| get("color6")).unwrap_or(base.info);
-
-        Some(Self {
-            name,
-            source: "omarchy".into(),
-            mode,
-            bg,
-            bg_surface,
-            bg_elevated,
-            fg,
-            fg_muted,
-            accent,
-            selection,
-            border,
-            ok,
-            warn,
-            err,
-            info,
-        })
-    }
-
+    /// Generates CSS custom properties mapping Omarchy quattro named keys + legacy --omarchy-color* aliases
+    /// AND semantic --omog-* variables for both :root and :root[data-theme="omarchy"].
     pub fn to_css(&self) -> String {
         format!(
-            ":root {{\n  --omog-bg: {};\n  --omog-surface: {};\n  --omog-elevated: {};\n  --omog-fg: {};\n  --omog-muted: {};\n  --omog-accent: {};\n  --omog-selection: {};\n  --omog-border: {};\n  --omog-ok: {};\n  --omog-warn: {};\n  --omog-err: {};\n  --omog-info: {};\n  color-scheme: {};\n}}\n",
-            self.bg,
-            self.bg_surface,
-            self.bg_elevated,
-            self.fg,
-            self.fg_muted,
-            self.accent,
-            self.selection,
-            self.border,
-            self.ok,
-            self.warn,
-            self.err,
-            self.info,
-            if self.mode == "light" { "light" } else { "dark" }
+            r#":root, :root[data-theme="omarchy"] {{
+  --omarchy-background: {bg};
+  --omarchy-dark-background: {dbg};
+  --omarchy-darker-background: {ddbg};
+  --omarchy-lighter-background: {lbg};
+  --omarchy-foreground: {fg};
+  --omarchy-dark-foreground: {dfg};
+  --omarchy-light-foreground: {lfg};
+  --omarchy-bright-foreground: {bfg};
+  --omarchy-accent: {accent};
+  --omarchy-selection: {sel};
+  --omarchy-muted: {muted};
+  --omarchy-red: {red};
+  --omarchy-yellow: {yellow};
+  --omarchy-orange: {orange};
+  --omarchy-green: {green};
+  --omarchy-cyan: {cyan};
+  --omarchy-blue: {blue};
+  --omarchy-magenta: {magenta};
+  --omarchy-brown: {brown};
+
+  /* Legacy ANSI alias derivations per DESIGN-SPEC §2.1 */
+  --omarchy-color0: {bg};
+  --omarchy-color1: {red};
+  --omarchy-color2: {green};
+  --omarchy-color3: {yellow};
+  --omarchy-color4: {blue};
+  --omarchy-color5: {magenta};
+  --omarchy-color6: {cyan};
+  --omarchy-color7: {fg};
+  --omarchy-color8: {muted};
+  --omarchy-color15: {bfg};
+  --omarchy-cursor: {bfg};
+
+  /* Semantic Omog roles */
+  --omog-bg: {bg};
+  --omog-bg-deep: {dbg};
+  --omog-surface: {lbg};
+  --omog-surface-2: {sel};
+  --omog-fg: {fg};
+  --omog-fg-bright: {bfg};
+  --omog-muted: {muted};
+  --omog-accent: {accent};
+  --omog-ok: {green};
+  --omog-warn: {yellow};
+  --omog-endangered: {orange};
+  --omog-danger: {red};
+  --omog-info: {cyan};
+  --omog-tool: {magenta};
+}}
+/* active theme: {name} ({source}) */
+"#,
+            bg = self.background,
+            dbg = self.dark_background,
+            ddbg = self.darker_background,
+            lbg = self.lighter_background,
+            fg = self.foreground,
+            dfg = self.dark_foreground,
+            lfg = self.light_foreground,
+            bfg = self.bright_foreground,
+            accent = self.accent,
+            sel = self.selection,
+            muted = self.muted,
+            red = self.red,
+            yellow = self.yellow,
+            orange = self.orange,
+            green = self.green,
+            cyan = self.cyan,
+            blue = self.blue,
+            magenta = self.magenta,
+            brown = self.brown,
+            name = self.name,
+            source = self.source,
         )
     }
 
-    pub fn hex_to_ratatui(hex: &str) -> Color {
-        let s = hex.trim().trim_start_matches('#');
+    pub fn color_rgb(hex_str: &str) -> Color {
+        let s = hex_str.trim().trim_start_matches('#');
         if s.len() == 6
             && let (Ok(r), Ok(g), Ok(b)) = (
                 u8::from_str_radix(&s[0..2], 16),
@@ -204,35 +369,97 @@ impl ThemePalette {
     }
 }
 
+/// Spawns an inotify-backed file watcher on `~/.local/state/omarchy/current/theme/`
+/// that emits `theme:changed` SSE events whenever Omarchy's active theme changes.
+pub fn spawn_theme_watcher(
+    omarchy_dir: PathBuf,
+    events_tx: broadcast::Sender<String>,
+) -> Option<RecommendedWatcher> {
+    let watch_target = if omarchy_dir.join("theme").exists() {
+        omarchy_dir.join("theme")
+    } else if omarchy_dir.exists() {
+        omarchy_dir.clone()
+    } else {
+        return None;
+    };
+
+    let tx = events_tx;
+    let mut watcher = notify::recommended_watcher(move |res: notify::Result<Event>| {
+        if let Ok(ev) = res {
+            let relevant = ev.paths.iter().any(|p| {
+                p.file_name()
+                    .and_then(|n| n.to_str())
+                    .map(|n| n == "colors.toml" || n == "theme.name")
+                    .unwrap_or(false)
+            }) || ev.paths.is_empty();
+            if relevant {
+                let _ = tx.send("theme:changed".to_string());
+            }
+        }
+    })
+    .ok()?;
+
+    let _ = watcher.watch(&watch_target, RecursiveMode::NonRecursive);
+    Some(watcher)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use tempfile::tempdir;
 
     #[test]
-    fn parses_omarchy_colors_toml() {
-        let dir = tempdir().unwrap();
-        std::fs::create_dir_all(dir.path().join("theme")).unwrap();
-        std::fs::write(dir.path().join("theme.name"), "slate-light\n").unwrap();
-        std::fs::write(
-            dir.path().join("theme/colors.toml"),
-            "mode = \"light\"\naccent = \"#3b6ea5\"\nbackground = \"#ffffff\"\ndark_background = \"#f3f5f8\"\nforeground = \"#1f2933\"\nred = \"#c0504d\"\ngreen = \"#5b9357\"\n",
-        )
-        .unwrap();
-
-        let p = ThemePalette::load_omarchy(dir.path()).expect("should load");
-        assert_eq!(p.name, "slate-light");
-        assert_eq!(p.source, "omarchy");
-        assert_eq!(p.mode, "light");
-        assert_eq!(p.accent, "#3b6ea5");
-        assert!(p.to_css().contains("--omog-accent: #3b6ea5;"));
+    fn parses_omarchy_quattro_named_keys_and_aliases() {
+        let toml = r##"
+mode = "dark"
+background = "#1a1b26"
+dark_background = "#16161e"
+lighter_background = "#24283b"
+foreground = "#c0caf5"
+bright_foreground = "#ffffff"
+accent = "#7aa2f7"
+muted = "#565f89"
+red = "#f7768e"
+green = "#9ece6a"
+yellow = "#e0af68"
+orange = "#ff9e64"
+cyan = "#7dcfff"
+blue = "#7aa2f7"
+magenta = "#bb9af7"
+"##;
+        let p = ThemePalette::from_omarchy_toml(toml, Some("tokyo-night".into()), "test".into());
+        assert_eq!(p.accent, "#7aa2f7");
+        let css = p.to_css();
+        assert!(css.contains("--omarchy-accent: #7aa2f7;"));
+        assert!(css.contains("--omarchy-color4: #7aa2f7;"));
+        assert!(css.contains("--omarchy-cursor: #ffffff;"));
+        assert!(css.contains("--omog-endangered: #ff9e64;"));
     }
 
     #[test]
-    fn falls_back_cleanly_when_missing() {
-        let dir = tempdir().unwrap();
-        let p = ThemePalette::load_for_mode("omarchy", dir.path());
-        assert_eq!(p.source, "builtin");
-        assert_eq!(p.mode, "dark");
+    fn theme_watcher_emits_sse_event_on_colors_change() {
+        let dir = tempfile::tempdir().unwrap();
+        let theme_dir = dir.path().join("theme");
+        std::fs::create_dir_all(&theme_dir).unwrap();
+        let colors = theme_dir.join("colors.toml");
+        std::fs::write(&colors, "accent = '#112233'
+").unwrap();
+
+        let (tx, mut rx) = broadcast::channel(8);
+        let _watcher = spawn_theme_watcher(dir.path().to_path_buf(), tx).expect("watcher");
+        std::thread::sleep(std::time::Duration::from_millis(60));
+        std::fs::write(&colors, "accent = '#445566'
+").unwrap();
+
+        let mut got = false;
+        for _ in 0..20 {
+            if let Ok(msg) = rx.try_recv()
+                && msg == "theme:changed"
+            {
+                got = true;
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(30));
+        }
+        assert!(got, "expected theme:changed event from inotify watcher");
     }
 }
