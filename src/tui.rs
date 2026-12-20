@@ -12,10 +12,47 @@ use ratatui::crossterm::terminal::{
 use ratatui::layout::{Constraint, Direction, Layout, Rect};
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Block, Borders, Cell, Clear, Paragraph, Row, Table, Wrap};
+use ratatui::widgets::{Block, Borders, Cell, Clear, Paragraph, Row, Table, TableState, Wrap};
 use ratatui::{Frame, Terminal};
 use std::io;
 use std::time::Duration;
+
+/// Scrollable list panes that arrow / vim keys can navigate.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Pane {
+    Drops,
+    Inspect,
+    Swarm,
+    Queue,
+    Library,
+}
+
+impl Pane {
+    pub const ALL: [Pane; 5] = [Pane::Drops, Pane::Inspect, Pane::Swarm, Pane::Queue, Pane::Library];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Pane::Drops => "Drops",
+            Pane::Inspect => "Inspect",
+            Pane::Swarm => "Swarm",
+            Pane::Queue => "Agent Queue",
+            Pane::Library => "Library",
+        }
+    }
+
+    fn next(self) -> Pane {
+        let i = Pane::ALL.iter().position(|p| *p == self).unwrap_or(0);
+        Pane::ALL[(i + 1) % Pane::ALL.len()]
+    }
+
+    fn prev(self) -> Pane {
+        let i = Pane::ALL.iter().position(|p| *p == self).unwrap_or(0);
+        Pane::ALL[(i + Pane::ALL.len() - 1) % Pane::ALL.len()]
+    }
+}
+
+/// Rows jumped by PageUp / PageDown.
+pub const PAGE_STEP: usize = 10;
 
 pub struct TuiState {
     /// None = locked multi-pane dashboard default; Some(0..=3) = full-screen tab zoom.
@@ -27,6 +64,16 @@ pub struct TuiState {
     pub selected_drop: usize,
     pub selected_transfer: usize,
     pub selected_queue: usize,
+    pub selected_inspect: usize,
+    pub selected_library: usize,
+    /// Pane that Up/Down/j/k/PgUp/PgDn/Home/End act on in the multi-pane dashboard (Tab / Shift+Tab).
+    pub focused_pane: Pane,
+    /// Persistent viewport states (kept across frames so ratatui can keep the selection in view).
+    pub drops_state: TableState,
+    pub inspect_state: TableState,
+    pub swarm_state: TableState,
+    pub queue_state: TableState,
+    pub library_state: TableState,
     pub quarantine_expanded: bool,
     pub drops: Vec<CatalogItem>,
     pub inspected: Option<InspectView>,
@@ -52,6 +99,14 @@ impl TuiState {
             selected_drop: 0,
             selected_transfer: 0,
             selected_queue: 0,
+            selected_inspect: 0,
+            selected_library: 0,
+            focused_pane: Pane::Drops,
+            drops_state: TableState::default(),
+            inspect_state: TableState::default(),
+            swarm_state: TableState::default(),
+            queue_state: TableState::default(),
+            library_state: TableState::default(),
             quarantine_expanded: false,
             drops: vec![],
             inspected: None,
@@ -61,7 +116,7 @@ impl TuiState {
             library: vec![],
             vetting_enabled: cfg.vetting_enabled,
             give_back_enabled: cfg.give_back_enabled,
-            status_msg: "0 dash · 1-4 tabs · / search · f scope · v vet-filter · j/k move · Space quarantine · y/n queue · s give-back · q quit".into(),
+            status_msg: "0 dash · 1-4 tabs · Tab pane · / search · f scope · v vet-filter · ↑↓/jk move · PgUp/PgDn · Home/End · Space quarantine · y/n queue · s give-back · q quit".into(),
             palette,
         };
         st.refresh(db)?;
@@ -74,6 +129,7 @@ impl TuiState {
         } else {
             Some(self.search_query.as_str())
         };
+        let prev_drop_id = self.drops.get(self.selected_drop).map(|d| d.id.clone());
         self.drops = db.list_catalog_filtered(
             Some(&self.scope_filter),
             q,
@@ -81,6 +137,12 @@ impl TuiState {
         )?;
         if self.selected_drop >= self.drops.len() {
             self.selected_drop = self.drops.len().saturating_sub(1);
+        }
+        let new_drop_id = self.drops.get(self.selected_drop).map(|d| d.id.clone());
+        if prev_drop_id != new_drop_id {
+            // Different item under the cursor: its quant matrix starts at the top.
+            self.selected_inspect = 0;
+            *self.inspect_state.offset_mut() = 0;
         }
         self.inspected = self
             .drops
@@ -102,7 +164,180 @@ impl TuiState {
             Some(&self.scope_filter),
             Some(&self.vetting_filter),
         )?;
+        self.clamp_selections();
         Ok(())
+    }
+
+    /// Number of rows in a pane's scrollable list.
+    pub fn pane_len(&self, pane: Pane) -> usize {
+        match pane {
+            Pane::Drops => self.drops.len(),
+            Pane::Inspect => self.inspected.as_ref().map(|v| v.variants.len()).unwrap_or(0),
+            Pane::Swarm => self.transfers.len(),
+            Pane::Queue => self.queue.len(),
+            Pane::Library => self.library.len(),
+        }
+    }
+
+    pub fn pane_selected(&self, pane: Pane) -> usize {
+        match pane {
+            Pane::Drops => self.selected_drop,
+            Pane::Inspect => self.selected_inspect,
+            Pane::Swarm => self.selected_transfer,
+            Pane::Queue => self.selected_queue,
+            Pane::Library => self.selected_library,
+        }
+    }
+
+    fn pane_selected_mut(&mut self, pane: Pane) -> &mut usize {
+        match pane {
+            Pane::Drops => &mut self.selected_drop,
+            Pane::Inspect => &mut self.selected_inspect,
+            Pane::Swarm => &mut self.selected_transfer,
+            Pane::Queue => &mut self.selected_queue,
+            Pane::Library => &mut self.selected_library,
+        }
+    }
+
+    pub fn pane_table_state(&self, pane: Pane) -> &TableState {
+        match pane {
+            Pane::Drops => &self.drops_state,
+            Pane::Inspect => &self.inspect_state,
+            Pane::Swarm => &self.swarm_state,
+            Pane::Queue => &self.queue_state,
+            Pane::Library => &self.library_state,
+        }
+    }
+
+    fn pane_table_state_mut(&mut self, pane: Pane) -> &mut TableState {
+        match pane {
+            Pane::Drops => &mut self.drops_state,
+            Pane::Inspect => &mut self.inspect_state,
+            Pane::Swarm => &mut self.swarm_state,
+            Pane::Queue => &mut self.queue_state,
+            Pane::Library => &mut self.library_state,
+        }
+    }
+
+    /// Pane that navigation keys act on: the zoomed tab when zoomed, else the focused dashboard pane.
+    pub fn active_pane(&self) -> Pane {
+        match self.zoomed_tab {
+            Some(0) => Pane::Drops,
+            Some(1) => Pane::Inspect,
+            Some(2) => Pane::Swarm,
+            Some(3) => {
+                if self.focused_pane == Pane::Library {
+                    Pane::Library
+                } else {
+                    Pane::Queue
+                }
+            }
+            _ => self.focused_pane,
+        }
+    }
+
+    fn is_pane_active(&self, pane: Pane) -> bool {
+        self.active_pane() == pane
+    }
+
+    /// Clamp every pane's selection into range and keep its persistent TableState in sync.
+    pub fn clamp_selections(&mut self) {
+        for pane in Pane::ALL {
+            let len = self.pane_len(pane);
+            let sel = self.pane_selected_mut(pane);
+            if len == 0 {
+                *sel = 0;
+            } else if *sel >= len {
+                *sel = len - 1;
+            }
+            let sel = *sel;
+            let ts = self.pane_table_state_mut(pane);
+            if len == 0 {
+                ts.select(None);
+                *ts.offset_mut() = 0;
+            } else {
+                ts.select(Some(sel));
+                if ts.offset() >= len {
+                    *ts.offset_mut() = sel;
+                }
+            }
+        }
+    }
+
+    fn reset_pane(&mut self, pane: Pane) {
+        *self.pane_selected_mut(pane) = 0;
+        let ts = self.pane_table_state_mut(pane);
+        ts.select(Some(0));
+        *ts.offset_mut() = 0;
+    }
+
+    /// Scope / vetting filter / search changed: jump filtered lists back to the top.
+    pub fn reset_filtered_panes(&mut self) {
+        for pane in Pane::ALL {
+            self.reset_pane(pane);
+        }
+    }
+
+    fn set_active_selection(
+        &mut self,
+        db: &Database,
+        target: impl Fn(usize, usize) -> usize,
+    ) -> Result<()> {
+        let pane = self.active_pane();
+        let len = self.pane_len(pane);
+        if len == 0 {
+            self.clamp_selections();
+            return Ok(());
+        }
+        let cur = self.pane_selected(pane).min(len - 1);
+        let new = target(cur, len).min(len - 1);
+        *self.pane_selected_mut(pane) = new;
+        if pane == Pane::Drops {
+            self.refresh(db)?;
+        } else {
+            self.clamp_selections();
+        }
+        Ok(())
+    }
+
+    pub fn move_down(&mut self, db: &Database) -> Result<()> {
+        self.set_active_selection(db, |cur, len| (cur + 1).min(len - 1))
+    }
+    pub fn move_up(&mut self, db: &Database) -> Result<()> {
+        self.set_active_selection(db, |cur, _| cur.saturating_sub(1))
+    }
+    pub fn page_down(&mut self, db: &Database) -> Result<()> {
+        self.set_active_selection(db, |cur, len| (cur + PAGE_STEP).min(len - 1))
+    }
+    pub fn page_up(&mut self, db: &Database) -> Result<()> {
+        self.set_active_selection(db, |cur, _| cur.saturating_sub(PAGE_STEP))
+    }
+    pub fn move_home(&mut self, db: &Database) -> Result<()> {
+        self.set_active_selection(db, |_, _| 0)
+    }
+    pub fn move_end(&mut self, db: &Database) -> Result<()> {
+        self.set_active_selection(db, |_, len| len - 1)
+    }
+
+    /// Tab / Shift+Tab: cycle the focused pane (dashboard: all five; zoom 4: Queue <-> Library).
+    pub fn cycle_focus(&mut self, backwards: bool) {
+        match self.zoomed_tab {
+            None => {
+                self.focused_pane = if backwards {
+                    self.focused_pane.prev()
+                } else {
+                    self.focused_pane.next()
+                };
+            }
+            Some(3) => {
+                self.focused_pane = if self.focused_pane == Pane::Library {
+                    Pane::Queue
+                } else {
+                    Pane::Library
+                };
+            }
+            _ => {}
+        }
     }
 
     pub fn cycle_scope(&mut self) {
@@ -125,7 +360,7 @@ impl TuiState {
     }
 }
 
-fn draw_dashboard(f: &mut Frame, st: &TuiState) {
+pub fn draw_dashboard(f: &mut Frame, st: &mut TuiState) {
     let accent = ThemePalette::color_rgb(&st.palette.accent);
     let fg = ThemePalette::color_rgb(&st.palette.foreground);
     let warn = ThemePalette::color_rgb(&st.palette.yellow);
@@ -176,12 +411,15 @@ fn draw_dashboard(f: &mut Frame, st: &TuiState) {
                 .direction(Direction::Vertical)
                 .constraints([Constraint::Percentage(56), Constraint::Percentage(44)])
                 .split(cols[0]);
+            // Right column: Inspect, Agent Queue, Library, Storage/Quarantine.
+            // Storage only needs ~6 rows, so cap it and give spare height to the lists.
             let right = Layout::default()
                 .direction(Direction::Vertical)
                 .constraints([
-                    Constraint::Percentage(38),
-                    Constraint::Percentage(28),
-                    Constraint::Percentage(34),
+                    Constraint::Fill(4),
+                    Constraint::Fill(3),
+                    Constraint::Fill(3),
+                    Constraint::Max(7),
                 ])
                 .split(cols[1]);
 
@@ -189,125 +427,199 @@ fn draw_dashboard(f: &mut Frame, st: &TuiState) {
             render_swarm_pane(f, left[1], st, accent, fg, danger, warn);
             render_inspect_pane(f, right[0], st, accent, fg, warn);
             render_queue_pane(f, right[1], st, accent, fg, warn);
-            render_storage_and_quarantine_pane(f, right[2], st, accent, ok, warn, danger);
+            render_library_pane(f, right[2], st, accent, fg, warn);
+            render_storage_and_quarantine_pane(f, right[3], st, accent, ok, warn, danger);
         }
         Some(0) => render_drops_pane(f, outer[1], st, accent, fg, warn),
         Some(1) => render_inspect_pane(f, outer[1], st, accent, fg, warn),
         Some(2) => render_swarm_pane(f, outer[1], st, accent, fg, danger, warn),
-        _ => render_queue_pane(f, outer[1], st, accent, fg, warn),
+        _ => {
+            let cols = Layout::default()
+                .direction(Direction::Horizontal)
+                .constraints([Constraint::Percentage(50), Constraint::Percentage(50)])
+                .split(outer[1]);
+            render_queue_pane(f, cols[0], st, accent, fg, warn);
+            render_library_pane(f, cols[1], st, accent, fg, warn);
+        }
     }
 
     let footer = Paragraph::new(Line::from(Span::styled(
         &st.status_msg,
         Style::default().fg(fg),
-    )));
+    )))
+    .wrap(Wrap { trim: true });
     f.render_widget(footer, outer[2]);
+}
+
+/// Border + title styling: the active pane gets a bold accent border and a "▶" marker.
+fn pane_block(
+    st: &TuiState,
+    pane: Pane,
+    title: String,
+    accent: ratatui::style::Color,
+    fg: ratatui::style::Color,
+) -> Block<'static> {
+    let active = st.is_pane_active(pane);
+    let (marker, style) = if active {
+        ("▶ ", Style::default().fg(accent).add_modifier(Modifier::BOLD))
+    } else {
+        ("  ", Style::default().fg(fg))
+    };
+    Block::default()
+        .title(Span::styled(format!("{marker}{title} "), style))
+        .borders(Borders::ALL)
+        .border_style(style)
+}
+
+fn highlight_style(accent: ratatui::style::Color, active: bool) -> Style {
+    if active {
+        Style::default()
+            .fg(accent)
+            .add_modifier(Modifier::BOLD | Modifier::REVERSED)
+    } else {
+        Style::default().add_modifier(Modifier::BOLD | Modifier::UNDERLINED)
+    }
+}
+
+/// Render a table statefully with the pane's persistent TableState.
+#[allow(clippy::too_many_arguments)]
+fn render_pane_table(
+    f: &mut Frame,
+    area: Rect,
+    st: &mut TuiState,
+    pane: Pane,
+    block: Block<'static>,
+    header: Vec<&'static str>,
+    widths: Vec<Constraint>,
+    rows: Vec<Row<'static>>,
+    accent: ratatui::style::Color,
+) {
+    let active = st.is_pane_active(pane);
+    let table = Table::new(rows, widths)
+        .header(Row::new(header).style(Style::default().add_modifier(Modifier::BOLD)))
+        .block(block)
+        .row_highlight_style(highlight_style(accent, active))
+        .highlight_symbol(if active { "▸ " } else { "· " });
+    f.render_stateful_widget(table, area, st.pane_table_state_mut(pane));
 }
 
 fn render_drops_pane(
     f: &mut Frame,
     area: Rect,
-    st: &TuiState,
+    st: &mut TuiState,
     accent: ratatui::style::Color,
     fg: ratatui::style::Color,
     warn: ratatui::style::Color,
 ) {
-    let rows = st.drops.iter().enumerate().map(|(i, item)| {
-        let marker = if i == st.selected_drop { "▸ " } else { "  " };
-        let style = if i == st.selected_drop {
-            Style::default().fg(accent).add_modifier(Modifier::BOLD)
-        } else if item.vetting_status == "unvetted" {
-            Style::default().fg(warn)
-        } else {
-            Style::default().fg(fg)
-        };
-        Row::new(vec![
-            Cell::from(format!("{marker}{}/{}", item.org, item.name)),
-            Cell::from(item.item_type.clone()),
-            Cell::from(item.version.clone()),
-            Cell::from(item.vetting_status.clone()),
-        ])
-        .style(style)
-    });
-    let table = Table::new(
-        rows,
-        [
+    let rows: Vec<Row<'static>> = st
+        .drops
+        .iter()
+        .map(|item| {
+            let style = if item.vetting_status == "unvetted" {
+                Style::default().fg(warn)
+            } else {
+                Style::default().fg(fg)
+            };
+            Row::new(vec![
+                Cell::from(format!("{}/{}", item.org, item.name)),
+                Cell::from(item.item_type.clone()),
+                Cell::from(item.version.clone()),
+                Cell::from(item.vetting_status.clone()),
+            ])
+            .style(style)
+        })
+        .collect();
+    let block = pane_block(st, Pane::Drops, format!("1 Drops ({})", st.drops.len()), accent, fg);
+    render_pane_table(
+        f,
+        area,
+        st,
+        Pane::Drops,
+        block,
+        vec!["Item", "Type", "Version", "Vetting"],
+        vec![
             Constraint::Percentage(46),
             Constraint::Percentage(16),
             Constraint::Percentage(18),
             Constraint::Percentage(20),
         ],
-    )
-    .header(
-        Row::new(vec!["Item", "Type", "Version", "Vetting"])
-            .style(Style::default().add_modifier(Modifier::BOLD)),
-    )
-    .block(
-        Block::default()
-            .title(format!(" 1 Drops ({}) ", st.drops.len()))
-            .borders(Borders::ALL)
-            .border_style(Style::default().fg(accent)),
+        rows,
+        accent,
     );
-    f.render_widget(table, area);
 }
 
 fn render_swarm_pane(
     f: &mut Frame,
     area: Rect,
-    st: &TuiState,
+    st: &mut TuiState,
     accent: ratatui::style::Color,
     fg: ratatui::style::Color,
     danger: ratatui::style::Color,
     warn: ratatui::style::Color,
 ) {
-    let rows = st.transfers.iter().enumerate().map(|(i, t)| {
-        let marker = if i == st.selected_transfer { "▸ " } else { "  " };
-        let style = if t.stage == "quarantined" {
-            Style::default().fg(danger)
-        } else if t.vetting_status == "unvetted" {
-            Style::default().fg(warn)
-        } else {
-            Style::default().fg(fg)
-        };
-        let qflag = if t.quarantine_report.is_some() { " [Space: why?]" } else { "" };
-        Row::new(vec![
-            Cell::from(format!("{marker}{}{qflag}", t.id)),
-            Cell::from(t.stage.clone()),
-            Cell::from(t.vetting_status.clone()),
-            Cell::from(format!("{:.2}", t.ratio)),
-        ])
-        .style(style)
-    });
-    let table = Table::new(
-        rows,
-        [
+    let rows: Vec<Row<'static>> = st
+        .transfers
+        .iter()
+        .map(|t| {
+            let style = if t.stage == "quarantined" {
+                Style::default().fg(danger)
+            } else if t.vetting_status == "unvetted" {
+                Style::default().fg(warn)
+            } else {
+                Style::default().fg(fg)
+            };
+            let qflag = if t.quarantine_report.is_some() { " [Space: why?]" } else { "" };
+            Row::new(vec![
+                Cell::from(format!("{}{qflag}", t.id)),
+                Cell::from(t.stage.clone()),
+                Cell::from(t.vetting_status.clone()),
+                Cell::from(format!("{:.2}", t.ratio)),
+            ])
+            .style(style)
+        })
+        .collect();
+    let block = pane_block(st, Pane::Swarm, format!("3 Swarm ({})", st.transfers.len()), accent, fg);
+    render_pane_table(
+        f,
+        area,
+        st,
+        Pane::Swarm,
+        block,
+        vec!["Transfer", "Stage", "Vetting", "Ratio"],
+        vec![
             Constraint::Percentage(44),
             Constraint::Percentage(20),
             Constraint::Percentage(20),
             Constraint::Percentage(16),
         ],
-    )
-    .header(
-        Row::new(vec!["Transfer", "Stage", "Vetting", "Ratio"])
-            .style(Style::default().add_modifier(Modifier::BOLD)),
-    )
-    .block(
-        Block::default()
-            .title(format!(" 3 Swarm ({}) ", st.transfers.len()))
-            .borders(Borders::ALL)
-            .border_style(Style::default().fg(accent)),
+        rows,
+        accent,
     );
-    f.render_widget(table, area);
 }
 
 fn render_inspect_pane(
     f: &mut Frame,
     area: Rect,
-    st: &TuiState,
+    st: &mut TuiState,
     accent: ratatui::style::Color,
     fg: ratatui::style::Color,
     warn: ratatui::style::Color,
 ) {
+    let n = st.pane_len(Pane::Inspect);
+    let block = pane_block(
+        st,
+        Pane::Inspect,
+        format!("2 Inspect · Quant Matrix ({n})"),
+        accent,
+        fg,
+    );
+    let inner = block.inner(area);
+    f.render_widget(block, area);
+    let parts = Layout::default()
+        .direction(Direction::Vertical)
+        .constraints([Constraint::Length(2), Constraint::Min(1)])
+        .split(inner);
+
     let mut lines = Vec::new();
     if let Some(ref view) = st.inspected {
         lines.push(Line::from(Span::styled(
@@ -318,74 +630,159 @@ fn render_inspect_pane(
             "Type: {} | Category: {} | Trust: {} | Vetting: {}",
             view.item.item_type, view.item.category, view.item.trust_source, view.item.vetting_status
         )));
-        for v in &view.variants {
-            let flags = format!(
-                "{}{}{}",
-                if v.terms_gated { " [terms_gated]" } else { "" },
-                if v.has_pickle { " [pickle-warning]" } else { "" },
-                if v.magnet_v2_only { " [v2-only]" } else { "" }
-            );
-            let style = if v.has_pickle || v.terms_gated {
-                Style::default().fg(warn)
-            } else {
-                Style::default().fg(fg)
-            };
-            lines.push(Line::from(Span::styled(
-                format!(
-                    "  {} · {:.1} GB VRAM · {} seeds / {} leech{}",
-                    v.quant_label.as_deref().unwrap_or(&v.id),
-                    v.est_vram_gb,
-                    v.seeds,
-                    v.leechers,
-                    flags
-                ),
-                style,
-            )));
-        }
     } else {
         lines.push(Line::from("No item selected."));
     }
-    let para = Paragraph::new(lines).wrap(Wrap { trim: true }).block(
-        Block::default()
-            .title(" 2 Inspect · Quant Matrix ")
-            .borders(Borders::ALL)
-            .border_style(Style::default().fg(accent)),
-    );
-    f.render_widget(para, area);
+    f.render_widget(Paragraph::new(lines), parts[0]);
+
+    let rows: Vec<Row<'static>> = st
+        .inspected
+        .as_ref()
+        .map(|view| {
+            view.variants
+                .iter()
+                .map(|v| {
+                    let flags = format!(
+                        "{}{}{}",
+                        if v.terms_gated { " [terms_gated]" } else { "" },
+                        if v.has_pickle { " [pickle-warning]" } else { "" },
+                        if v.magnet_v2_only { " [v2-only]" } else { "" }
+                    );
+                    let style = if v.has_pickle || v.terms_gated {
+                        Style::default().fg(warn)
+                    } else {
+                        Style::default().fg(fg)
+                    };
+                    Row::new(vec![
+                        Cell::from(v.quant_label.clone().unwrap_or_else(|| v.id.clone())),
+                        Cell::from(format!("{:.1} GB", v.est_vram_gb)),
+                        Cell::from(format!("{} / {}", v.seeds, v.leechers)),
+                        Cell::from(flags.trim().to_string()),
+                    ])
+                    .style(style)
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    let active = st.is_pane_active(Pane::Inspect);
+    let table = Table::new(
+        rows,
+        [
+            Constraint::Percentage(34),
+            Constraint::Percentage(18),
+            Constraint::Percentage(20),
+            Constraint::Percentage(28),
+        ],
+    )
+    .header(
+        Row::new(vec!["Quant", "VRAM", "Seeds/Leech", "Flags"])
+            .style(Style::default().add_modifier(Modifier::BOLD)),
+    )
+    .row_highlight_style(highlight_style(accent, active))
+    .highlight_symbol(if active { "▸ " } else { "· " });
+    f.render_stateful_widget(table, parts[1], &mut st.inspect_state);
 }
 
 fn render_queue_pane(
     f: &mut Frame,
     area: Rect,
-    st: &TuiState,
+    st: &mut TuiState,
     accent: ratatui::style::Color,
     fg: ratatui::style::Color,
     warn: ratatui::style::Color,
 ) {
-    let mut lines = Vec::new();
-    if st.queue.is_empty() {
-        lines.push(Line::from("No pending agent requests."));
-    } else {
-        for (i, q) in st.queue.iter().enumerate() {
-            let mark = if i == st.selected_queue { "▸ " } else { "  " };
+    let rows: Vec<Row<'static>> = st
+        .queue
+        .iter()
+        .map(|q| {
             let style = if q.terms_gated {
                 Style::default().fg(warn)
             } else {
                 Style::default().fg(fg)
             };
-            lines.push(Line::from(Span::styled(
-                format!("{mark}[{}] {} -> {} ({})", q.status, q.agent_id, q.variant_id, q.peer_health),
-                style,
-            )));
-        }
-    }
-    let para = Paragraph::new(lines).wrap(Wrap { trim: true }).block(
-        Block::default()
-            .title(format!(" 4 Agent Queue ({}) · Library ({}) ", st.queue.len(), st.library.len()))
-            .borders(Borders::ALL)
-            .border_style(Style::default().fg(accent)),
+            Row::new(vec![
+                Cell::from(q.status.clone()),
+                Cell::from(q.agent_id.clone()),
+                Cell::from(q.variant_id.clone()),
+                Cell::from(q.peer_health.clone()),
+            ])
+            .style(style)
+        })
+        .collect();
+    let block = pane_block(
+        st,
+        Pane::Queue,
+        format!("4 Agent Queue ({})", st.queue.len()),
+        accent,
+        fg,
     );
-    f.render_widget(para, area);
+    render_pane_table(
+        f,
+        area,
+        st,
+        Pane::Queue,
+        block,
+        vec!["Status", "Agent", "Variant", "Peers"],
+        vec![
+            Constraint::Percentage(22),
+            Constraint::Percentage(26),
+            Constraint::Percentage(32),
+            Constraint::Percentage(20),
+        ],
+        rows,
+        accent,
+    );
+}
+
+fn render_library_pane(
+    f: &mut Frame,
+    area: Rect,
+    st: &mut TuiState,
+    accent: ratatui::style::Color,
+    fg: ratatui::style::Color,
+    warn: ratatui::style::Color,
+) {
+    let rows: Vec<Row<'static>> = st
+        .library
+        .iter()
+        .map(|e| {
+            let style = if e.vetting_status == "unvetted" || e.vetting_status == "quarantined" {
+                Style::default().fg(warn)
+            } else {
+                Style::default().fg(fg)
+            };
+            Row::new(vec![
+                Cell::from(e.id.clone()),
+                Cell::from(e.item_type.clone()),
+                Cell::from(e.vetting_status.clone()),
+                Cell::from(if e.seeding_active { "seeding" } else { "" }.to_string()),
+            ])
+            .style(style)
+        })
+        .collect();
+    let block = pane_block(
+        st,
+        Pane::Library,
+        format!("Library ({})", st.library.len()),
+        accent,
+        fg,
+    );
+    render_pane_table(
+        f,
+        area,
+        st,
+        Pane::Library,
+        block,
+        vec!["Entry", "Type", "Vetting", "Seed"],
+        vec![
+            Constraint::Percentage(44),
+            Constraint::Percentage(18),
+            Constraint::Percentage(22),
+            Constraint::Percentage(16),
+        ],
+        rows,
+        accent,
+    );
 }
 
 fn render_storage_and_quarantine_pane(
@@ -449,7 +846,7 @@ pub fn run_tui(cfg: &OmogConfig, db: &Database) -> Result<()> {
 
     let res = (|| -> Result<()> {
         loop {
-            terminal.draw(|f| draw_dashboard(f, &st))?;
+            terminal.draw(|f| draw_dashboard(f, &mut st))?;
             if event::poll(Duration::from_millis(200))?
                 && let Event::Key(key) = event::read()?
                 && key.kind == KeyEventKind::Press
@@ -462,10 +859,12 @@ pub fn run_tui(cfg: &OmogConfig, db: &Database) -> Result<()> {
                         }
                         KeyCode::Backspace => {
                             st.search_query.pop();
+                            st.reset_filtered_panes();
                             st.refresh(db)?;
                         }
                         KeyCode::Char(c) => {
                             st.search_query.push(c);
+                            st.reset_filtered_panes();
                             st.refresh(db)?;
                         }
                         _ => {}
@@ -482,27 +881,26 @@ pub fn run_tui(cfg: &OmogConfig, db: &Database) -> Result<()> {
                     KeyCode::Char('/') => {
                         st.search_mode = true;
                         st.search_query.clear();
+                        st.reset_filtered_panes();
                     }
                     KeyCode::Char('f') => {
                         st.cycle_scope();
+                        st.reset_filtered_panes();
                         st.refresh(db)?;
                     }
                     KeyCode::Char('v') => {
                         st.cycle_vetting_filter();
+                        st.reset_filtered_panes();
                         st.refresh(db)?;
                     }
-                    KeyCode::Char('j') | KeyCode::Down => {
-                        if st.selected_drop + 1 < st.drops.len() {
-                            st.selected_drop += 1;
-                            st.refresh(db)?;
-                        }
-                    }
-                    KeyCode::Char('k') | KeyCode::Up => {
-                        if st.selected_drop > 0 {
-                            st.selected_drop -= 1;
-                            st.refresh(db)?;
-                        }
-                    }
+                    KeyCode::Tab => st.cycle_focus(false),
+                    KeyCode::BackTab => st.cycle_focus(true),
+                    KeyCode::Char('j') | KeyCode::Down => st.move_down(db)?,
+                    KeyCode::Char('k') | KeyCode::Up => st.move_up(db)?,
+                    KeyCode::PageDown => st.page_down(db)?,
+                    KeyCode::PageUp => st.page_up(db)?,
+                    KeyCode::Home => st.move_home(db)?,
+                    KeyCode::End => st.move_end(db)?,
                     KeyCode::Char(' ') | KeyCode::Enter => {
                         st.quarantine_expanded = !st.quarantine_expanded;
                     }
@@ -761,4 +1159,375 @@ pub fn run_setup_wizard_tui(cfg: &mut OmogConfig, db: &Database) -> Result<bool>
     terminal.show_cursor()?;
     res?;
     Ok(saved)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::db::{CatalogItem, LibraryEntry, TransferRecord, VariantRecord};
+    use ratatui::Terminal;
+    use ratatui::backend::TestBackend;
+
+    const N: usize = 24;
+
+    fn catalog_item(i: usize) -> CatalogItem {
+        CatalogItem {
+            id: format!("item-{i:02}"),
+            item_type: "model".into(),
+            slug: format!("item-{i:02}"),
+            org: "org".into(),
+            name: format!("model-{i:02}"),
+            category: "llm".into(),
+            repo_id: format!("org/model-{i:02}"),
+            version: "v1".into(),
+            revision: "main".into(),
+            family: "test".into(),
+            summary: String::new(),
+            license: "mit".into(),
+            platforms_json: "[]".into(),
+            formats_json: "[]".into(),
+            packages_json: "[]".into(),
+            upstream_status: "active".into(),
+            trust_source: "unverified".into(),
+            badges_json: "[]".into(),
+            tags_json: "[]".into(),
+            source_adapter: "test".into(),
+            // Descending release timestamps keep insertion order stable (ORDER BY release_ts DESC).
+            release_ts: format!("2026-01-01T00:00:{:02}Z", 59 - i),
+            min_vram_gb: 1.0,
+            vetting_status: "vetted".into(),
+        }
+    }
+
+    fn variant(i: usize) -> VariantRecord {
+        VariantRecord {
+            id: format!("var-{i:02}"),
+            item_id: "item-00".into(),
+            infohash_v1: Some(format!("{:040x}", i + 1)),
+            infohash_v2: None,
+            quant_label: Some(format!("QUANT-{i:02}")),
+            files_json: "[]".into(),
+            size_bytes: (i as u64 + 1) * 1_000_000,
+            est_vram_gb: 1.0,
+            est_kv_gb_per_8k: 0.1,
+            magnet_uri: String::new(),
+            magnet_v2_only: false,
+            seeds: 1,
+            leechers: 0,
+            has_pickle: false,
+            terms_gated: false,
+            terms_accepted_at: None,
+            trust_source: "unverified".into(),
+            packing_version: None,
+            webseeds_json: "[]".into(),
+            badges_json: "[]".into(),
+            trust_json: "{}".into(),
+        }
+    }
+
+    fn transfer(i: usize) -> TransferRecord {
+        TransferRecord {
+            id: format!("tx-{i:02}"),
+            variant_id: format!("var-{i:02}"),
+            stage: "downloading".into(),
+            target_tier: "staging".into(),
+            progress_bytes: 0,
+            total_bytes: 1,
+            uploaded_bytes_total: 0,
+            ratio: 0.0,
+            seed_rule_id: None,
+            vetting_status: "vetted".into(),
+            updated_ts: format!("2026-01-01T00:00:{i:02}Z"),
+            quarantine_report: None,
+        }
+    }
+
+    fn library_entry(i: usize) -> LibraryEntry {
+        LibraryEntry {
+            id: format!("lib-{i:02}"),
+            item_type: "model".into(),
+            category: "llm".into(),
+            dest_path: format!("/tmp/lib-{i:02}"),
+            verified_sha256: String::new(),
+            header_check: "ok".into(),
+            vetting_status: "vetted".into(),
+            ready_for_json: "[]".into(),
+            seeding_active: false,
+            added_ts: format!("2026-01-01T00:00:{i:02}Z"),
+            quarantine_report: None,
+        }
+    }
+
+    /// In-memory DB with N rows in every pane (no network, no downloads).
+    fn seeded_db(n: usize) -> Database {
+        let db = Database::open_in_memory().unwrap();
+        for i in 0..n {
+            db.upsert_catalog_item(&catalog_item(i)).unwrap();
+            db.upsert_variant(&variant(i)).unwrap();
+            db.upsert_transfer(&transfer(i)).unwrap();
+            db.upsert_library_entry(&library_entry(i)).unwrap();
+            db.stage_queue_request("agent", &format!("var-{i:02}"), "test", 64.0, false)
+                .unwrap();
+        }
+        db
+    }
+
+    fn loaded(db: &Database) -> TuiState {
+        TuiState::load(&OmogConfig::default(), db).unwrap()
+    }
+
+    fn draw(term: &mut Terminal<TestBackend>, st: &mut TuiState) -> String {
+        term.draw(|f| draw_dashboard(f, st)).unwrap();
+        let buf = term.backend().buffer();
+        let area = *buf.area();
+        let mut out = String::new();
+        for y in 0..area.height {
+            for x in 0..area.width {
+                out.push_str(buf[(x, y)].symbol());
+            }
+            out.push('\n');
+        }
+        out
+    }
+
+    fn small_terminal() -> Terminal<TestBackend> {
+        Terminal::new(TestBackend::new(80, 14)).unwrap()
+    }
+
+    /// Text shown in the pane for the row at display index i.
+    fn needle(st: &TuiState, pane: Pane, i: usize) -> String {
+        match pane {
+            Pane::Drops => format!("org/{}", st.drops[i].name),
+            Pane::Inspect => {
+                let v = &st.inspected.as_ref().unwrap().variants[i];
+                v.quant_label.clone().unwrap_or_else(|| v.id.clone())
+            }
+            Pane::Swarm => st.transfers[i].id.clone(),
+            Pane::Queue => st.queue[i].variant_id.clone(),
+            Pane::Library => st.library[i].id.clone(),
+        }
+    }
+
+    /// (pane, zoomed tab)
+    const PANES: [(Pane, usize); 5] = [
+        (Pane::Drops, 0),
+        (Pane::Inspect, 1),
+        (Pane::Swarm, 2),
+        (Pane::Queue, 3),
+        (Pane::Library, 3),
+    ];
+
+    /// Dashboard panes are short, so use a normal-height terminal there; zoomed tabs use 80x14.
+    fn terminal_for(zoom: Option<usize>) -> Terminal<TestBackend> {
+        match zoom {
+            None => Terminal::new(TestBackend::new(120, 40)).unwrap(),
+            Some(_) => small_terminal(),
+        }
+    }
+
+    fn focus(st: &mut TuiState, pane: Pane, zoom: Option<usize>) {
+        st.zoomed_tab = zoom;
+        st.focused_pane = pane;
+    }
+
+    #[test]
+    fn seeded_lists_have_expected_lengths_and_order() {
+        let db = seeded_db(N);
+        let st = loaded(&db);
+        for pane in Pane::ALL {
+            assert_eq!(st.pane_len(pane), N, "{pane:?}");
+        }
+        assert_eq!(st.drops[0].name, "model-00");
+    }
+
+    #[test]
+    fn arrow_down_past_viewport_scrolls_every_pane_in_dashboard_and_zoom() {
+        let db = seeded_db(N);
+        for (pane, zoom_tab) in PANES {
+            for zoom in [None, Some(zoom_tab)] {
+                let mut st = loaded(&db);
+                focus(&mut st, pane, zoom);
+                let mut term = terminal_for(zoom);
+                let first = needle(&st, pane, 0);
+                let last = needle(&st, pane, N - 1);
+                let screen = draw(&mut term, &mut st);
+                assert!(screen.contains(&first), "{pane:?} {zoom:?}: first row visible initially\n{screen}");
+                assert!(!screen.contains(&last), "{pane:?} {zoom:?}: last row should start off-screen\n{screen}");
+                assert_eq!(st.pane_table_state(pane).offset(), 0);
+
+                for _ in 0..(N - 1) {
+                    st.move_down(&db).unwrap();
+                }
+                assert_eq!(st.pane_selected(pane), N - 1, "{pane:?} {zoom:?}");
+                let screen = draw(&mut term, &mut st);
+                assert!(
+                    st.pane_table_state(pane).offset() > 0,
+                    "{pane:?} {zoom:?}: viewport offset should advance\n{screen}"
+                );
+                assert!(
+                    screen.contains(&last),
+                    "{pane:?} {zoom:?}: selected last row must be visible\n{screen}"
+                );
+                assert_eq!(st.pane_table_state(pane).selected(), Some(N - 1));
+
+                // Up one row keeps the selection visible; Home scrolls back to the top.
+                st.move_up(&db).unwrap();
+                let screen = draw(&mut term, &mut st);
+                assert!(screen.contains(&needle(&st, pane, N - 2)), "{screen}");
+                st.move_home(&db).unwrap();
+                let screen = draw(&mut term, &mut st);
+                assert_eq!(st.pane_table_state(pane).offset(), 0, "{pane:?} {zoom:?}\n{screen}");
+                assert!(screen.contains(&first), "{pane:?} {zoom:?}: first row back in view\n{screen}");
+
+                // Up from the middle also scrolls back up.
+                st.move_end(&db).unwrap();
+                draw(&mut term, &mut st);
+                for _ in 0..N {
+                    st.move_up(&db).unwrap();
+                    draw(&mut term, &mut st);
+                }
+                assert_eq!(st.pane_table_state(pane).offset(), 0, "{pane:?} {zoom:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn stepping_down_one_row_at_a_time_keeps_selection_visible() {
+        let db = seeded_db(N);
+        for (pane, zoom_tab) in PANES {
+            for zoom in [None, Some(zoom_tab)] {
+                let mut st = loaded(&db);
+                focus(&mut st, pane, zoom);
+                let mut term = terminal_for(zoom);
+                draw(&mut term, &mut st);
+                for i in 1..N {
+                    st.move_down(&db).unwrap();
+                    let screen = draw(&mut term, &mut st);
+                    assert!(
+                        screen.contains(&needle(&st, pane, i)),
+                        "{pane:?} {zoom:?}: row {i} scrolled out of view\n{screen}"
+                    );
+                }
+                for i in (0..(N - 1)).rev() {
+                    st.move_up(&db).unwrap();
+                    let screen = draw(&mut term, &mut st);
+                    assert!(
+                        screen.contains(&needle(&st, pane, i)),
+                        "{pane:?} {zoom:?}: row {i} scrolled out of view going up\n{screen}"
+                    );
+                }
+                assert_eq!(st.pane_table_state(pane).offset(), 0);
+            }
+        }
+    }
+
+    #[test]
+    fn page_and_home_end_keys_work_on_long_lists() {
+        let db = seeded_db(N);
+        let mut st = loaded(&db);
+        let mut term = small_terminal();
+        st.zoomed_tab = Some(0);
+        st.page_down(&db).unwrap();
+        assert_eq!(st.selected_drop, PAGE_STEP);
+        st.page_down(&db).unwrap();
+        assert_eq!(st.selected_drop, 2 * PAGE_STEP);
+        st.page_down(&db).unwrap();
+        assert_eq!(st.selected_drop, N - 1, "PageDown clamps at the end");
+        let screen = draw(&mut term, &mut st);
+        assert!(screen.contains("org/model-23"), "{screen}");
+        assert!(st.drops_state.offset() > 0);
+        st.page_up(&db).unwrap();
+        assert_eq!(st.selected_drop, N - 1 - PAGE_STEP);
+        st.move_end(&db).unwrap();
+        assert_eq!(st.selected_drop, N - 1);
+        st.move_home(&db).unwrap();
+        assert_eq!(st.selected_drop, 0);
+        let screen = draw(&mut term, &mut st);
+        assert_eq!(st.drops_state.offset(), 0);
+        assert!(screen.contains("org/model-00"), "{screen}");
+    }
+
+    #[test]
+    fn navigation_never_panics_on_empty_or_short_lists() {
+        for n in [0usize, 1, 3] {
+            let db = seeded_db(n);
+            for (pane, zoom_tab) in PANES {
+                for zoom in [None, Some(zoom_tab)] {
+                    let mut st = loaded(&db);
+                    focus(&mut st, pane, zoom);
+                    let mut term = terminal_for(zoom);
+                    for _ in 0..3 {
+                        st.move_down(&db).unwrap();
+                        st.page_down(&db).unwrap();
+                        st.move_end(&db).unwrap();
+                        draw(&mut term, &mut st);
+                        st.move_up(&db).unwrap();
+                        st.page_up(&db).unwrap();
+                        st.move_home(&db).unwrap();
+                        draw(&mut term, &mut st);
+                    }
+                    let len = st.pane_len(pane);
+                    assert!(st.pane_selected(pane) < len.max(1));
+                    assert!(st.pane_table_state(pane).offset() < len.max(1));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn filter_change_resets_selection_and_offset_cleanly() {
+        let db = seeded_db(N);
+        let mut st = loaded(&db);
+        let mut term = small_terminal();
+        st.zoomed_tab = Some(0);
+        st.move_end(&db).unwrap();
+        draw(&mut term, &mut st);
+        assert!(st.drops_state.offset() > 0);
+        st.cycle_vetting_filter(); // all -> vetted (same rows, but jump back to top)
+        st.reset_filtered_panes();
+        st.refresh(&db).unwrap();
+        assert_eq!(st.selected_drop, 0);
+        let screen = draw(&mut term, &mut st);
+        assert_eq!(st.drops_state.offset(), 0);
+        assert!(screen.contains("org/model-00"), "{screen}");
+
+        // Shrink to an empty list: selection and offset clamp without panicking.
+        st.move_end(&db).unwrap();
+        draw(&mut term, &mut st);
+        st.cycle_vetting_filter(); // vetted -> unvetted (no rows)
+        st.reset_filtered_panes();
+        st.refresh(&db).unwrap();
+        let screen = draw(&mut term, &mut st);
+        assert!(st.drops.is_empty());
+        assert_eq!(st.selected_drop, 0);
+        assert_eq!(st.drops_state.offset(), 0, "{screen}");
+        assert_eq!(st.drops_state.selected(), None);
+    }
+
+    #[test]
+    fn tab_cycles_focused_pane_and_arrows_follow_focus() {
+        let db = seeded_db(N);
+        let mut st = loaded(&db);
+        assert_eq!(st.active_pane(), Pane::Drops);
+        st.cycle_focus(false);
+        assert_eq!(st.active_pane(), Pane::Inspect);
+        st.move_down(&db).unwrap();
+        assert_eq!(st.selected_inspect, 1);
+        assert_eq!(st.selected_drop, 0, "drops untouched while inspect focused");
+        st.cycle_focus(false);
+        assert_eq!(st.active_pane(), Pane::Swarm);
+        st.cycle_focus(true);
+        assert_eq!(st.active_pane(), Pane::Inspect);
+        st.cycle_focus(true);
+        st.cycle_focus(true);
+        assert_eq!(st.active_pane(), Pane::Library);
+
+        st.zoomed_tab = Some(3);
+        st.focused_pane = Pane::Drops;
+        assert_eq!(st.active_pane(), Pane::Queue);
+        st.cycle_focus(false);
+        assert_eq!(st.active_pane(), Pane::Library);
+        st.zoomed_tab = Some(2);
+        assert_eq!(st.active_pane(), Pane::Swarm);
+    }
 }
