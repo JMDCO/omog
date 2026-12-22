@@ -44,6 +44,67 @@ pub fn normalize_dashboard_vitals(list: &[String]) -> Result<Vec<String>> {
     Ok(out)
 }
 
+/// Default public BitTorrent announce trackers included when creating new .torrent files.
+pub fn default_public_trackers() -> Vec<String> {
+    [
+        "udp://tracker.opentrackr.org:1337/announce",
+        "udp://open.stealth.si:80/announce",
+        "udp://tracker.torrent.eu.org:451/announce",
+        "udp://open.demonii.com:1337/announce",
+        "udp://exodus.desync.com:6969/announce",
+        "https://tracker.tamersunion.org:443/announce",
+    ]
+    .iter()
+    .map(|s| s.to_string())
+    .collect()
+}
+
+/// Validates and normalizes a single BitTorrent tracker announce URL.
+pub fn validate_tracker_url(raw: &str) -> Result<String> {
+    let t = raw.trim();
+    if t.is_empty() {
+        return Err(OmogError::InvalidConfig("tracker URL cannot be empty".into()));
+    }
+    if t.chars().any(|c| c.is_whitespace() || c.is_control()) {
+        return Err(OmogError::InvalidConfig(format!(
+            "invalid tracker URL '{t}': whitespace or control characters are not allowed"
+        )));
+    }
+    let rest = t
+        .strip_prefix("udp://")
+        .or_else(|| t.strip_prefix("http://"))
+        .or_else(|| t.strip_prefix("https://"))
+        .or_else(|| t.strip_prefix("wss://"))
+        .ok_or_else(|| {
+            OmogError::InvalidConfig(format!(
+                "invalid tracker URL '{t}': must start with udp://, http://, https://, or wss://"
+            ))
+        })?;
+    let host = rest.split('/').next().unwrap_or("");
+    if host.is_empty() || host.starts_with(':') {
+        return Err(OmogError::InvalidConfig(format!(
+            "invalid tracker URL '{t}': missing host"
+        )));
+    }
+    Ok(t.to_string())
+}
+
+/// Validates and deduplicates a list of tracker URLs.
+pub fn normalize_trackers(list: &[String]) -> Result<Vec<String>> {
+    let mut out = Vec::new();
+    for raw in list {
+        let t = raw.trim();
+        if t.is_empty() {
+            continue;
+        }
+        let clean = validate_tracker_url(t)?;
+        if !out.contains(&clean) {
+            out.push(clean);
+        }
+    }
+    Ok(out)
+}
+
 /// Exact confirmation phrase required to explicitly disable malicious-code vetting.
 pub const DISABLE_VETTING_PHRASE: &str = "DISABLE VETTING";
 
@@ -63,6 +124,12 @@ pub struct OmogConfig {
     pub tools_library_dir: PathBuf,
     pub bind_addrs: Vec<String>,
     pub bind_interface: Option<String>,
+    /// BitTorrent TCP listen port (default 6881; valid 1024..=65535; applies on daemon restart).
+    pub bt_listen_port: u16,
+    /// Enable UPnP automatic port forwarding for the BitTorrent listener (default true; applies on restart).
+    pub bt_upnp_enabled: bool,
+    /// Default public tracker announce URLs embedded when creating new .torrent files.
+    pub default_trackers: Vec<String>,
     pub omarchy_theme_dir: PathBuf,
     pub default_theme_mode: String,
     pub theme_follow_omarchy: bool,
@@ -120,6 +187,9 @@ impl Default for OmogConfig {
             tools_library_dir: data.join("library/tools"),
             bind_addrs: vec!["127.0.0.1:7879".to_string()],
             bind_interface: None,
+            bt_listen_port: 6881,
+            bt_upnp_enabled: true,
+            default_trackers: default_public_trackers(),
             omarchy_theme_dir: home.join(".local/state/omarchy/current"),
             default_theme_mode: "omarchy".to_string(),
             theme_follow_omarchy: true,
@@ -339,6 +409,13 @@ impl OmogConfig {
                 )));
             }
         }
+        if self.bt_listen_port < 1024 {
+            return Err(OmogError::InvalidConfig(format!(
+                "bt_listen_port {} is out of range; expected 1024..=65535",
+                self.bt_listen_port
+            )));
+        }
+        normalize_trackers(&self.default_trackers)?;
         normalize_dashboard_vitals(&self.dashboard_vitals)?;
         if !matches!(
             self.storage_layout.as_str(),
@@ -437,5 +514,41 @@ mod tests {
         assert!(validate_vetting_override(false, None).is_err());
         assert!(validate_vetting_override(false, Some("disable vetting")).is_err());
         assert!(validate_vetting_override(false, Some("DISABLE VETTING")).is_ok());
+    }
+
+    #[test]
+    fn bt_port_upnp_and_trackers_defaults_save_load_and_validate() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("config.toml");
+        let mut cfg = OmogConfig::default();
+        assert_eq!(cfg.bt_listen_port, 6881);
+        assert!(cfg.bt_upnp_enabled);
+        assert!(!cfg.default_trackers.is_empty());
+
+        cfg.bt_listen_port = 51413;
+        cfg.bt_upnp_enabled = false;
+        cfg.default_trackers = vec![
+            "udp://tracker.opentrackr.org:1337/announce".into(),
+            "https://tracker.tamersunion.org:443/announce".into(),
+        ];
+        cfg.save(Some(&path)).unwrap();
+        let loaded = OmogConfig::load(Some(&path)).unwrap();
+        assert_eq!(loaded.bt_listen_port, 51413);
+        assert!(!loaded.bt_upnp_enabled);
+        assert_eq!(loaded.default_trackers, cfg.default_trackers);
+
+        let bad_port = OmogConfig { bt_listen_port: 80, ..Default::default() };
+        assert!(bad_port.validate().is_err());
+
+        let bad_tracker = OmogConfig { default_trackers: vec!["ftp://invalid.example/announce".into()], ..Default::default() };
+        assert!(bad_tracker.validate().is_err());
+
+        let dedup = normalize_trackers(&[
+            "udp://tracker.opentrackr.org:1337/announce".into(),
+            "  udp://tracker.opentrackr.org:1337/announce  ".into(),
+            "".into(),
+        ])
+        .unwrap();
+        assert_eq!(dedup.len(), 1);
     }
 }

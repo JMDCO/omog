@@ -177,9 +177,15 @@ pub fn build_router(state: AppState) -> Router {
         .route("/v1/tools/discover", post(tools_refresh_handler))
         .route("/v1/library/seed", post(library_seed_body_handler))
         .route("/v1/library/stop-seeding", post(library_stop_seeding_body_handler))
+        .route("/v1/library/scan", post(library_rescan_handler))
         .route("/v1/library/rescan", post(library_rescan_handler))
         .route("/v1/library/{id}/seed", post(library_seed_handler))
         .route("/v1/library/{id}/stop-seeding", post(library_stop_seeding_handler))
+        .route("/v1/library/{id}/stop", post(library_stop_seeding_handler))
+        .route("/v1/transfers/{id}/pause", post(transfer_pause_handler))
+        .route("/v1/transfers/{id}/resume", post(transfer_resume_handler))
+        .route("/v1/transfers/{id}/cancel", post(transfer_cancel_handler))
+        .route("/v1/transfers/{id}", delete(transfer_delete_handler))
         .route("/v1/events", get(events_handler))
         .route("/mcp", post(mcp_http_handler))
         .with_state(state)
@@ -520,18 +526,506 @@ async fn queue_handler(State(st): State<AppState>) -> Response {
     }
 }
 
+fn sanitize_slug_id(raw: &str) -> String {
+    raw.chars()
+        .map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '_' { c } else { '_' })
+        .collect()
+}
+
+fn dir_size_bytes(path: &std::path::Path) -> u64 {
+    let Ok(m) = std::fs::symlink_metadata(path) else { return 0; };
+    if m.file_type().is_symlink() { return 0; }
+    if m.is_file() { return m.len(); }
+    if !m.is_dir() { return 0; }
+    std::fs::read_dir(path)
+        .ok()
+        .map(|rd| rd.flatten().map(|e| dir_size_bytes(&e.path())).sum())
+        .unwrap_or(0)
+}
+
+fn first_http_webseed(webseeds_json: &str) -> Option<String> {
+    let arr: Vec<String> = serde_json::from_str(webseeds_json).ok()?;
+    arr.into_iter()
+        .map(|u| u.trim().to_string())
+        .find(|u| u.starts_with("http://") || u.starts_with("https://"))
+}
+
+fn move_to_quarantine(staging_path: &std::path::Path, quarantine_dir: &std::path::Path, transfer_id: &str) {
+    if !staging_path.exists() {
+        return;
+    }
+    let _ = std::fs::create_dir_all(quarantine_dir);
+    let dest = quarantine_dir.join(sanitize_slug_id(transfer_id));
+    if dest.exists() {
+        let _ = if dest.is_dir() { std::fs::remove_dir_all(&dest) } else { std::fs::remove_file(&dest) };
+    }
+    if std::fs::rename(staging_path, &dest).is_err() {
+        // Cross-device fallback: copy files then remove staged copy
+        if staging_path.is_file() {
+            if std::fs::copy(staging_path, &dest).is_ok() {
+                let _ = std::fs::remove_file(staging_path);
+            }
+        } else if staging_path.is_dir() {
+            let _ = std::fs::create_dir_all(&dest);
+            if let Ok(rd) = std::fs::read_dir(staging_path) {
+                for entry in rd.flatten() {
+                    let p = entry.path();
+                    if p.is_file() {
+                        let _ = std::fs::copy(&p, dest.join(entry.file_name()));
+                    }
+                }
+            }
+            let _ = std::fs::remove_dir_all(staging_path);
+        }
+    }
+}
+
+/// Runs the quarantine -> 5-check vetting -> Library promotion pipeline for a completed staged transfer.
+pub async fn promote_completed_transfer(st: &AppState, tr: &crate::db::TransferRecord) -> Result<String> {
+    let cfg = st.cfg.read().expect("cfg lock").clone();
+    let staging_path = tr
+        .staging_path
+        .as_deref()
+        .map(PathBuf::from)
+        .unwrap_or_else(|| cfg.staging_dir.join(sanitize_slug_id(&tr.id)));
+
+    let (item_type, slug, category, repo_id, version, license) = match st.db.get_variant(&tr.variant_id) {
+        Ok((item, _)) => (
+            item.item_type,
+            if item.slug.is_empty() { sanitize_slug_id(&item.name) } else { item.slug },
+            if item.category.is_empty() { "general".into() } else { item.category },
+            item.repo_id,
+            item.version,
+            item.license,
+        ),
+        Err(_) => (
+            "model".into(),
+            sanitize_slug_id(&tr.variant_id),
+            "general".into(),
+            String::new(),
+            String::new(),
+            String::new(),
+        ),
+    };
+
+    let mut vetting_tr = tr.clone();
+    vetting_tr.stage = "vetting".into();
+    vetting_tr.download_speed_bps = 0;
+    vetting_tr.updated_ts = chrono::Utc::now().to_rfc3339();
+    let _ = st.db.upsert_transfer(&vetting_tr);
+    let _ = st.events_tx.send(format!("transfer:vetting:{}", tr.id));
+
+    let folder_name = format!("{}-{}", sanitize_slug_id(&slug), sanitize_slug_id(&tr.id));
+    let req = crate::promote::PromoteRequest {
+        transfer_id: tr.id.clone(),
+        staging_path: staging_path.clone(),
+        item_type: item_type.clone(),
+        slug: slug.clone(),
+        category: category.clone(),
+        repo_id: repo_id.clone(),
+        version: version.clone(),
+        license: license.clone(),
+        folder_name,
+        expected_sha256: None,
+    };
+
+    let cfg_clone = cfg.clone();
+    let outcome = tokio::task::spawn_blocking(move || {
+        crate::promote::promote_staged_item(&cfg_clone, &req)
+    })
+    .await
+    .map_err(|e| OmogError::Engine(format!("promotion worker failed: {e}")))??;
+
+    match outcome {
+        crate::promote::PromotionOutcome::Promoted {
+            dest_dir,
+            vetting_status,
+            ..
+        } => {
+            let size_bytes = dir_size_bytes(&dest_dir);
+            let now = chrono::Utc::now().to_rfc3339();
+            let entry = crate::db::LibraryEntry {
+                id: format!("promoted:{}", sanitize_slug_id(&tr.id)),
+                item_type,
+                category,
+                dest_path: dest_dir.to_string_lossy().to_string(),
+                verified_sha256: String::new(),
+                header_check: if vetting_status == "vetted" { "passed".into() } else { "skipped_unvetted".into() },
+                vetting_status: vetting_status.clone(),
+                ready_for_json: "[]".into(),
+                seeding_active: false,
+                added_ts: now.clone(),
+                size_bytes,
+                torrent_path: None,
+                magnet_uri: None,
+                quarantine_report: None,
+            };
+            st.db.upsert_library_entry(&entry)?;
+            let mut done = vetting_tr;
+            done.stage = "complete".into();
+            done.vetting_status = vetting_status;
+            done.progress_bytes = done.total_bytes.max(size_bytes);
+            done.total_bytes = done.total_bytes.max(size_bytes);
+            done.updated_ts = now;
+            done.error_msg = None;
+            st.db.upsert_transfer(&done)?;
+            let _ = st.events_tx.send(format!("transfer:promoted:{}", tr.id));
+            let _ = st.events_tx.send("library:updated".into());
+            Ok("complete".into())
+        }
+        crate::promote::PromotionOutcome::Quarantined { report } => {
+            move_to_quarantine(&staging_path, &cfg.quarantine_dir, &tr.id);
+            st.db.upsert_quarantine_report(&report)?;
+            let mut held = vetting_tr;
+            held.stage = "quarantined".into();
+            held.vetting_status = "quarantined".into();
+            held.updated_ts = chrono::Utc::now().to_rfc3339();
+            held.error_msg = Some(report.reason.clone());
+            st.db.upsert_transfer(&held)?;
+            let _ = st.events_tx.send(format!("transfer:quarantined:{}", tr.id));
+            Ok("quarantined".into())
+        }
+    }
+}
+
+/// Starts a real download for a catalog variant (BitTorrent magnet via engine, or direct HTTP webseed).
+/// Never fakes a download: variants with neither a magnet URI nor a direct HTTP URL return an error.
+pub async fn start_transfer_for_variant(
+    st: &AppState,
+    variant_id: &str,
+    transfer_id: Option<String>,
+) -> Result<crate::db::TransferRecord> {
+    let (item, variant) = st.db.get_variant(variant_id)?;
+    let tid = transfer_id.unwrap_or_else(|| {
+        format!("tx-{}", &uuid::Uuid::new_v4().simple().to_string()[..10])
+    });
+    let cfg = st.cfg.read().expect("cfg lock").clone();
+    let staging_path = cfg.staging_dir.join(sanitize_slug_id(&tid));
+    let target_tier = if cfg.archive_enabled { "archive" } else { "staging" };
+    let now = chrono::Utc::now().to_rfc3339();
+
+    if variant.magnet_uri.trim().starts_with("magnet:?") {
+        std::fs::create_dir_all(&staging_path)?;
+        let snap = st
+            .engine
+            .add_magnet(variant.magnet_uri.trim(), staging_path.clone())
+            .await?;
+        let tr = crate::db::TransferRecord {
+            id: tid.clone(),
+            variant_id: variant.id.clone(),
+            stage: "downloading".into(),
+            target_tier: target_tier.into(),
+            progress_bytes: snap.progress_bytes,
+            total_bytes: variant.size_bytes.max(snap.total_bytes),
+            uploaded_bytes_total: snap.uploaded_bytes,
+            ratio: 0.0,
+            seed_rule_id: None,
+            vetting_status: item.vetting_status.clone(),
+            updated_ts: now,
+            engine_id: Some(snap.id),
+            staging_path: Some(staging_path.to_string_lossy().to_string()),
+            download_speed_bps: snap.download_speed_bps,
+            upload_speed_bps: snap.upload_speed_bps,
+            peers: snap.peers,
+            error_msg: None,
+            quarantine_report: None,
+        };
+        st.db.upsert_transfer(&tr)?;
+        let _ = st.events_tx.send(format!("transfer:started:{tid}"));
+        return Ok(tr);
+    }
+
+    if let Some(url) = first_http_webseed(&variant.webseeds_json) {
+        std::fs::create_dir_all(&staging_path)?;
+        let tr = crate::db::TransferRecord {
+            id: tid.clone(),
+            variant_id: variant.id.clone(),
+            stage: "downloading".into(),
+            target_tier: target_tier.into(),
+            progress_bytes: 0,
+            total_bytes: variant.size_bytes,
+            uploaded_bytes_total: 0,
+            ratio: 0.0,
+            seed_rule_id: None,
+            vetting_status: item.vetting_status.clone(),
+            updated_ts: now,
+            engine_id: Some(format!("http:{tid}")),
+            staging_path: Some(staging_path.to_string_lossy().to_string()),
+            download_speed_bps: 0,
+            upload_speed_bps: 0,
+            peers: 1,
+            error_msg: None,
+            quarantine_report: None,
+        };
+        st.db.upsert_transfer(&tr)?;
+        let _ = st.events_tx.send(format!("transfer:started:{tid}"));
+
+        let st_bg = st.clone();
+        let tr_bg = tr.clone();
+        tokio::spawn(async move {
+            let fname = url
+                .rsplit('/')
+                .next()
+                .filter(|s| !s.is_empty() && !s.contains('?'))
+                .unwrap_or("payload.bin");
+            let dest_file = staging_path.join(fname);
+            let client = reqwest::Client::builder()
+                .user_agent(format!("Omog/{}", env!("CARGO_PKG_VERSION")))
+                .build();
+            let res = async {
+                let c = client.map_err(|e| OmogError::Engine(e.to_string()))?;
+                let resp = c.get(&url).send().await.map_err(|e| OmogError::Engine(e.to_string()))?;
+                if !resp.status().is_success() {
+                    return Err(OmogError::Engine(format!("HTTP {} downloading {url}", resp.status())));
+                }
+                let total = resp.content_length().unwrap_or(tr_bg.total_bytes);
+                let mut file = tokio::fs::File::create(&dest_file).await?;
+                let mut resp = resp;
+                let mut downloaded = 0u64;
+                use tokio::io::AsyncWriteExt;
+                while let Some(bytes) = resp.chunk().await.map_err(|e| OmogError::Engine(e.to_string()))? {
+                    file.write_all(&bytes).await?;
+                    downloaded = downloaded.saturating_add(bytes.len() as u64);
+                    let mut upd = tr_bg.clone();
+                    upd.progress_bytes = downloaded;
+                    upd.total_bytes = total.max(downloaded);
+                    upd.updated_ts = chrono::Utc::now().to_rfc3339();
+                    let _ = st_bg.db.upsert_transfer(&upd);
+                }
+                file.flush().await?;
+                Ok::<u64, OmogError>(downloaded)
+            }
+            .await;
+
+            match res {
+                Ok(downloaded) => {
+                    let mut done = tr_bg.clone();
+                    done.progress_bytes = downloaded;
+                    done.total_bytes = done.total_bytes.max(downloaded);
+                    let _ = promote_completed_transfer(&st_bg, &done).await;
+                }
+                Err(e) => {
+                    let mut failed = tr_bg.clone();
+                    failed.stage = "error".into();
+                    failed.error_msg = Some(e.to_string());
+                    failed.updated_ts = chrono::Utc::now().to_rfc3339();
+                    let _ = st_bg.db.upsert_transfer(&failed);
+                    let _ = st_bg.events_tx.send(format!("transfer:error:{}", failed.id));
+                }
+            }
+        });
+        return Ok(tr);
+    }
+
+    Err(OmogError::InvalidArg(format!(
+        "variant '{}' has no magnet URI or direct HTTP download URL; cannot start download",
+        variant.id
+    )))
+}
+
+/// Polls active engine-backed transfers once, syncing live progress to SQLite & SSE,
+/// and running quarantine -> 5-check vetting -> Library promotion upon download completion.
+pub async fn sync_transfers_once(st: &AppState) -> usize {
+    let transfers = match st.db.list_transfers() {
+        Ok(list) => list,
+        Err(_) => return 0,
+    };
+    let mut touched = 0usize;
+    for tr in transfers {
+        if !matches!(tr.stage.as_str(), "downloading" | "verifying" | "paused" | "seeding") {
+            continue;
+        }
+        let Some(engine_id) = tr.engine_id.clone() else {
+            continue;
+        };
+        if engine_id.starts_with("http:") {
+            continue;
+        }
+        let Ok(snap) = st.engine.status(&engine_id).await else {
+            continue;
+        };
+        touched += 1;
+
+        if snap.finished && tr.stage != "seeding" {
+            // Stop/remove from engine without deleting staged files so Give-Back stays OFF
+            // and promotion can safely move/copy the payload.
+            let _ = st.engine.remove(&engine_id, false).await;
+            let mut ready = tr.clone();
+            ready.progress_bytes = snap.progress_bytes.max(snap.total_bytes);
+            ready.total_bytes = snap.total_bytes.max(tr.total_bytes);
+            ready.uploaded_bytes_total = snap.uploaded_bytes;
+            ready.download_speed_bps = 0;
+            ready.upload_speed_bps = 0;
+            ready.peers = snap.peers;
+            if ready.total_bytes > 0 {
+                ready.ratio = ready.uploaded_bytes_total as f64 / ready.total_bytes as f64;
+            }
+            if let Err(e) = promote_completed_transfer(st, &ready).await {
+                ready.stage = "error".into();
+                ready.error_msg = Some(e.to_string());
+                ready.updated_ts = chrono::Utc::now().to_rfc3339();
+                let _ = st.db.upsert_transfer(&ready);
+                let _ = st.events_tx.send(format!("transfer:error:{}", ready.id));
+            }
+            continue;
+        }
+
+        let next_stage = if snap.paused {
+            "paused"
+        } else if snap.state == "verifying" {
+            "verifying"
+        } else if tr.stage == "seeding" {
+            "seeding"
+        } else {
+            "downloading"
+        };
+        let total = snap.total_bytes.max(tr.total_bytes);
+        let ratio = if total > 0 {
+            snap.uploaded_bytes as f64 / total as f64
+        } else {
+            tr.ratio
+        };
+        let changed = tr.progress_bytes != snap.progress_bytes
+            || tr.total_bytes != total
+            || tr.uploaded_bytes_total != snap.uploaded_bytes
+            || tr.stage != next_stage
+            || tr.download_speed_bps != snap.download_speed_bps
+            || tr.upload_speed_bps != snap.upload_speed_bps
+            || tr.peers != snap.peers;
+
+        if changed {
+            let mut upd = tr.clone();
+            upd.stage = next_stage.into();
+            upd.progress_bytes = snap.progress_bytes;
+            upd.total_bytes = total;
+            upd.uploaded_bytes_total = snap.uploaded_bytes;
+            upd.ratio = ratio;
+            upd.download_speed_bps = snap.download_speed_bps;
+            upd.upload_speed_bps = snap.upload_speed_bps;
+            upd.peers = snap.peers;
+            upd.updated_ts = chrono::Utc::now().to_rfc3339();
+            let _ = st.db.upsert_transfer(&upd);
+            let _ = st.events_tx.send(format!("transfer:progress:{}", upd.id));
+        }
+    }
+    touched
+}
+
 async fn approve_queue_handler(
     State(st): State<AppState>,
     AxumPath(id): AxumPath<String>,
 ) -> Response {
+    let queue_item = match st.db.list_queue() {
+        Ok(list) => match list.into_iter().find(|q| q.req_id == id) {
+            Some(q) => q,
+            None => return json_error(StatusCode::NOT_FOUND, format!("queue request '{id}' not found")),
+        },
+        Err(e) => return json_error(StatusCode::INTERNAL_SERVER_ERROR, e),
+    };
+    let transfer = match start_transfer_for_variant(&st, &queue_item.variant_id, Some(format!("tx-{}", sanitize_slug_id(&id)))).await {
+        Ok(tr) => tr,
+        Err(OmogError::InvalidArg(m)) => return json_error(StatusCode::UNPROCESSABLE_ENTITY, m),
+        Err(OmogError::NotFound(m)) => return json_error(StatusCode::NOT_FOUND, m),
+        Err(e) => return json_error(StatusCode::INTERNAL_SERVER_ERROR, e),
+    };
     match st.db.set_queue_status(&id, "approved") {
         Ok(item) => {
             let _ = st.events_tx.send(format!("queue:approved:{id}"));
-            Json(item).into_response()
+            let mut val = serde_json::to_value(&item).unwrap_or_else(|_| json!({}));
+            if let Some(obj) = val.as_object_mut() {
+                obj.insert("transfer".into(), serde_json::to_value(&transfer).unwrap_or(serde_json::Value::Null));
+            }
+            Json(val).into_response()
         }
-        Err(OmogError::NotFound(m)) => (StatusCode::NOT_FOUND, m).into_response(),
-        Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()).into_response(),
+        Err(OmogError::NotFound(m)) => json_error(StatusCode::NOT_FOUND, m),
+        Err(e) => json_error(StatusCode::INTERNAL_SERVER_ERROR, e),
     }
+}
+
+async fn transfer_pause_handler(
+    State(st): State<AppState>,
+    AxumPath(id): AxumPath<String>,
+) -> Response {
+    let mut tr = match st.db.get_transfer(&id) {
+        Ok(t) => t,
+        Err(OmogError::NotFound(m)) => return json_error(StatusCode::NOT_FOUND, m),
+        Err(e) => return json_error(StatusCode::INTERNAL_SERVER_ERROR, e),
+    };
+    if let Some(eid) = tr.engine_id.as_deref()
+        && !eid.starts_with("http:")
+        && let Err(e) = st.engine.pause(eid).await
+    {
+        return json_error(StatusCode::BAD_GATEWAY, e);
+    }
+    tr.stage = "paused".into();
+    tr.download_speed_bps = 0;
+    tr.upload_speed_bps = 0;
+    tr.updated_ts = chrono::Utc::now().to_rfc3339();
+    if let Err(e) = st.db.upsert_transfer(&tr) {
+        return json_error(StatusCode::INTERNAL_SERVER_ERROR, e);
+    }
+    let _ = st.events_tx.send(format!("transfer:paused:{id}"));
+    Json(tr).into_response()
+}
+
+async fn transfer_resume_handler(
+    State(st): State<AppState>,
+    AxumPath(id): AxumPath<String>,
+) -> Response {
+    let mut tr = match st.db.get_transfer(&id) {
+        Ok(t) => t,
+        Err(OmogError::NotFound(m)) => return json_error(StatusCode::NOT_FOUND, m),
+        Err(e) => return json_error(StatusCode::INTERNAL_SERVER_ERROR, e),
+    };
+    if let Some(eid) = tr.engine_id.as_deref()
+        && !eid.starts_with("http:")
+        && let Err(e) = st.engine.resume(eid).await
+    {
+        return json_error(StatusCode::BAD_GATEWAY, e);
+    }
+    tr.stage = "downloading".into();
+    tr.updated_ts = chrono::Utc::now().to_rfc3339();
+    if let Err(e) = st.db.upsert_transfer(&tr) {
+        return json_error(StatusCode::INTERNAL_SERVER_ERROR, e);
+    }
+    let _ = st.events_tx.send(format!("transfer:resumed:{id}"));
+    Json(tr).into_response()
+}
+
+async fn transfer_cancel_handler(
+    State(st): State<AppState>,
+    AxumPath(id): AxumPath<String>,
+) -> Response {
+    let tr = match st.db.get_transfer(&id) {
+        Ok(t) => t,
+        Err(OmogError::NotFound(m)) => return json_error(StatusCode::NOT_FOUND, m),
+        Err(e) => return json_error(StatusCode::INTERNAL_SERVER_ERROR, e),
+    };
+    if let Some(eid) = tr.engine_id.as_deref()
+        && !eid.starts_with("http:")
+    {
+        let _ = st.engine.remove(eid, false).await;
+    }
+    // Only clean up staging_path if the transfer was still in staging (never touch library files).
+    if matches!(tr.stage.as_str(), "downloading" | "paused" | "verifying" | "error")
+        && let Some(sp) = tr.staging_path.as_deref()
+    {
+        let staging_root = st.cfg.read().expect("cfg lock").staging_dir.clone();
+        let p = PathBuf::from(sp);
+        if p.starts_with(&staging_root) && p != staging_root && p.exists() {
+            let _ = if p.is_dir() { std::fs::remove_dir_all(&p) } else { std::fs::remove_file(&p) };
+        }
+    }
+    let _ = st.db.delete_transfer(&id);
+    let _ = st.events_tx.send(format!("transfer:cancelled:{id}"));
+    Json(json!({ "cancelled": true, "id": id })).into_response()
+}
+
+async fn transfer_delete_handler(
+    State(st): State<AppState>,
+    AxumPath(id): AxumPath<String>,
+) -> Response {
+    transfer_cancel_handler(State(st), AxumPath(id)).await
 }
 
 async fn reject_queue_handler(
@@ -645,13 +1139,61 @@ pub fn bind_listener_freebind(addr: SocketAddr) -> Result<TcpListener> {
     Ok(TcpListener::from_std(std_listener)?)
 }
 
-pub async fn serve_daemon(cfg: OmogConfig, db: Database, config_path: PathBuf) -> Result<()> {
+pub async fn serve_daemon(
+    cfg: OmogConfig,
+    db: Database,
+    config_path: PathBuf,
+    use_mock_engine: bool,
+) -> Result<()> {
     cfg.validate()?;
+    // Keep DB seed_rules strictly aligned with config.toml (Give-Back stays OFF unless explicitly enabled).
+    let gb_rule = SeedRule {
+        id: "give-back-endangered".into(),
+        name: "Give-Back Endangered Swarms (<5 seeds)".into(),
+        rare_seed_threshold: cfg.give_back_rare_threshold,
+        max_ratio: cfg.give_back_max_ratio,
+        nvme_quota_gb: cfg.give_back_disk_cap_gb,
+        enabled: cfg.give_back_enabled,
+    };
+    let _ = db.upsert_seed_rule(&gb_rule);
+
     let (events_tx, _) = broadcast::channel(128);
     let _watcher = spawn_theme_watcher(cfg.omarchy_theme_dir.clone(), events_tx.clone());
     let bind_addrs = cfg.bind_addrs.clone();
+    let engine_cfg = cfg.clone();
     let mut state = AppState::new(cfg, db, events_tx);
     state.config_path = Some(config_path);
+
+    if !use_mock_engine {
+        let rqbit = crate::engine::rqbit::RqbitEngine::start(
+            engine_cfg.staging_dir.clone(),
+            engine_cfg.state_dir.clone(),
+            engine_cfg.bind_interface.clone(),
+            true,
+            engine_cfg.vetting_enabled,
+            engine_cfg.bt_listen_port,
+            engine_cfg.bt_upnp_enabled,
+        )
+        .await?;
+        tracing::info!(
+            "RqbitEngine started (port={}, upnp={}, persistence=off, auto_seed=off)",
+            engine_cfg.bt_listen_port,
+            engine_cfg.bt_upnp_enabled
+        );
+        state.engine = Arc::new(rqbit);
+    } else {
+        tracing::info!("Daemon starting with offline MockEngine (--mock-engine)");
+    }
+
+    let watcher_state = state.clone();
+    tokio::spawn(async move {
+        let mut interval = tokio::time::interval(std::time::Duration::from_secs(2));
+        loop {
+            interval.tick().await;
+            let _ = sync_transfers_once(&watcher_state).await;
+        }
+    });
+
     let router = build_router(state);
 
     let mut handles = Vec::new();
@@ -800,6 +1342,12 @@ struct SettingsBody {
     bind_addrs: Option<Vec<String>>,
     #[serde(default)]
     bind_interface: Option<String>,
+    #[serde(default)]
+    bt_listen_port: Option<u16>,
+    #[serde(default)]
+    bt_upnp_enabled: Option<bool>,
+    #[serde(default)]
+    default_trackers: Option<Vec<String>>,
 }
 
 /// Settings fields whose new value only takes effect after the daemon restarts.
@@ -809,6 +1357,8 @@ const RESTART_FIELDS: &[(&str, &str)] = &[
     ("state_dir", "the SQLite database is opened from state_dir at startup"),
     ("staging_dir", "the torrent engine stores downloads in staging_dir from startup"),
     ("omarchy_theme_dir", "the Omarchy theme watcher starts on this directory at startup"),
+    ("bt_listen_port", "the BitTorrent engine binds its listen port at daemon startup"),
+    ("bt_upnp_enabled", "UPnP port forwarding is configured when the BitTorrent engine starts"),
 ];
 
 #[derive(Debug, Default)]
@@ -833,6 +1383,9 @@ struct DirectSettings {
     give_back_rare_threshold: Option<u32>,
     bind_addrs: Option<Vec<String>>,
     bind_interface: Option<Option<String>>,
+    bt_listen_port: Option<u16>,
+    bt_upnp_enabled: Option<bool>,
+    default_trackers: Option<Vec<String>>,
 }
 
 fn expand_home(raw: &str) -> PathBuf {
@@ -980,6 +1533,17 @@ fn validate_direct_settings(body: &SettingsBody) -> std::result::Result<DirectSe
     if let Some(v) = &body.bind_interface {
         d.bind_interface = Some(validate_bind_interface(v)?);
     }
+    if let Some(port) = body.bt_listen_port {
+        if port < 1024 {
+            return Err(format!("bt_listen_port {port} is out of range; expected 1024..=65535"));
+        }
+        d.bt_listen_port = Some(port);
+    }
+    d.bt_upnp_enabled = body.bt_upnp_enabled;
+    if let Some(trackers) = &body.default_trackers {
+        let norm = crate::config::normalize_trackers(trackers).map_err(|e| e.to_string())?;
+        d.default_trackers = Some(norm);
+    }
     Ok(d)
 }
 
@@ -1004,6 +1568,9 @@ fn apply_direct_settings(cfg: &mut OmogConfig, d: &DirectSettings) {
     if let Some(v) = d.give_back_rare_threshold { cfg.give_back_rare_threshold = v; }
     if let Some(v) = &d.bind_addrs { cfg.bind_addrs = v.clone(); }
     if let Some(v) = &d.bind_interface { cfg.bind_interface = v.clone(); }
+    if let Some(v) = d.bt_listen_port { cfg.bt_listen_port = v; }
+    if let Some(v) = d.bt_upnp_enabled { cfg.bt_upnp_enabled = v; }
+    if let Some(v) = &d.default_trackers { cfg.default_trackers = v.clone(); }
 }
 
 async fn post_settings_handler(State(st): State<AppState>, Json(body): Json<SettingsBody>) -> Response {
@@ -1112,6 +1679,8 @@ async fn post_settings_handler(State(st): State<AppState>, Json(body): Json<Sett
             "state_dir" => cfg.state_dir != before.state_dir,
             "staging_dir" => cfg.staging_dir != before.staging_dir,
             "omarchy_theme_dir" => cfg.omarchy_theme_dir != before.omarchy_theme_dir,
+            "bt_listen_port" => cfg.bt_listen_port != before.bt_listen_port,
+            "bt_upnp_enabled" => cfg.bt_upnp_enabled != before.bt_upnp_enabled,
             _ => false,
         };
         if changed {
@@ -1317,6 +1886,9 @@ async fn library_rescan_handler(State(st): State<AppState>) -> Response {
         return Json(json!({
             "deduped": true,
             "in_flight": true,
+            "discovered": 0,
+            "existing": 0,
+            "total": 0,
             "scanned": 0,
             "present": 0,
             "missing": 0,
@@ -1325,43 +1897,27 @@ async fn library_rescan_handler(State(st): State<AppState>) -> Response {
         }))
         .into_response();
     };
-    let entries = match st.db.list_library(None) {
-        Ok(list) => list,
-        Err(e) => return json_error(StatusCode::INTERNAL_SERVER_ERROR, e),
-    };
-    let scan = tokio::task::spawn_blocking(move || {
-        let mut present = 0usize;
-        let mut missing = 0usize;
-        let mut total_bytes = 0u64;
-        for entry in &entries {
-            match std::fs::metadata(&entry.dest_path) {
-                Ok(meta) => {
-                    present += 1;
-                    total_bytes = total_bytes.saturating_add(meta.len());
-                    let _ = meta.modified();
-                }
-                Err(_) => {
-                    missing += 1;
-                }
-            }
-        }
-        (entries.len(), present, missing, total_bytes)
-    })
-    .await;
+    let cfg = st.cfg.read().expect("cfg lock").clone();
+    let db = st.db.clone();
+    let scan = tokio::task::spawn_blocking(move || crate::library_scan::scan_library_dirs(&cfg, &db)).await;
     match scan {
-        Ok((scanned, present, missing, total_bytes)) => {
+        Ok(Ok(rep)) => {
             let _ = st.events_tx.send("library:rescanned".into());
             Json(json!({
                 "deduped": false,
                 "in_flight": false,
-                "scanned": scanned,
-                "present": present,
-                "missing": missing,
-                "total_bytes": total_bytes,
+                "discovered": rep.discovered,
+                "existing": rep.existing,
+                "total": rep.total,
+                "scanned": rep.scanned,
+                "present": rep.present,
+                "missing": rep.missing,
+                "total_bytes": rep.total_bytes,
                 "status": "ok",
             }))
             .into_response()
         }
+        Ok(Err(e)) => json_error(StatusCode::INTERNAL_SERVER_ERROR, e),
         Err(e) => json_error(StatusCode::INTERNAL_SERVER_ERROR, e),
     }
 }
@@ -2064,6 +2620,9 @@ mod v2_phase1_tests {
             ready_for_json: "[]".into(),
             seeding_active: false,
             added_ts: "2026-12-21T00:00:00Z".into(),
+            size_bytes: 0,
+            torrent_path: None,
+            magnet_uri: None,
             quarantine_report: None,
         }
     }
@@ -2288,6 +2847,9 @@ mod v2_phase2_tests {
             ready_for_json: r#"["llama.cpp"]"#.into(),
             seeding_active: false,
             added_ts: "2026-12-21T00:00:00Z".into(),
+            size_bytes: 0,
+            torrent_path: None,
+            magnet_uri: None,
             quarantine_report: None,
         };
         st.db.upsert_library_entry(&entry).unwrap();
@@ -2672,5 +3234,314 @@ mod v2_phase2_tests {
         assert_eq!(std::fs::read_to_string(&cfg_path).unwrap(), before, "invalid updates never touch config.toml");
         let (_, resp) = call(&app, "GET", "/v1/settings", None).await;
         assert_eq!(serde_json::from_str::<serde_json::Value>(&resp).unwrap()["config"]["storage_layout"], serde_json::json!(OmogConfig::default().storage_layout));
+    }
+
+    fn valid_gguf_bytes() -> Vec<u8> {
+        let mut b = Vec::new();
+        b.extend_from_slice(b"GGUF");
+        b.extend_from_slice(&3u32.to_le_bytes());
+        b.extend_from_slice(&0u64.to_le_bytes());
+        b.extend_from_slice(&0u64.to_le_bytes());
+        b.extend_from_slice(&[0u8; 64]);
+        b
+    }
+
+    #[tokio::test]
+    async fn approved_queue_clean_download_promotes_to_library_without_autoseeding() {
+        let tmp = tempfile::tempdir().unwrap();
+        let cfg = OmogConfig {
+            staging_dir: tmp.path().join("staging"),
+            quarantine_dir: tmp.path().join("quarantine"),
+            state_dir: tmp.path().join("state"),
+            weights_library_dir: tmp.path().join("library/models"),
+            tools_library_dir: tmp.path().join("library/tools"),
+            vetting_enabled: true,
+            give_back_enabled: false,
+            ..Default::default()
+        };
+
+        let db = Database::open_in_memory().unwrap();
+        let item = crate::db::CatalogItem {
+            id: "test:tiny-llm".into(),
+            item_type: "model".into(),
+            slug: "tiny-llm".into(),
+            org: "test".into(),
+            name: "Tiny LLM".into(),
+            category: "llm".into(),
+            repo_id: "test/tiny-llm".into(),
+            version: "1.0".into(),
+            revision: "main".into(),
+            family: "llm".into(),
+            summary: "test".into(),
+            license: "MIT".into(),
+            platforms_json: "[]".into(),
+            formats_json: "[\"gguf\"]".into(),
+            packages_json: "[]".into(),
+            upstream_status: "active".into(),
+            trust_source: "verified_org".into(),
+            badges_json: "[]".into(),
+            tags_json: "[]".into(),
+            source_adapter: "test".into(),
+            release_ts: "2026-01-01T00:00:00Z".into(),
+            min_vram_gb: 1.0,
+            vetting_status: "vetted".into(),
+        };
+        db.upsert_catalog_item(&item).unwrap();
+        let variant = crate::db::VariantRecord {
+            id: "test:tiny-llm:q4".into(),
+            item_id: item.id.clone(),
+            infohash_v1: Some("0123456789abcdef0123456789abcdef01234567".into()),
+            infohash_v2: None,
+            quant_label: Some("Q4_K_M".into()),
+            files_json: "[]".into(),
+            size_bytes: 88,
+            est_vram_gb: 1.0,
+            est_kv_gb_per_8k: 0.1,
+            magnet_uri: "magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567&dn=tiny-llm".into(),
+            magnet_v2_only: false,
+            seeds: 5,
+            leechers: 1,
+            has_pickle: false,
+            terms_gated: false,
+            terms_accepted_at: None,
+            trust_source: "verified_org".into(),
+            packing_version: None,
+            webseeds_json: "[]".into(),
+            badges_json: "[]".into(),
+            trust_json: "{}".into(),
+        };
+        db.upsert_variant(&variant).unwrap();
+
+        let mock = Arc::new(crate::engine::mock::MockEngine::new());
+        let (tx, _) = broadcast::channel(32);
+        let mut st = AppState::new(cfg.clone(), db.clone(), tx);
+        st.engine = mock.clone();
+        let app = build_router(st.clone());
+
+        let (code, q_body) = call(
+            &app,
+            "POST",
+            "/v1/queue",
+            Some(r#"{"variant_id":"test:tiny-llm:q4","agent_id":"test","reason":"unit"}"#),
+        )
+        .await;
+        assert_eq!(code, StatusCode::OK, "queue stage failed: {q_body}");
+        let req_id = serde_json::from_str::<serde_json::Value>(&q_body).unwrap()["req_id"]
+            .as_str()
+            .unwrap()
+            .to_string();
+
+        let (code, a_body) = call(&app, "POST", &format!("/v1/queue/{req_id}/approve"), None).await;
+        assert_eq!(code, StatusCode::OK, "approve failed: {a_body}");
+        let a_json: serde_json::Value = serde_json::from_str(&a_body).unwrap();
+        let tid = a_json["transfer"]["id"].as_str().unwrap().to_string();
+        let eid = a_json["transfer"]["engine_id"].as_str().unwrap().to_string();
+        let staging_path = PathBuf::from(a_json["transfer"]["staging_path"].as_str().unwrap());
+
+        let (code, _) = call(&app, "POST", &format!("/v1/transfers/{tid}/pause"), None).await;
+        assert_eq!(code, StatusCode::OK);
+        assert_eq!(db.get_transfer(&tid).unwrap().stage, "paused");
+        let (code, _) = call(&app, "POST", &format!("/v1/transfers/{tid}/resume"), None).await;
+        assert_eq!(code, StatusCode::OK);
+        assert_eq!(db.get_transfer(&tid).unwrap().stage, "downloading");
+
+        std::fs::write(staging_path.join("tiny.gguf"), valid_gguf_bytes()).unwrap();
+        mock.complete_transfer(&eid, 88).unwrap();
+
+        let touched = sync_transfers_once(&st).await;
+        assert_eq!(touched, 1);
+
+        let tr = db.get_transfer(&tid).unwrap();
+        assert_eq!(tr.stage, "complete");
+        assert_eq!(tr.vetting_status, "vetted");
+
+        let lib = db.list_library(None).unwrap();
+        assert_eq!(lib.len(), 1);
+        assert_eq!(lib[0].vetting_status, "vetted");
+        assert!(!lib[0].seeding_active, "promoted item must never auto-seed");
+        assert!(PathBuf::from(&lib[0].dest_path).join("omog-meta.json").is_file());
+    }
+
+    #[tokio::test]
+    async fn approved_queue_malicious_payload_is_quarantined_with_report() {
+        let tmp = tempfile::tempdir().unwrap();
+        let cfg = OmogConfig {
+            staging_dir: tmp.path().join("staging"),
+            quarantine_dir: tmp.path().join("quarantine"),
+            state_dir: tmp.path().join("state"),
+            weights_library_dir: tmp.path().join("library/models"),
+            tools_library_dir: tmp.path().join("library/tools"),
+            vetting_enabled: true,
+            ..Default::default()
+        };
+
+        let db = Database::open_in_memory().unwrap();
+        let item = crate::db::CatalogItem {
+            id: "test:bad-model".into(),
+            item_type: "model".into(),
+            slug: "bad-model".into(),
+            org: "test".into(),
+            name: "Bad Model".into(),
+            category: "llm".into(),
+            repo_id: "test/bad-model".into(),
+            version: "1.0".into(),
+            revision: "main".into(),
+            family: "llm".into(),
+            summary: "test".into(),
+            license: "MIT".into(),
+            platforms_json: "[]".into(),
+            formats_json: "[]".into(),
+            packages_json: "[]".into(),
+            upstream_status: "active".into(),
+            trust_source: "unverified".into(),
+            badges_json: "[]".into(),
+            tags_json: "[]".into(),
+            source_adapter: "test".into(),
+            release_ts: "2026-01-01T00:00:00Z".into(),
+            min_vram_gb: 1.0,
+            vetting_status: "unvetted".into(),
+        };
+        db.upsert_catalog_item(&item).unwrap();
+        let variant = crate::db::VariantRecord {
+            id: "test:bad-model:pkl".into(),
+            item_id: item.id.clone(),
+            infohash_v1: Some("fedcba9876543210fedcba9876543210fedcba98".into()),
+            infohash_v2: None,
+            quant_label: Some("PKL".into()),
+            files_json: "[]".into(),
+            size_bytes: 64,
+            est_vram_gb: 1.0,
+            est_kv_gb_per_8k: 0.1,
+            magnet_uri: "magnet:?xt=urn:btih:fedcba9876543210fedcba9876543210fedcba98&dn=bad".into(),
+            magnet_v2_only: false,
+            seeds: 1,
+            leechers: 0,
+            has_pickle: true,
+            terms_gated: false,
+            terms_accepted_at: None,
+            trust_source: "unverified".into(),
+            packing_version: None,
+            webseeds_json: "[]".into(),
+            badges_json: "[]".into(),
+            trust_json: "{}".into(),
+        };
+        db.upsert_variant(&variant).unwrap();
+
+        let mock = Arc::new(crate::engine::mock::MockEngine::new());
+        let (tx, _) = broadcast::channel(32);
+        let mut st = AppState::new(cfg.clone(), db.clone(), tx);
+        st.engine = mock.clone();
+        let app = build_router(st.clone());
+
+        let (_, q_body) = call(
+            &app,
+            "POST",
+            "/v1/queue",
+            Some(r#"{"variant_id":"test:bad-model:pkl"}"#),
+        )
+        .await;
+        let req_id = serde_json::from_str::<serde_json::Value>(&q_body).unwrap()["req_id"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        let (code, a_body) = call(&app, "POST", &format!("/v1/queue/{req_id}/approve"), None).await;
+        assert_eq!(code, StatusCode::OK, "approve failed: {a_body}");
+        let a_json: serde_json::Value = serde_json::from_str(&a_body).unwrap();
+        let tid = a_json["transfer"]["id"].as_str().unwrap().to_string();
+        let eid = a_json["transfer"]["engine_id"].as_str().unwrap().to_string();
+        let staging_path = PathBuf::from(a_json["transfer"]["staging_path"].as_str().unwrap());
+
+        std::fs::write(staging_path.join("evil.pkl"), b"\x80\x04cos\nsystem\n(S'id'\ntR.").unwrap();
+        mock.complete_transfer(&eid, 64).unwrap();
+
+        sync_transfers_once(&st).await;
+
+        let tr = db.get_transfer(&tid).unwrap();
+        assert_eq!(tr.stage, "quarantined");
+        assert_eq!(tr.vetting_status, "quarantined");
+        assert!(db.list_library(None).unwrap().is_empty());
+
+        let (q_code, qr_body) = call(&app, "GET", &format!("/v1/quarantine/{tid}"), None).await;
+        assert_eq!(q_code, StatusCode::OK, "expected quarantine report: {qr_body}");
+    }
+
+    #[tokio::test]
+    async fn seed_embeds_configured_default_trackers_persists_magnet_and_stops_cleanly() {
+        let tmp = tempfile::tempdir().unwrap();
+        let cfg = OmogConfig {
+            state_dir: tmp.path().join("state"),
+            weights_library_dir: tmp.path().join("models"),
+            ..Default::default()
+        };
+        std::fs::create_dir_all(&cfg.weights_library_dir).unwrap();
+        let gguf = cfg.weights_library_dir.join("seedable.gguf");
+        std::fs::write(&gguf, valid_gguf_bytes()).unwrap();
+
+        let db = Database::open_in_memory().unwrap();
+        let (tx, _) = broadcast::channel(32);
+        let mut st = AppState::new(cfg.clone(), db.clone(), tx);
+        st.config_path = Some(tmp.path().join("config.toml"));
+        let app = build_router(st.clone());
+
+        let (code, s_body) = call(
+            &app,
+            "POST",
+            "/v1/settings",
+            Some(r#"{"bt_listen_port":51413,"bt_upnp_enabled":false,"default_trackers":["udp://tracker.opentrackr.org:1337/announce","https://tracker.tamersunion.org:443/announce"]}"#),
+        )
+        .await;
+        assert_eq!(code, StatusCode::OK, "settings failed: {s_body}");
+        let s_json: serde_json::Value = serde_json::from_str(&s_body).unwrap();
+        let restart_fields: Vec<&str> = s_json["restart_required"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|x| x["field"].as_str())
+            .collect();
+        assert!(restart_fields.contains(&"bt_listen_port"));
+        assert!(restart_fields.contains(&"bt_upnp_enabled"));
+
+        let (code, scan_body) = call(&app, "POST", "/v1/library/scan", None).await;
+        assert_eq!(code, StatusCode::OK);
+        let scan_json: serde_json::Value = serde_json::from_str(&scan_body).unwrap();
+        assert_eq!(scan_json["discovered"], 1);
+        assert_eq!(scan_json["total"], 1);
+
+        let lib = db.list_library(None).unwrap();
+        let id = lib[0].id.clone();
+
+        let (code, seed_body) = call(
+            &app,
+            "POST",
+            "/v1/library/seed",
+            Some(&serde_json::json!({ "id": id }).to_string()),
+        )
+        .await;
+        assert_eq!(code, StatusCode::OK, "seed failed: {seed_body}");
+        let seed_json: serde_json::Value = serde_json::from_str(&seed_body).unwrap();
+        let magnet = seed_json["magnet_uri"].as_str().expect("magnet_uri present");
+        assert!(magnet.starts_with("magnet:?xt=urn:btih:"));
+        assert!(magnet.contains("tracker.opentrackr.org"));
+        assert!(magnet.contains("tracker.tamersunion.org"));
+
+        let tpath = seed_json["torrent_path"].as_str().expect("torrent_path present");
+        let tbytes = std::fs::read(tpath).unwrap();
+        let tstr = String::from_utf8_lossy(&tbytes);
+        assert!(tstr.contains("udp://tracker.opentrackr.org:1337/announce"));
+        assert!(tstr.contains("https://tracker.tamersunion.org:443/announce"));
+
+        let (_, l_body) = call(&app, "GET", "/v1/library?vetting=all", None).await;
+        assert!(l_body.contains("magnet:?xt=urn:btih:"));
+
+        let (code, stop_body) = call(
+            &app,
+            "POST",
+            "/v1/library/stop-seeding",
+            Some(&serde_json::json!({ "id": id }).to_string()),
+        )
+        .await;
+        assert_eq!(code, StatusCode::OK, "stop failed: {stop_body}");
+        assert!(!db.get_library_entry(&id).unwrap().seeding_active);
+        assert!(gguf.exists(), "stop seeding must never delete local file");
     }
 }

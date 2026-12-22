@@ -795,11 +795,26 @@
     $("#traffic-dl-rows").innerHTML = dls.length
       ? dls.map((t) => {
           const pct = transferPct(t);
-          return '<div class="xrow">'
+          const dlBps = Number(t.download_speed_bps || 0);
+          const peers = Number(t.peers || 0);
+          const speedText = dlBps > 0 ? "↓ " + fmtBytes(dlBps) + "/s" : "";
+          const peerText = peers > 0 ? peers + " peer" + (peers === 1 ? "" : "s") : "";
+          const isPaused = t.stage === "paused";
+          const canPause = t.stage === "downloading" || t.stage === "verifying";
+          const canCancel = t.stage === "downloading" || t.stage === "paused" || t.stage === "verifying" || t.stage === "error";
+          return '<div class="xrow" data-transfer-id="' + esc(t.id) + '">'
             + '<div class="top">' + kindTag(sub) + '<span class="name">' + esc(t.variant_id) + '</span>' + vetBadge(t.vetting_status) + "</div>"
             + '<div class="bar"><div class="meter"><i style="width:' + pct + '%"></i></div><span class="pct">' + pct + "%</span></div>"
-            + '<div class="meta"><span class="stage-pill">' + esc(t.stage) + "</span><span>" + esc(fmtBytes(t.progress_bytes)) + " / " + esc(fmtBytes(t.total_bytes)) + "</span><span>" + esc(fmtAge(t.updated_ts)) + "</span>"
-            + '<button class="btn sm" type="button" data-inspect="' + esc(t.variant_id) + '">Inspect</button></div>'
+            + '<div class="meta"><span class="stage-pill">' + esc(t.stage) + "</span><span>" + esc(fmtBytes(t.progress_bytes)) + " / " + esc(fmtBytes(t.total_bytes)) + "</span>"
+            + (speedText ? '<span class="mono">' + esc(speedText) + "</span>" : "")
+            + (peerText ? '<span class="mono muted">' + esc(peerText) + "</span>" : "")
+            + "<span>" + esc(fmtAge(t.updated_ts)) + "</span>"
+            + '<span class="acts">'
+            + (canPause ? '<button class="btn sm" type="button" data-tx-pause="' + esc(t.id) + '">Pause</button> ' : "")
+            + (isPaused ? '<button class="btn sm" type="button" data-tx-resume="' + esc(t.id) + '">Resume</button> ' : "")
+            + (canCancel ? '<button class="btn sm danger" type="button" data-tx-cancel="' + esc(t.id) + '">Cancel</button> ' : "")
+            + '<button class="btn sm" type="button" data-inspect="' + esc(t.variant_id) + '">Inspect</button></span></div>'
+            + (t.error_msg ? '<div class="mono" style="color:var(--omog-danger);font-size:var(--omog-fs-xs);margin-top:4px">' + esc(t.error_msg) + "</div>" : "")
             + "</div>";
         }).join("")
       : '<div class="empty-state">No ' + esc(sub) + " downloads for this filter.</div>";
@@ -892,6 +907,7 @@
         + "<td>" + vetBadge(e.vetting_status) + "</td>"
         + '<td class="acts">'
         + '<button class="btn sm" type="button" data-copy-path="' + esc(e.dest_path) + '">Copy path</button> '
+        + (e.magnet_uri ? '<button class="btn sm" type="button" data-copy-magnet="' + esc(e.magnet_uri) + '">Copy magnet</button> ' : "")
         + '<button class="btn sm" type="button" data-lib-inspect="' + esc(e.id) + '">Inspect</button> '
         + '<button class="btn sm seedbtn' + (seeding ? " on" : "") + '" type="button" data-seed-id="' + esc(e.id) + '" data-seeding="' + (seeding ? "1" : "0") + '"' + (quarantined ? ' disabled title="Quarantined items cannot be seeded"' : "") + ">" + (seeding ? "Stop seeding" : "Seed") + "</button>"
         + "</td>"
@@ -1021,8 +1037,11 @@
     }
     const dkv = $("#settings-daemon-kv");
     if (dkv) {
+      const trackers = cfg.default_trackers || [];
       dkv.innerHTML = ""
         + "<div>Bind Addresses</div><div class=\"mono\">" + esc((cfg.bind_addrs || []).join(", ")) + "</div>"
+        + "<div>BitTorrent Port</div><div class=\"mono\">" + esc(cfg.bt_listen_port || 6881) + " · UPnP " + (cfg.bt_upnp_enabled !== false ? "ON" : "OFF") + "</div>"
+        + "<div>Default Trackers</div><div class=\"mono\">" + trackers.length + " configured</div>"
         + "<div>Rig VRAM</div><div class=\"mono\">" + esc(cfg.rig_vram_gb || 110) + " GB</div>"
         + "<div>Setup Completed</div><div>" + (cfg.setup_completed ? "Yes" : "Not yet") + "</div>";
     }
@@ -1119,7 +1138,13 @@
     $("#insp-files-count").textContent = "1 local item";
     $("#insp-files").innerHTML = "<thead><tr><th>Path</th><th>Ready for</th><th>Seeding</th></tr></thead><tbody><tr>"
       + '<td class="mono">' + esc(e.dest_path) + "</td><td>" + esc(ready.join(", ") || "—") + "</td><td>" + (e.seeding_active ? "■ seeding" : "□ not seeding") + "</td></tr></tbody>";
-    $("#insp-ledger").innerHTML = '<dt>Item ID</dt><dd class="mono">' + esc(e.id) + '</dd><dt>Path</dt><dd class="mono">' + esc(e.dest_path) + '</dd><dt>SHA256</dt><dd class="mono">' + esc(e.verified_sha256 || "—") + "</dd>";
+    $("#insp-ledger").innerHTML = '<dt>Item ID</dt><dd class="mono">' + esc(e.id)
+      + '</dd><dt>Path</dt><dd class="mono">' + esc(e.dest_path)
+      + (e.size_bytes ? '</dd><dt>Size</dt><dd class="mono">' + esc(fmtBytes(e.size_bytes)) : "")
+      + '</dd><dt>SHA256</dt><dd class="mono">' + esc(e.verified_sha256 || "—")
+      + (e.torrent_path ? '</dd><dt>.torrent</dt><dd class="mono">' + esc(e.torrent_path) : "")
+      + (e.magnet_uri ? '</dd><dt>Magnet URI</dt><dd class="mono" style="word-break:break-all">' + esc(e.magnet_uri) + ' <button class="btn sm" type="button" data-copy-magnet="' + esc(e.magnet_uri) + '">Copy magnet</button>' : "")
+      + "</dd>";
     $("#insp-pull").disabled = true;
     state.libraryDetailPath = e.dest_path;
     openBackdrop("inspect-backdrop", trigger, ".modal-x");
@@ -1295,11 +1320,11 @@
         setFootStatus("Traffic synced · " + state.transfers.length + " transfers");
         toast("Traffic refreshed");
       } else if (t === "library") {
-        const res = await api("/v1/library/rescan", { method: "POST" });
+        const res = await api("/v1/library/scan", { method: "POST" });
         await loadLibrary();
         const msg = res.deduped
-          ? "Library rescan already in flight"
-          : "Library rescan complete · " + (res.scanned || 0) + " checked";
+          ? "Library scan already in flight"
+          : "Library scan complete · " + (res.discovered || 0) + " discovered · " + (res.existing || 0) + " existing · " + (res.total || 0) + " total";
         setFootStatus(msg);
         toast(msg);
       } else if (t === "news") {
@@ -1764,7 +1789,14 @@
     },
     daemon: {
       form: "#form-daemon", status: "#status-daemon",
-      fields: { bind_addrs: "#set-bind-addrs", bind_interface: "#set-bind-interface" },
+      fields: {
+        bind_addrs: "#set-bind-addrs",
+        bind_interface: "#set-bind-interface",
+        bt_listen_port: "#set-bt-listen-port",
+        bt_upnp_enabled: "#set-bt-upnp-enabled",
+        default_trackers: "#set-default-trackers",
+      },
+      numbers: ["bt_listen_port"],
       label: "Daemon settings",
     },
   };
@@ -1783,6 +1815,7 @@
         let v = cfg[key];
         if (key === "bind_addrs") v = (cfg.bind_addrs || []).join(", ");
         if (key === "bind_interface") v = cfg.bind_interface || "";
+        if (key === "default_trackers") v = (cfg.default_trackers || []).join("\n");
         if (el.type === "checkbox") el.checked = !!v;
         else el.value = v === undefined || v === null ? "" : String(v);
       });
@@ -1805,6 +1838,7 @@
       if (!el) return;
       if (el.type === "checkbox") body[key] = el.checked;
       else if (key === "bind_addrs") body[key] = el.value.split(",").map((x) => x.trim()).filter(Boolean);
+      else if (key === "default_trackers") body[key] = el.value.split(/[\n,]+/).map((x) => x.trim()).filter(Boolean);
       else if ((spec.numbers || []).includes(key)) body[key] = el.value.trim() === "" ? -1 : Number(el.value);
       else body[key] = el.value;
     });
@@ -2136,6 +2170,8 @@
     $("#library-tbody").addEventListener("click", async (e) => {
       const cp = e.target.closest("[data-copy-path]");
       if (cp) { copyText(cp.dataset.copyPath, "path"); return; }
+      const cm = e.target.closest("[data-copy-magnet]");
+      if (cm) { copyText(cm.dataset.copyMagnet, "magnet URI"); return; }
       const li = e.target.closest("[data-lib-inspect]");
       if (li) {
         const id = li.dataset.libInspect;
@@ -2156,11 +2192,35 @@
       btn.disabled = true;
       try {
         const res = await api(endpoint, { method: "POST", body: JSON.stringify({ id }) });
-        toast(currentlySeeding ? "Stopped seeding " + id : "Seeding " + id + " (" + (res.status || "ok") + ")");
+        toast(currentlySeeding ? "Stopped seeding " + id : "Seeding " + id + (res.magnet_uri ? " · magnet URI ready" : " (" + (res.status || "ok") + ")"));
         await loadLibrary();
       } catch (err) {
         toast("Seeding action failed: " + err.message);
         await loadLibrary();
+      } finally {
+        btn.disabled = false;
+      }
+    });
+
+    $("#insp-ledger").addEventListener("click", (e) => {
+      const cm = e.target.closest("[data-copy-magnet]");
+      if (cm) { copyText(cm.dataset.copyMagnet, "magnet URI"); }
+    });
+    $("#traffic-dl-rows").addEventListener("click", async (e) => {
+      const pauseBtn = e.target.closest("[data-tx-pause]");
+      const resumeBtn = e.target.closest("[data-tx-resume]");
+      const cancelBtn = e.target.closest("[data-tx-cancel]");
+      const btn = pauseBtn || resumeBtn || cancelBtn;
+      if (!btn) return;
+      const tid = pauseBtn ? pauseBtn.dataset.txPause : resumeBtn ? resumeBtn.dataset.txResume : cancelBtn.dataset.txCancel;
+      const action = pauseBtn ? "pause" : resumeBtn ? "resume" : "cancel";
+      btn.disabled = true;
+      try {
+        await api("/v1/transfers/" + encodeURIComponent(tid) + "/" + action, { method: "POST" });
+        toast("Transfer " + action + "d: " + tid);
+        await loadSwarm();
+      } catch (err) {
+        toast("Transfer " + action + " failed: " + err.message);
       } finally {
         btn.disabled = false;
       }

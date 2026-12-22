@@ -31,6 +31,12 @@ pub struct TransferSnapshot {
     pub finished: bool,
     pub paused: bool,
     pub output_dir: PathBuf,
+    #[serde(default)]
+    pub download_speed_bps: u64,
+    #[serde(default)]
+    pub upload_speed_bps: u64,
+    #[serde(default)]
+    pub peers: u32,
 }
 
 #[async_trait]

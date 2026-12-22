@@ -77,6 +77,18 @@ pub struct TransferRecord {
     /// "vetted" | "unvetted" | "quarantined"
     pub vetting_status: String,
     pub updated_ts: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub engine_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub staging_path: Option<String>,
+    #[serde(default)]
+    pub download_speed_bps: u64,
+    #[serde(default)]
+    pub upload_speed_bps: u64,
+    #[serde(default)]
+    pub peers: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error_msg: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub quarantine_report: Option<QuarantineReport>,
 }
@@ -121,6 +133,12 @@ pub struct LibraryEntry {
     pub ready_for_json: String,
     pub seeding_active: bool,
     pub added_ts: String,
+    #[serde(default)]
+    pub size_bytes: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub torrent_path: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub magnet_uri: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub quarantine_report: Option<QuarantineReport>,
 }
@@ -479,11 +497,20 @@ impl Database {
         ensure_column(&conn, "variants", "badges_json", "TEXT NOT NULL DEFAULT '[]'");
 
         ensure_column(&conn, "transfers", "vetting_status", "TEXT NOT NULL DEFAULT 'vetted'");
+        ensure_column(&conn, "transfers", "engine_id", "TEXT");
+        ensure_column(&conn, "transfers", "staging_path", "TEXT");
+        ensure_column(&conn, "transfers", "download_speed_bps", "INTEGER NOT NULL DEFAULT 0");
+        ensure_column(&conn, "transfers", "upload_speed_bps", "INTEGER NOT NULL DEFAULT 0");
+        ensure_column(&conn, "transfers", "peers", "INTEGER NOT NULL DEFAULT 0");
+        ensure_column(&conn, "transfers", "error_msg", "TEXT");
         ensure_column(&conn, "agent_queue", "terms_accepted_at", "TEXT");
         ensure_column(&conn, "library_entries", "item_type", "TEXT NOT NULL DEFAULT 'model'");
         ensure_column(&conn, "library_entries", "vetting_status", "TEXT NOT NULL DEFAULT 'vetted'");
         ensure_column(&conn, "library_entries", "seed_engine_id", "TEXT");
         ensure_column(&conn, "library_entries", "seed_fingerprint", "TEXT");
+        ensure_column(&conn, "library_entries", "size_bytes", "INTEGER NOT NULL DEFAULT 0");
+        ensure_column(&conn, "library_entries", "torrent_path", "TEXT");
+        ensure_column(&conn, "library_entries", "magnet_uri", "TEXT");
 
         // Default Give-Back seed rule is strictly OFF (opt-in) by default!
         conn.execute(
@@ -978,8 +1005,9 @@ impl Database {
             r#"
             INSERT INTO transfers (
                 id, variant_id, stage, target_tier, progress_bytes, total_bytes,
-                uploaded_bytes_total, ratio, seed_rule_id, vetting_status, updated_ts
-            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)
+                uploaded_bytes_total, ratio, seed_rule_id, vetting_status, updated_ts,
+                engine_id, staging_path, download_speed_bps, upload_speed_bps, peers, error_msg
+            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17)
             ON CONFLICT(id) DO UPDATE SET
                 stage = excluded.stage,
                 target_tier = excluded.target_tier,
@@ -989,7 +1017,13 @@ impl Database {
                 ratio = excluded.ratio,
                 seed_rule_id = excluded.seed_rule_id,
                 vetting_status = excluded.vetting_status,
-                updated_ts = excluded.updated_ts
+                updated_ts = excluded.updated_ts,
+                engine_id = COALESCE(excluded.engine_id, transfers.engine_id),
+                staging_path = COALESCE(excluded.staging_path, transfers.staging_path),
+                download_speed_bps = excluded.download_speed_bps,
+                upload_speed_bps = excluded.upload_speed_bps,
+                peers = excluded.peers,
+                error_msg = excluded.error_msg
             "#,
             params![
                 t.id,
@@ -1003,9 +1037,48 @@ impl Database {
                 t.seed_rule_id,
                 t.vetting_status,
                 t.updated_ts,
+                t.engine_id,
+                t.staging_path,
+                t.download_speed_bps as i64,
+                t.upload_speed_bps as i64,
+                t.peers as i64,
+                t.error_msg,
             ],
         )?;
         Ok(())
+    }
+
+    pub fn get_transfer(&self, id: &str) -> Result<TransferRecord> {
+        let all = self.list_transfers()?;
+        all.into_iter()
+            .find(|t| t.id == id)
+            .ok_or_else(|| OmogError::NotFound(format!("transfer '{id}'")))
+    }
+
+    pub fn delete_transfer(&self, id: &str) -> Result<bool> {
+        let conn = self.conn.lock().expect("db lock poisoned");
+        let n = conn.execute("DELETE FROM transfers WHERE id = ?1", params![id])?;
+        Ok(n > 0)
+    }
+
+    pub fn get_variant(&self, variant_id: &str) -> Result<(CatalogItem, VariantRecord)> {
+        let item_id: String = {
+            let conn = self.conn.lock().expect("db lock poisoned");
+            conn.query_row(
+                "SELECT item_id FROM variants WHERE id = ?1",
+                params![variant_id],
+                |r| r.get(0),
+            )
+            .optional()?
+            .ok_or_else(|| OmogError::NotFound(format!("variant '{variant_id}'")))?
+        };
+        let view = self.inspect_item(&item_id)?;
+        let variant = view
+            .variants
+            .into_iter()
+            .find(|v| v.id == variant_id)
+            .ok_or_else(|| OmogError::NotFound(format!("variant '{variant_id}'")))?;
+        Ok((view.item, variant))
     }
 
     pub fn list_transfers(&self) -> Result<Vec<TransferRecord>> {
@@ -1017,7 +1090,8 @@ impl Database {
         let mut sql = String::from(
             "SELECT t.id, t.variant_id, t.stage, t.target_tier, t.progress_bytes, t.total_bytes,
                     t.uploaded_bytes_total, t.ratio, t.seed_rule_id, t.vetting_status, t.updated_ts,
-                    qr.failing_file, qr.check_name, qr.severity, qr.reason, qr.remediation_steps_json, qr.quarantined_at
+                    qr.failing_file, qr.check_name, qr.severity, qr.reason, qr.remediation_steps_json, qr.quarantined_at,
+                    t.engine_id, t.staging_path, t.download_speed_bps, t.upload_speed_bps, t.peers, t.error_msg
              FROM transfers t
              LEFT JOIN quarantine_reports qr ON qr.transfer_id = t.id
              WHERE 1=1",
@@ -1063,6 +1137,12 @@ impl Database {
                 seed_rule_id: r.get(8)?,
                 vetting_status: r.get(9)?,
                 updated_ts: r.get(10)?,
+                engine_id: r.get(17)?,
+                staging_path: r.get(18)?,
+                download_speed_bps: r.get::<_, Option<i64>>(19)?.unwrap_or(0) as u64,
+                upload_speed_bps: r.get::<_, Option<i64>>(20)?.unwrap_or(0) as u64,
+                peers: r.get::<_, Option<i64>>(21)?.unwrap_or(0) as u32,
+                error_msg: r.get(22)?,
                 quarantine_report,
             })
         })?;
@@ -1370,8 +1450,9 @@ impl Database {
             r#"
             INSERT INTO library_entries (
                 id, asset_type, item_type, category, dest_path, verified_sha256,
-                header_check, vetting_status, ready_for_json, seeding_active, added_ts
-            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)
+                header_check, vetting_status, ready_for_json, seeding_active, added_ts,
+                size_bytes, torrent_path, magnet_uri
+            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)
             ON CONFLICT(id) DO UPDATE SET
                 item_type = excluded.item_type,
                 category = excluded.category,
@@ -1380,7 +1461,10 @@ impl Database {
                 header_check = excluded.header_check,
                 vetting_status = excluded.vetting_status,
                 ready_for_json = excluded.ready_for_json,
-                seeding_active = excluded.seeding_active
+                seeding_active = excluded.seeding_active,
+                size_bytes = CASE WHEN excluded.size_bytes > 0 THEN excluded.size_bytes ELSE library_entries.size_bytes END,
+                torrent_path = COALESCE(excluded.torrent_path, library_entries.torrent_path),
+                magnet_uri = COALESCE(excluded.magnet_uri, library_entries.magnet_uri)
             "#,
             params![
                 entry.id,
@@ -1394,6 +1478,9 @@ impl Database {
                 entry.ready_for_json,
                 entry.seeding_active as i32,
                 entry.added_ts,
+                entry.size_bytes as i64,
+                entry.torrent_path,
+                entry.magnet_uri,
             ],
         )?;
         Ok(())
@@ -1412,7 +1499,8 @@ impl Database {
         let mut sql = String::from(
             "SELECT l.id, l.item_type, l.category, l.dest_path, l.verified_sha256, l.header_check,
                     l.vetting_status, l.ready_for_json, l.seeding_active, l.added_ts,
-                    qr.failing_file, qr.check_name, qr.severity, qr.reason, qr.remediation_steps_json, qr.quarantined_at
+                    qr.failing_file, qr.check_name, qr.severity, qr.reason, qr.remediation_steps_json, qr.quarantined_at,
+                    l.size_bytes, l.torrent_path, l.magnet_uri
              FROM library_entries l
              LEFT JOIN quarantine_reports qr ON qr.transfer_id = l.id
              WHERE 1=1",
@@ -1467,6 +1555,9 @@ impl Database {
                 ready_for_json: r.get(7)?,
                 seeding_active: r.get::<_, i32>(8)? != 0,
                 added_ts: r.get(9)?,
+                size_bytes: r.get::<_, Option<i64>>(16)?.unwrap_or(0) as u64,
+                torrent_path: r.get(17)?,
+                magnet_uri: r.get(18)?,
                 quarantine_report,
             })
         })?;
@@ -1746,6 +1837,29 @@ impl Database {
         Ok(v.flatten())
     }
 
+    pub fn set_library_torrent_info(
+        &self,
+        id: &str,
+        torrent_path: Option<&str>,
+        magnet_uri: Option<&str>,
+    ) -> Result<()> {
+        let conn = self.conn.lock().expect("db lock poisoned");
+        conn.execute(
+            "UPDATE library_entries SET torrent_path = ?2, magnet_uri = ?3 WHERE id = ?1",
+            params![id, torrent_path, magnet_uri],
+        )?;
+        Ok(())
+    }
+
+    pub fn update_library_size(&self, id: &str, size_bytes: u64) -> Result<()> {
+        let conn = self.conn.lock().expect("db lock poisoned");
+        conn.execute(
+            "UPDATE library_entries SET size_bytes = ?2 WHERE id = ?1",
+            params![id, size_bytes as i64],
+        )?;
+        Ok(())
+    }
+
     pub fn get_library_seed_fingerprint(&self, id: &str) -> Result<Option<String>> {
         let conn = self.conn.lock().expect("db lock poisoned");
         let v = conn
@@ -1786,6 +1900,12 @@ mod tests {
             seed_rule_id: None,
             vetting_status: "quarantined".into(),
             updated_ts: Utc::now().to_rfc3339(),
+            engine_id: None,
+            staging_path: None,
+            download_speed_bps: 0,
+            upload_speed_bps: 0,
+            peers: 0,
+            error_msg: None,
             quarantine_report: None,
         })
         .unwrap();
@@ -1801,6 +1921,12 @@ mod tests {
             seed_rule_id: None,
             vetting_status: "unvetted".into(),
             updated_ts: Utc::now().to_rfc3339(),
+            engine_id: None,
+            staging_path: None,
+            download_speed_bps: 0,
+            upload_speed_bps: 0,
+            peers: 0,
+            error_msg: None,
             quarantine_report: None,
         })
         .unwrap();

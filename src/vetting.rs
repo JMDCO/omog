@@ -260,19 +260,68 @@ pub fn stamp_torrent_metadata(torrent: &[u8], fields: &[(&str, &str)]) -> Result
     Ok(out)
 }
 
-/// Generates a .torrent for a local path using librqbit's creator (local disk reads only).
-pub async fn generate_torrent(path: &Path) -> Result<Vec<u8>> {
+fn percent_encode_uri_component(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for b in s.as_bytes() {
+        match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                out.push(*b as char);
+            }
+            _ => {
+                out.push_str(&format!("%{:02X}", b));
+            }
+        }
+    }
+    out
+}
+
+/// Builds a standard BitTorrent magnet URI with display name and tracker announce URLs.
+pub fn build_magnet_uri(infohash_hex: &str, display_name: &str, trackers: &[String]) -> String {
+    let mut uri = format!("magnet:?xt=urn:btih:{infohash_hex}");
+    if !display_name.is_empty() {
+        uri.push_str("&dn=");
+        uri.push_str(&percent_encode_uri_component(display_name));
+    }
+    for tr in trackers {
+        let t = tr.trim();
+        if !t.is_empty() {
+            uri.push_str("&tr=");
+            uri.push_str(&percent_encode_uri_component(t));
+        }
+    }
+    uri
+}
+
+/// Generates a .torrent for a local path using librqbit's creator (local disk reads only),
+/// embedding configured announce trackers and returning (torrent_bytes, magnet_uri).
+pub async fn generate_torrent(path: &Path, trackers: &[String]) -> Result<(Vec<u8>, String)> {
+    let clean_trackers: Vec<String> = trackers
+        .iter()
+        .map(|t| t.trim().to_string())
+        .filter(|t| !t.is_empty())
+        .collect();
+    let opts = librqbit::CreateTorrentOptions {
+        name: None,
+        trackers: clean_trackers.clone(),
+        piece_length: None,
+    };
     let created = librqbit::create_torrent(
         path,
-        librqbit::CreateTorrentOptions::default(),
+        opts,
         &librqbit::spawn_utils::BlockingSpawner::new(1),
     )
     .await
     .map_err(|e| OmogError::Engine(format!("create_torrent failed: {e}")))?;
+    let infohash_hex = hex::encode(created.info_hash().0);
+    let display_name = path
+        .file_name()
+        .map(|n| n.to_string_lossy().to_string())
+        .unwrap_or_default();
+    let magnet_uri = build_magnet_uri(&infohash_hex, &display_name, &clean_trackers);
     let bytes = created
         .as_bytes()
         .map_err(|e| OmogError::Engine(format!("serialize torrent failed: {e}")))?;
-    Ok(bytes.to_vec())
+    Ok((bytes.to_vec(), magnet_uri))
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -289,6 +338,8 @@ pub struct SeedOutcome {
     pub engine_id: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub torrent_path: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub magnet_uri: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub meta_path: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -316,6 +367,7 @@ pub async fn seed_library_item(
             client_identity: outgoing_client_identity(false),
             engine_id: None,
             torrent_path: None,
+            magnet_uri: None,
             meta_path: None,
             quarantine_report: entry.quarantine_report.clone(),
             message: "Item is held in quarantine and cannot be seeded.".into(),
@@ -357,6 +409,7 @@ pub async fn seed_library_item(
                 client_identity: outgoing_client_identity(false),
                 engine_id: None,
                 torrent_path: None,
+                magnet_uri: None,
                 meta_path: None,
                 quarantine_report: report.quarantine_report.clone(),
                 message: "Pre-seed vetting failed; item blocked and quarantined.".into(),
@@ -375,7 +428,7 @@ pub async fn seed_library_item(
     let client_identity = outgoing_client_identity(unvetted);
 
     // Build the .torrent (local hashing only) and stamp unvetted metadata when applicable.
-    let mut torrent = generate_torrent(&path).await?;
+    let (mut torrent, magnet_uri) = generate_torrent(&path, &cfg.default_trackers).await?;
     if unvetted {
         torrent = stamp_torrent_metadata(
             &torrent,
@@ -403,8 +456,10 @@ pub async fn seed_library_item(
         })
         .await?;
 
+    let tpath_str = tpath.to_string_lossy().to_string();
     db.set_library_vetting(id, &status, true)?;
     db.set_library_seed_state(id, Some(&snap.id), Some(&fingerprint))?;
+    db.set_library_torrent_info(id, Some(&tpath_str), Some(&magnet_uri))?;
 
     Ok(SeedOutcome {
         id: entry.id.clone(),
@@ -414,7 +469,8 @@ pub async fn seed_library_item(
         seeding_active: true,
         client_identity,
         engine_id: Some(snap.id),
-        torrent_path: Some(tpath.to_string_lossy().to_string()),
+        torrent_path: Some(tpath_str),
+        magnet_uri: Some(magnet_uri),
         meta_path,
         quarantine_report: None,
         message: match action {

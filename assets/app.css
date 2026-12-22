@@ -1638,3 +1638,22 @@ select:focus-visible, .chip-select:focus-visible {
 .set-status.ok { color: var(--omog-ok); font-weight: 600; }
 .set-status.warn { color: var(--omog-warn); font-weight: 600; }
 .set-status.err { color: var(--omog-danger); font-weight: 600; }
+
+.set-field textarea {
+  width: 100%;
+  min-height: 88px;
+  resize: vertical;
+  padding: 8px 10px;
+  border: 1px solid var(--omog-border);
+  border-radius: var(--omog-r-sm);
+  background: var(--omog-bg);
+  color: var(--omog-fg);
+  font-family: var(--omog-font-mono);
+  font-size: var(--omog-fs-xs);
+  line-height: 1.45;
+  box-sizing: border-box;
+}
+.set-field textarea:focus-visible {
+  outline: 3px solid var(--omog-focus);
+  outline-offset: 2px;
+}

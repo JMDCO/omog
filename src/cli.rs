@@ -118,7 +118,11 @@ pub enum Commands {
         vetting: String,
     },
     /// Run the HTTP REST + SSE + Web UI daemon
-    Daemon,
+    Daemon {
+        /// Use offline MockEngine instead of live librqbit BitTorrent engine (for isolated testing)
+        #[arg(long)]
+        mock_engine: bool,
+    },
     /// Launch the keyboard-first multi-pane ratatui TUI
     Tui,
     /// Run read-only environment, storage, bind-address, and Omarchy theme checks
@@ -330,8 +334,14 @@ pub async fn run_cli(cli: Cli) -> Result<()> {
             let entries = db.list_library_filtered(Some(item_type), Some(crate::db::normalize_vetting_filter(Some(vetting))))?;
             emit_list(&cli, &entries)?;
         }
-        Commands::Daemon => {
-            serve_daemon(cfg, db, cli.config.clone().unwrap_or_else(OmogConfig::default_config_path)).await?;
+        Commands::Daemon { mock_engine } => {
+            serve_daemon(
+                cfg,
+                db,
+                cli.config.clone().unwrap_or_else(OmogConfig::default_config_path),
+                mock_engine,
+            )
+            .await?;
         }
         Commands::Tui => {
             crate::tui::run_tui_with_config_path(&cfg, &db, cli.config.as_deref())?;

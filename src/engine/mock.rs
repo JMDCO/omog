@@ -18,6 +18,43 @@ impl MockEngine {
         Self::default()
     }
 
+    /// Test helper: mark an in-flight mock transfer as downloaded/finished.
+    pub fn complete_transfer(&self, id: &str, total_bytes: u64) -> Result<()> {
+        let mut g = self.inner.lock().expect("mock engine lock");
+        let item = g
+            .get_mut(id)
+            .ok_or_else(|| OmogError::NotFound(format!("transfer {id}")))?;
+        item.progress_bytes = total_bytes;
+        item.total_bytes = total_bytes;
+        item.finished = true;
+        item.paused = false;
+        item.state = "seeding".into();
+        item.download_speed_bps = 0;
+        Ok(())
+    }
+
+    /// Test helper: update progress and live stats for an in-flight mock transfer.
+    pub fn set_progress(
+        &self,
+        id: &str,
+        progress_bytes: u64,
+        total_bytes: u64,
+        dl_bps: u64,
+        ul_bps: u64,
+        peers: u32,
+    ) -> Result<()> {
+        let mut g = self.inner.lock().expect("mock engine lock");
+        let item = g
+            .get_mut(id)
+            .ok_or_else(|| OmogError::NotFound(format!("transfer {id}")))?;
+        item.progress_bytes = progress_bytes;
+        item.total_bytes = total_bytes;
+        item.download_speed_bps = dl_bps;
+        item.upload_speed_bps = ul_bps;
+        item.peers = peers;
+        Ok(())
+    }
+
     /// Seed requests received so far (test inspection).
     pub fn seed_requests(&self) -> Vec<SeedLocalRequest> {
         self.seeds.lock().unwrap().clone()
@@ -41,6 +78,9 @@ impl TorrentEngine for MockEngine {
             finished: false,
             paused: false,
             output_dir,
+            download_speed_bps: 0,
+            upload_speed_bps: 0,
+            peers: 0,
         };
         self.inner.lock().unwrap().insert(id, snap.clone());
         Ok(snap)
@@ -102,6 +142,9 @@ impl TorrentEngine for MockEngine {
             uploaded_bytes: 0,
             finished: true,
             paused: false,
+            download_speed_bps: 0,
+            upload_speed_bps: 0,
+            peers: 0,
             output_dir: req.path.clone(),
         };
         self.seeds.lock().unwrap().push(req);

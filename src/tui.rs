@@ -3179,6 +3179,12 @@ mod tests {
             seed_rule_id: None,
             vetting_status: "vetted".into(),
             updated_ts: format!("2026-01-01T00:00:{i:02}Z"),
+            engine_id: None,
+            staging_path: None,
+            download_speed_bps: 0,
+            upload_speed_bps: 0,
+            peers: 0,
+            error_msg: None,
             quarantine_report: None,
         }
     }
@@ -3195,6 +3201,9 @@ mod tests {
             ready_for_json: "[]".into(),
             seeding_active: false,
             added_ts: format!("2026-01-01T00:00:{i:02}Z"),
+            size_bytes: 0,
+            torrent_path: None,
+            magnet_uri: None,
             quarantine_report: None,
         }
     }

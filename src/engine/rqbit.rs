@@ -3,9 +3,10 @@ use crate::error::{OmogError, Result};
 use async_trait::async_trait;
 use librqbit::api::TorrentIdOrHash;
 use librqbit::{
-    AddTorrent, AddTorrentOptions, DhtSessionConfig, ManagedTorrent, Session, SessionOptions,
-    SessionPersistenceConfig, TorrentStatsState,
+    AddTorrent, AddTorrentOptions, DhtSessionConfig, ListenerMode, ListenerOptions, ManagedTorrent,
+    Session, SessionOptions, TorrentStatsState,
 };
+use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -22,10 +23,11 @@ impl RqbitEngine {
         bind_interface: Option<String>,
         enable_dht: bool,
         vetting_enabled: bool,
+        bt_listen_port: u16,
+        bt_upnp_enabled: bool,
     ) -> Result<Self> {
         std::fs::create_dir_all(&staging_dir)?;
-        let persist_dir = state_dir.join("rqbit-session");
-        std::fs::create_dir_all(&persist_dir)?;
+        std::fs::create_dir_all(&state_dir)?;
 
         let dht = if enable_dht {
             Some(DhtSessionConfig {
@@ -36,13 +38,21 @@ impl RqbitEngine {
             None
         };
 
+        let listen = Some(ListenerOptions {
+            mode: ListenerMode::TcpOnly,
+            listen_addr: SocketAddr::from(([0, 0, 0, 0], bt_listen_port)),
+            enable_upnp_port_forwarding: bt_upnp_enabled,
+            ..Default::default()
+        });
+
+        // Safety invariant: persistence is intentionally None so librqbit NEVER auto-starts
+        // downloads or auto-seeds remembered torrents on daemon startup.
         let opts = SessionOptions {
             dht,
+            listen,
             bind_device_name: bind_interface,
-            fastresume: true,
-            persistence: Some(SessionPersistenceConfig::Json {
-                folder: Some(persist_dir),
-            }),
+            fastresume: false,
+            persistence: None,
             client_name_and_version: Some(crate::vetting::session_client_identity(vetting_enabled)),
             ..Default::default()
         };
@@ -75,6 +85,14 @@ impl RqbitEngine {
         let name = handle
             .name()
             .unwrap_or_else(|| format!("torrent-{id}"));
+        let (download_speed_bps, upload_speed_bps, peers) = match &stats.live {
+            Some(live) => (
+                live.download_speed.as_bytes(),
+                live.upload_speed.as_bytes(),
+                live.snapshot.peer_stats.live,
+            ),
+            None => (0, 0, 0),
+        };
         TransferSnapshot {
             id: id.to_string(),
             name,
@@ -85,6 +103,9 @@ impl RqbitEngine {
             finished: stats.finished,
             paused,
             output_dir: self.default_output_dir.clone(),
+            download_speed_bps,
+            upload_speed_bps,
+            peers,
         }
     }
 

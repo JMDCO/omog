@@ -8,6 +8,7 @@ pub mod engine;
 pub mod error;
 pub mod mcp;
 pub mod news;
+pub mod library_scan;
 pub mod promote;
 pub mod quant;
 pub mod theme;

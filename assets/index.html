@@ -579,6 +579,15 @@
               </div>
               <p class="set-note">Comma-separated <code>IP:port</code> list. Only loopback or Tailscale addresses are allowed; <code>0.0.0.0</code> is refused. Leave the interface blank for any interface.</p>
             </div>
+            <div class="set-group">
+              <h3>BitTorrent engine &amp; default trackers</h3>
+              <div class="set-grid">
+                <label class="set-field" for="set-bt-listen-port"><span>BitTorrent Listen Port <em class="restart-tag">restart</em></span><input id="set-bt-listen-port" type="number" min="1024" max="65535" step="1" placeholder="6881"></label>
+                <label class="set-check" for="set-bt-upnp-enabled"><input id="set-bt-upnp-enabled" type="checkbox"><span>Enable UPnP port forwarding <em class="restart-tag">restart</em></span></label>
+                <label class="set-field wide" for="set-default-trackers"><span>Default Public Trackers (one per line or comma-separated)</span><textarea id="set-default-trackers" rows="4" spellcheck="false" autocomplete="off" placeholder="udp://tracker.opentrackr.org:1337/announce"></textarea></label>
+              </div>
+              <p class="set-note">BitTorrent port (1024–65535) and UPnP apply on daemon restart. Default trackers apply immediately to newly created <code>.torrent</code> files and magnet URIs (<code>udp://</code>, <code>http://</code>, <code>https://</code>, <code>wss://</code>).</p>
+            </div>
             <div class="kv" id="settings-daemon-kv"></div>
             <div class="set-actions">
               <button class="btn primary" type="submit" id="btn-save-daemon">Save Daemon Settings</button>
