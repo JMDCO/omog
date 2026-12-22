@@ -1756,7 +1756,7 @@ fn footer_hints(tab: Tab) -> String {
         Tab::Traffic => "[ ] sub-tabs · v A/V/NV",
         Tab::Library => "[ ] section · / filter · s/Enter seed",
         Tab::News => "/ filter · 7/8/9 categories · Enter read",
-        Tab::Settings => "[ ] section · Enter/Space toggle",
+        Tab::Settings => "[ ] section · ↑↓ rows · Enter/Space toggle/edit",
     };
     format!("HINTS  1-6 tabs · ↑↓ nav · {specific} · r refresh · Shift+R all · / search · ? keys")
 }

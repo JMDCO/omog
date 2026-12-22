@@ -1005,6 +1005,7 @@
     $("#foot-vetting").textContent = s.vetting_enabled ? "ON" : "OFF";
 
     renderGiveBackState(!!s.give_back_enabled);
+    fillSettingsForms(false);
     if ($("#gb-max-ratio")) $("#gb-max-ratio").value = cfg.give_back_max_ratio || 3.0;
     if ($("#gb-disk-cap")) $("#gb-disk-cap").value = cfg.give_back_disk_cap_gb || 500;
     if ($("#gb-rare-thresh")) $("#gb-rare-thresh").value = cfg.give_back_rare_threshold || 5;
@@ -1732,6 +1733,190 @@
     moveVertical(cur, key === "ArrowDown" ? 1 : -1, items);
   }
 
+  /* ---------- Settings direct editing (DBS-41) ---------- */
+  const SETTINGS_FORMS = {
+    appearance: {
+      form: "#form-appearance", status: "#status-appearance",
+      fields: {
+        default_theme_mode: "#set-tui-mode",
+        theme_follow_omarchy: "#set-theme-follow",
+        omarchy_theme_dir: "#set-omarchy-dir",
+      },
+      label: "TUI theme settings",
+    },
+    storage: {
+      form: "#form-storage", status: "#status-storage",
+      fields: {
+        storage_layout: "#set-layout",
+        archive_enabled: "#set-archive-enabled",
+        separate_tools_dir: "#set-separate-tools",
+        staging_dir: "#set-staging",
+        quarantine_dir: "#set-quarantine",
+        state_dir: "#set-state",
+        weights_library_dir: "#set-weights",
+        tools_library_dir: "#set-tools",
+        nvme_seeding_quota_gb: "#set-nvme-quota",
+        archive_free_floor_gb: "#set-free-floor",
+        rig_vram_gb: "#set-vram",
+      },
+      numbers: ["nvme_seeding_quota_gb", "archive_free_floor_gb", "rig_vram_gb"],
+      label: "Storage & Paths",
+    },
+    daemon: {
+      form: "#form-daemon", status: "#status-daemon",
+      fields: { bind_addrs: "#set-bind-addrs", bind_interface: "#set-bind-interface" },
+      label: "Daemon settings",
+    },
+  };
+  const settingsDirty = {};
+
+  function fillSettingsForms(force) {
+    if (!state.settings) return;
+    const cfg = state.settings.config || {};
+    Object.keys(SETTINGS_FORMS).forEach((name) => {
+      const spec = SETTINGS_FORMS[name];
+      if (!$(spec.form)) return;
+      if (settingsDirty[name] && !force) return; /* don't clobber unsaved edits on background refresh */
+      Object.keys(spec.fields).forEach((key) => {
+        const el = $(spec.fields[key]);
+        if (!el) return;
+        let v = cfg[key];
+        if (key === "bind_addrs") v = (cfg.bind_addrs || []).join(", ");
+        if (key === "bind_interface") v = cfg.bind_interface || "";
+        if (el.type === "checkbox") el.checked = !!v;
+        else el.value = v === undefined || v === null ? "" : String(v);
+      });
+      settingsDirty[name] = false;
+    });
+  }
+
+  function setSettingsStatus(name, text, kind) {
+    const el = $(SETTINGS_FORMS[name].status);
+    if (!el) return;
+    el.textContent = text || "";
+    el.className = "set-status" + (kind ? " " + kind : "");
+  }
+
+  function readSettingsForm(name) {
+    const spec = SETTINGS_FORMS[name];
+    const body = {};
+    Object.keys(spec.fields).forEach((key) => {
+      const el = $(spec.fields[key]);
+      if (!el) return;
+      if (el.type === "checkbox") body[key] = el.checked;
+      else if (key === "bind_addrs") body[key] = el.value.split(",").map((x) => x.trim()).filter(Boolean);
+      else if ((spec.numbers || []).includes(key)) body[key] = el.value.trim() === "" ? -1 : Number(el.value);
+      else body[key] = el.value;
+    });
+    return body;
+  }
+
+  async function saveSettingsForm(name) {
+    const spec = SETTINGS_FORMS[name];
+    setSettingsStatus(name, "Saving…", "");
+    try {
+      const res = await api("/v1/settings", { method: "POST", body: JSON.stringify(readSettingsForm(name)) });
+      settingsDirty[name] = false;
+      await Promise.all([loadSettings(), loadHealth()]);
+      fillSettingsForms(true);
+      const restart = (res && res.restart_required) || [];
+      let msg = spec.label + " saved to config.toml";
+      if (restart.length) {
+        msg += " · takes effect after daemon restart: " + restart.map((r) => r.field).join(", ");
+      }
+      setSettingsStatus(name, "✓ " + msg, restart.length ? "warn" : "ok");
+      toast(msg);
+      if (name === "appearance") loadThemes().catch(() => {});
+    } catch (err) {
+      setSettingsStatus(name, "✕ Not saved: " + err.message, "err");
+      toast(spec.label + " not saved: " + err.message);
+    }
+  }
+
+  function bindSettingsForms() {
+    Object.keys(SETTINGS_FORMS).forEach((name) => {
+      const spec = SETTINGS_FORMS[name];
+      const form = $(spec.form);
+      if (!form) return;
+      const markDirty = () => { settingsDirty[name] = true; setSettingsStatus(name, "Unsaved changes", ""); };
+      form.addEventListener("input", markDirty);
+      form.addEventListener("change", markDirty);
+      form.addEventListener("submit", (e) => { e.preventDefault(); saveSettingsForm(name); });
+      const reset = $("#btn-reset-" + name);
+      if (reset) reset.addEventListener("click", () => { fillSettingsForms(true); setSettingsStatus(name, "Changes reset", ""); });
+    });
+  }
+
+  /* ---------- Context-aware footer HINTS (DBS-41 polish) ---------- */
+  function hintParts(parts) {
+    return parts.map((p) => {
+      const i = p.indexOf(" ");
+      if (i < 0) return "<kbd>" + esc(p) + "</kbd>";
+      return "<kbd>" + esc(p.slice(0, i)) + "</kbd> " + esc(p.slice(i + 1));
+    }).join(" · ");
+  }
+
+  function footerHintParts(el) {
+    if (anyModalOpen()) return ["Esc close", "Tab/↑↓ move"];
+    const tab = state.tab;
+    const tabHints = {
+      dashboard: ["↑↓ lists", "Enter open"],
+      search: ["↑↓ results", "Enter inspect"],
+      traffic: ["↑↓ rows", "←→ sub-tabs"],
+      library: ["↑↓ rows", "←→ actions"],
+      news: ["↑↓←→ cards", "Enter read"],
+      settings: ["↑↓ sections", "→ edit pane"],
+      onboarding: ["↑↓ fields", "Enter next"],
+    };
+    if (!el || el === document.body || el === document.documentElement) {
+      return (tabHints[tab] || ["↑↓←→ nav"]).concat(["1-5/6 tabs", "r refresh"]);
+    }
+    const tag = el.tagName;
+    const type = tag === "INPUT" ? String(el.type || "text").toLowerCase() : "";
+    const inSettingsPane = !!el.closest(".set-section");
+    if (el.closest(".tabbar")) return ["←→ tabs", "↓ content", "1-5/6 jump"];
+    if (el.classList.contains("set-tab")) return ["↑↓ sections", "→ edit pane", "↑ back to tabs"];
+    if (tag === "SELECT") return ["Space/Enter open", "←→↑↓ move"];
+    if (tag === "INPUT" && (type === "checkbox" || type === "radio")) return ["Space/Enter toggle", "←→↑↓ move"];
+    if (el.classList.contains("switch")) return ["Space/Enter toggle", "←→↑↓ move"];
+    if (tag === "TEXTAREA" || el.isContentEditable || (tag === "INPUT" && !/^(button|submit|reset|range|file)$/.test(type))) {
+      if (el.closest(".set-form") || el.closest("#screen-onboarding") || el.id === "vetting-confirm-input") return ["Type value", "↑↓ fields", "Esc exit"];
+      return ["Type filter", "↓ results", "Esc exit"];
+    }
+    if (el.classList.contains("ncard") || el.closest(".ncard")) return ["Enter read", "←→↑↓ grid", "r refresh"];
+    if (inSettingsPane) {
+      if (tag === "BUTTON") return ["Enter activate", "↑↓ fields", "← sections"];
+      return ["← sections", "↑↓ fields"];
+    }
+    const row = listRowOf(el);
+    if (row || el.closest(".ltable")) {
+      if (tab === "library") return ["Enter act", "←→ row actions", "↑↓ rows"];
+      if (tab === "search") return ["Enter inspect", "←→ row actions", "↑↓ rows"];
+      if (tab === "traffic") return ["Enter inspect", "←→ row actions", "↑↓ rows"];
+      return ["Enter open", "←→ row actions", "↑↓ rows"];
+    }
+    if (el.classList.contains("subtab")) return ["←→ sub-tabs", "Enter select", "↓ rows"];
+    if (el.closest("#screen-onboarding")) return ["↑↓ fields", "←→ buttons", "Esc back"];
+    return (tabHints[tab] || ["↑↓←→ nav"]).concat(["r refresh"]);
+  }
+
+  function updateFooterHints() {
+    const out = $("#foot-hints");
+    if (!out) return;
+    const active = document.activeElement;
+    const html = hintParts(footerHintParts(active)) + " · " + hintParts(["? keys"]);
+    if (out.innerHTML !== html) out.innerHTML = html;
+  }
+
+  function bindFooterHints() {
+    document.addEventListener("focusin", () => updateFooterHints());
+    document.addEventListener("focusout", () => setTimeout(updateFooterHints, 0));
+    window.addEventListener("hashchange", () => setTimeout(updateFooterHints, 0));
+    const mo = new MutationObserver(() => updateFooterHints());
+    $$(".modal-backdrop").forEach((m) => mo.observe(m, { attributes: true, attributeFilter: ["hidden"] }));
+    updateFooterHints();
+  }
+
   /* ---------- Event Wiring ---------- */
   function bindEvents() {
     $$("[data-go]").forEach((a) => a.addEventListener("click", (e) => {
@@ -2150,7 +2335,8 @@
     });
 
     $("#btn-open-wizard").addEventListener("click", () => go("onboarding"));
-    $("#btn-storage-wizard").addEventListener("click", () => go("onboarding"));
+    bindSettingsForms();
+    bindFooterHints();
 
     /* Setup Wizard controls */
     $("#wiz-exit").addEventListener("click", () => go("dashboard"));

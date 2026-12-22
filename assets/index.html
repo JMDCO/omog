@@ -407,6 +407,31 @@
           <div class="set-body" id="settings-themes-body">
             <div class="empty-state">Loading themes…</div>
           </div>
+          <form class="set-body set-form" id="form-appearance" novalidate>
+            <div class="set-group">
+              <h3>Terminal (TUI) theme</h3>
+              <div class="set-grid">
+                <label class="set-field" for="set-tui-mode"><span>TUI Default Theme Mode</span>
+                  <select id="set-tui-mode">
+                    <option value="omarchy">Follow Omarchy</option>
+                    <option value="omarchy-tokyo-night">Tokyo Night</option>
+                    <option value="omarchy-gruvbox">Gruvbox</option>
+                    <option value="omarchy-catppuccin">Catppuccin</option>
+                    <option value="dark">Dark</option>
+                    <option value="light">Light</option>
+                    <option value="high-contrast">High Contrast</option>
+                  </select>
+                </label>
+                <label class="check set-check"><input type="checkbox" id="set-theme-follow"><span class="box"></span>TUI follows the active Omarchy theme</label>
+                <label class="set-field wide" for="set-omarchy-dir"><span>Omarchy Theme State Directory <em class="restart-tag">restart</em></span><input id="set-omarchy-dir" type="text" spellcheck="false" autocomplete="off"></label>
+              </div>
+            </div>
+            <div class="set-actions">
+              <button class="btn primary" type="submit" id="btn-save-appearance">Save TUI Theme Settings</button>
+              <button class="btn" type="button" id="btn-reset-appearance">Reset Changes</button>
+              <span class="set-status" id="status-appearance" role="status" aria-live="polite"></span>
+            </div>
+          </form>
         </div>
 
         <div class="set-section" data-set="dashboard" hidden>
@@ -435,11 +460,47 @@
         </div>
 
         <div class="set-section" data-set="storage" hidden>
-          <header class="panel-head"><h2>03 Storage &amp; Paths</h2></header>
-          <div class="set-body">
-            <div class="kv" id="settings-storage-kv"></div>
-            <div><button class="btn" type="button" id="btn-storage-wizard">Change paths in Setup Wizard</button></div>
-          </div>
+          <header class="panel-head"><h2>03 Storage &amp; Paths</h2><span class="count" style="margin-left:auto">edit directly · Save applies</span></header>
+          <form class="set-body set-form" id="form-storage" novalidate>
+            <div class="set-group">
+              <h3>Storage layout</h3>
+              <div class="set-grid">
+                <label class="set-field" for="set-layout"><span>Storage Layout</span>
+                  <select id="set-layout" name="storage_layout">
+                    <option value="two_tier">Two-Tier (NVMe Staging + Archive)</option>
+                    <option value="single_drive">Single Drive</option>
+                    <option value="custom">Custom Paths</option>
+                  </select>
+                </label>
+                <label class="check set-check"><input type="checkbox" id="set-archive-enabled"><span class="box"></span>Archive tier enabled <span class="muted">(off = verified items stay in staging/verified)</span></label>
+                <label class="check set-check"><input type="checkbox" id="set-separate-tools"><span class="box"></span>Keep AI tools in a separate tools folder</label>
+              </div>
+            </div>
+            <div class="set-group">
+              <h3>Folders</h3>
+              <div class="set-grid">
+                <label class="set-field wide" for="set-staging"><span>Staging Directory <em class="restart-tag">restart</em></span><input id="set-staging" type="text" spellcheck="false" autocomplete="off"></label>
+                <label class="set-field wide" for="set-quarantine"><span>Quarantine Directory</span><input id="set-quarantine" type="text" spellcheck="false" autocomplete="off"></label>
+                <label class="set-field wide" for="set-state"><span>State / Database Directory <em class="restart-tag">restart</em></span><input id="set-state" type="text" spellcheck="false" autocomplete="off"></label>
+                <label class="set-field wide" for="set-weights"><span>Models / Weights Archive Directory</span><input id="set-weights" type="text" spellcheck="false" autocomplete="off"></label>
+                <label class="set-field wide" for="set-tools"><span>AI Tools Directory</span><input id="set-tools" type="text" spellcheck="false" autocomplete="off"></label>
+              </div>
+              <p class="set-note">Paths must be absolute (start with <code>/</code> or <code>~/</code>). Folders are created by Omog when needed.</p>
+            </div>
+            <div class="set-group">
+              <h3>Quotas &amp; hardware budget</h3>
+              <div class="set-grid">
+                <label class="set-field" for="set-nvme-quota"><span>NVMe Seeding Quota (GB)</span><input id="set-nvme-quota" type="number" min="1" step="10"></label>
+                <label class="set-field" for="set-free-floor"><span>Archive Free Floor (GB)</span><input id="set-free-floor" type="number" min="0" step="10"></label>
+                <label class="set-field" for="set-vram"><span>Rig VRAM / Unified Memory (GB)</span><input id="set-vram" type="number" min="1" step="1"></label>
+              </div>
+            </div>
+            <div class="set-actions">
+              <button class="btn primary" type="submit" id="btn-save-storage">Save Storage &amp; Paths</button>
+              <button class="btn" type="button" id="btn-reset-storage">Reset Changes</button>
+              <span class="set-status" id="status-storage" role="status" aria-live="polite"></span>
+            </div>
+          </form>
         </div>
 
         <div class="set-section" data-set="safety" hidden>
@@ -508,11 +569,28 @@
         </div>
 
         <div class="set-section" data-set="daemon" hidden>
-          <header class="panel-head"><h2>07 Daemon &amp; Setup Wizard</h2></header>
-          <div class="set-body">
+          <header class="panel-head"><h2>07 Daemon &amp; Setup Wizard</h2><span class="count" style="margin-left:auto">edit directly · Save applies</span></header>
+          <form class="set-body set-form" id="form-daemon" novalidate>
+            <div class="set-group">
+              <h3>Control plane network</h3>
+              <div class="set-grid">
+                <label class="set-field wide" for="set-bind-addrs"><span>Bind Addresses <em class="restart-tag">restart</em></span><input id="set-bind-addrs" type="text" spellcheck="false" autocomplete="off" placeholder="127.0.0.1:7879, 100.x.y.z:7879"></label>
+                <label class="set-field" for="set-bind-interface"><span>Bind Network Interface <em class="restart-tag">restart</em></span><input id="set-bind-interface" type="text" spellcheck="false" autocomplete="off" placeholder="(any) e.g. tailscale0"></label>
+              </div>
+              <p class="set-note">Comma-separated <code>IP:port</code> list. Only loopback or Tailscale addresses are allowed; <code>0.0.0.0</code> is refused. Leave the interface blank for any interface.</p>
+            </div>
             <div class="kv" id="settings-daemon-kv"></div>
-            <div><button class="btn primary" type="button" id="btn-open-wizard">Run Setup Wizard</button></div>
-          </div>
+            <div class="set-actions">
+              <button class="btn primary" type="submit" id="btn-save-daemon">Save Daemon Settings</button>
+              <button class="btn" type="button" id="btn-reset-daemon">Reset Changes</button>
+              <span class="set-status" id="status-daemon" role="status" aria-live="polite"></span>
+            </div>
+            <div class="set-group">
+              <h3>Optional first-run onboarding</h3>
+              <p class="set-note">Every setting can be changed directly in Settings 01–07. The Setup Wizard is optional and only needed for guided first-run onboarding.</p>
+              <div><button class="btn" type="button" id="btn-open-wizard">Run Setup Wizard (optional)</button></div>
+            </div>
+          </form>
         </div>
 
         <div class="set-section" data-set="keybinds" hidden>
@@ -623,7 +701,7 @@
     <span class="sep"></span>
     <div class="grp">
       <span class="lbl">Hints</span>
-      <span><kbd>1-5</kbd> <kbd>S</kbd> tabs · <kbd>↑↓←→</kbd> nav · <kbd>r</kbd> refresh · <kbd>Shift+R</kbd> all · <kbd>/</kbd> search · <kbd>?</kbd> keys</span>
+      <span id="foot-hints"><kbd>1-5</kbd> <kbd>6</kbd> tabs · <kbd>↑↓←→</kbd> nav · <kbd>r</kbd> refresh · <kbd>Shift+R</kbd> all · <kbd>/</kbd> search · <kbd>?</kbd> keys</span>
     </div>
   </footer>
 </div>

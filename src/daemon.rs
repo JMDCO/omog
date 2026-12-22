@@ -399,6 +399,7 @@ async fn update_seed_rules_handler(
         cfg.give_back_disk_cap_gb = rule.nvme_quota_gb;
         cfg.give_back_rare_threshold = rule.rare_seed_threshold;
     }
+    let _ = persist_config(&st);
     let _ = st.events_tx.send("seed_rules:updated".into());
     Json(rule).into_response()
 }
@@ -470,8 +471,13 @@ async fn post_setup_handler(
     };
     let _ = st.db.upsert_seed_rule(&rule);
     let _ = st.events_tx.send("setup:completed".into());
+    let persist_error = persist_config(&st);
     let cfg = st.cfg.read().expect("cfg lock");
-    Json(json!({ "saved": true, "config": &*cfg })).into_response()
+    let mut out = json!({ "saved": persist_error.is_none(), "config": &*cfg });
+    if let Some(e) = persist_error {
+        out["persist_error"] = json!(e);
+    }
+    Json(out).into_response()
 }
 
 async fn post_vetting_handler(
@@ -485,14 +491,18 @@ async fn post_vetting_handler(
         let mut cfg = st.cfg.write().expect("cfg lock");
         cfg.vetting_enabled = body.vetting_enabled;
     }
+    let persist_error = persist_config(&st);
     let _ = st.events_tx.send(format!("vetting:{}", body.vetting_enabled));
-    Json(json!({
+    let mut out = json!({
+        "saved": persist_error.is_none() && st.config_path.is_some(),
         "vetting_enabled": body.vetting_enabled,
         "unvetted_tagging_active": !body.vetting_enabled
-    }))
-    .into_response()
+    });
+    if let Some(e) = persist_error {
+        out["persist_error"] = json!(e);
+    }
+    Json(out).into_response()
 }
-
 async fn sync_handler(State(st): State<AppState>, Json(body): Json<SyncBody>) -> Response {
     match sync_live_adapters(&st.db, body.adapter.as_deref()).await {
         Ok(summaries) => {
@@ -749,6 +759,251 @@ struct SettingsBody {
     vetting_enabled: Option<bool>,
     #[serde(default)]
     confirm_disable_vetting: Option<String>,
+    // Direct Settings edits (01-08): every config.toml field is editable in place.
+    #[serde(default)]
+    default_theme_mode: Option<String>,
+    #[serde(default)]
+    theme_follow_omarchy: Option<bool>,
+    #[serde(default)]
+    omarchy_theme_dir: Option<String>,
+    #[serde(default)]
+    storage_layout: Option<String>,
+    #[serde(default)]
+    staging_dir: Option<String>,
+    #[serde(default)]
+    quarantine_dir: Option<String>,
+    #[serde(default)]
+    state_dir: Option<String>,
+    #[serde(default)]
+    archive_enabled: Option<bool>,
+    #[serde(default)]
+    weights_library_dir: Option<String>,
+    #[serde(default)]
+    separate_tools_dir: Option<bool>,
+    #[serde(default)]
+    tools_library_dir: Option<String>,
+    #[serde(default)]
+    nvme_seeding_quota_gb: Option<u64>,
+    #[serde(default)]
+    archive_free_floor_gb: Option<u64>,
+    #[serde(default)]
+    rig_vram_gb: Option<f32>,
+    #[serde(default)]
+    give_back_enabled: Option<bool>,
+    #[serde(default)]
+    give_back_max_ratio: Option<f64>,
+    #[serde(default)]
+    give_back_disk_cap_gb: Option<u64>,
+    #[serde(default)]
+    give_back_rare_threshold: Option<u32>,
+    #[serde(default)]
+    bind_addrs: Option<Vec<String>>,
+    #[serde(default)]
+    bind_interface: Option<String>,
+}
+
+/// Settings fields whose new value only takes effect after the daemon restarts.
+const RESTART_FIELDS: &[(&str, &str)] = &[
+    ("bind_addrs", "the daemon binds its listeners at startup"),
+    ("bind_interface", "the torrent engine binds its network interface at startup"),
+    ("state_dir", "the SQLite database is opened from state_dir at startup"),
+    ("staging_dir", "the torrent engine stores downloads in staging_dir from startup"),
+    ("omarchy_theme_dir", "the Omarchy theme watcher starts on this directory at startup"),
+];
+
+#[derive(Debug, Default)]
+struct DirectSettings {
+    default_theme_mode: Option<String>,
+    theme_follow_omarchy: Option<bool>,
+    omarchy_theme_dir: Option<PathBuf>,
+    storage_layout: Option<String>,
+    staging_dir: Option<PathBuf>,
+    quarantine_dir: Option<PathBuf>,
+    state_dir: Option<PathBuf>,
+    archive_enabled: Option<bool>,
+    weights_library_dir: Option<PathBuf>,
+    separate_tools_dir: Option<bool>,
+    tools_library_dir: Option<PathBuf>,
+    nvme_seeding_quota_gb: Option<u64>,
+    archive_free_floor_gb: Option<u64>,
+    rig_vram_gb: Option<f32>,
+    give_back_enabled: Option<bool>,
+    give_back_max_ratio: Option<f64>,
+    give_back_disk_cap_gb: Option<u64>,
+    give_back_rare_threshold: Option<u32>,
+    bind_addrs: Option<Vec<String>>,
+    bind_interface: Option<Option<String>>,
+}
+
+fn expand_home(raw: &str) -> PathBuf {
+    let t = raw.trim();
+    if let Some(rest) = t.strip_prefix("~/")
+        && let Some(home) = std::env::var_os("HOME")
+    {
+        return PathBuf::from(home).join(rest);
+    }
+    PathBuf::from(t)
+}
+
+/// Validates a directory setting: non-empty absolute path (or ~/...). Existence is not required
+/// (Omog creates its own folders on demand) but an existing non-directory is rejected.
+fn validate_dir_setting(field: &str, raw: &str) -> std::result::Result<PathBuf, String> {
+    let t = raw.trim();
+    if t.is_empty() {
+        return Err(format!("{field} cannot be empty"));
+    }
+    if t.contains('\0') {
+        return Err(format!("{field} contains an invalid character"));
+    }
+    let p = expand_home(t);
+    if !p.is_absolute() {
+        return Err(format!("{field} must be an absolute path (starting with / or ~/)"));
+    }
+    if p.is_file() {
+        return Err(format!("{field} '{}' is a file, not a directory", p.display()));
+    }
+    Ok(p)
+}
+
+fn validate_bind_interface(raw: &str) -> std::result::Result<Option<String>, String> {
+    let t = raw.trim();
+    if t.is_empty() {
+        return Ok(None);
+    }
+    if t.len() > 15 || !t.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.' | ':' | '@')) {
+        return Err(format!("invalid bind_interface '{t}'; use a network interface name such as tailscale0 (letters, digits, - _ . : @)"));
+    }
+    Ok(Some(t.to_string()))
+}
+
+const TUI_THEME_MODES: &[&str] = &[
+    "omarchy",
+    "omarchy-tokyo-night",
+    "tokyo-night",
+    "omarchy-gruvbox",
+    "gruvbox",
+    "omarchy-catppuccin",
+    "catppuccin",
+    "dark",
+    "light",
+    "high-contrast",
+    "hc",
+];
+
+fn validate_direct_settings(body: &SettingsBody) -> std::result::Result<DirectSettings, String> {
+    let mut d = DirectSettings::default();
+    if let Some(m) = &body.default_theme_mode {
+        let m = m.trim().to_ascii_lowercase();
+        if !TUI_THEME_MODES.contains(&m.as_str()) {
+            return Err(format!("unknown default_theme_mode '{m}'; expected one of {}", TUI_THEME_MODES.join(", ")));
+        }
+        d.default_theme_mode = Some(m);
+    }
+    d.theme_follow_omarchy = body.theme_follow_omarchy;
+    if let Some(v) = &body.omarchy_theme_dir {
+        d.omarchy_theme_dir = Some(validate_dir_setting("omarchy_theme_dir", v)?);
+    }
+    if let Some(l) = &body.storage_layout {
+        let l = l.trim().to_ascii_lowercase();
+        if !matches!(l.as_str(), "two_tier" | "single_drive" | "custom") {
+            return Err(format!("invalid storage_layout '{l}'; expected two_tier, single_drive, or custom"));
+        }
+        d.storage_layout = Some(l);
+    }
+    if let Some(v) = &body.staging_dir {
+        d.staging_dir = Some(validate_dir_setting("staging_dir", v)?);
+    }
+    if let Some(v) = &body.quarantine_dir {
+        d.quarantine_dir = Some(validate_dir_setting("quarantine_dir", v)?);
+    }
+    if let Some(v) = &body.state_dir {
+        d.state_dir = Some(validate_dir_setting("state_dir", v)?);
+    }
+    d.archive_enabled = body.archive_enabled;
+    if let Some(v) = &body.weights_library_dir {
+        d.weights_library_dir = Some(validate_dir_setting("weights_library_dir", v)?);
+    }
+    d.separate_tools_dir = body.separate_tools_dir;
+    if let Some(v) = &body.tools_library_dir {
+        d.tools_library_dir = Some(validate_dir_setting("tools_library_dir", v)?);
+    }
+    if let Some(v) = body.nvme_seeding_quota_gb {
+        if v == 0 {
+            return Err("nvme_seeding_quota_gb must be at least 1 GB".into());
+        }
+        d.nvme_seeding_quota_gb = Some(v);
+    }
+    d.archive_free_floor_gb = body.archive_free_floor_gb;
+    if let Some(v) = body.rig_vram_gb {
+        if !v.is_finite() || v <= 0.0 || v > 100_000.0 {
+            return Err("rig_vram_gb must be a positive number of GB".into());
+        }
+        d.rig_vram_gb = Some(v);
+    }
+    d.give_back_enabled = body.give_back_enabled;
+    if let Some(v) = body.give_back_max_ratio {
+        if !v.is_finite() || v < 0.0 {
+            return Err("give_back_max_ratio must be zero or a positive ratio".into());
+        }
+        d.give_back_max_ratio = Some(v);
+    }
+    if let Some(v) = body.give_back_disk_cap_gb {
+        if v == 0 {
+            return Err("give_back_disk_cap_gb must be at least 1 GB".into());
+        }
+        d.give_back_disk_cap_gb = Some(v);
+    }
+    if let Some(v) = body.give_back_rare_threshold {
+        if v == 0 {
+            return Err("give_back_rare_threshold must be at least 1 seed".into());
+        }
+        d.give_back_rare_threshold = Some(v);
+    }
+    if let Some(list) = &body.bind_addrs {
+        let addrs: Vec<String> = list.iter().map(|a| a.trim().to_string()).filter(|a| !a.is_empty()).collect();
+        if addrs.is_empty() {
+            return Err("bind_addrs must contain at least one loopback or Tailscale address:port".into());
+        }
+        for raw in &addrs {
+            let addr: SocketAddr = raw.parse().map_err(|_| {
+                format!("invalid bind address '{raw}'; expected IP:port such as 127.0.0.1:7879")
+            })?;
+            if addr.ip().is_unspecified() {
+                return Err(format!("refusing to bind control plane to unspecified address '{raw}'; use 127.0.0.1 or a Tailscale IP"));
+            }
+            if addr.port() == 0 {
+                return Err(format!("invalid bind address '{raw}'; port must be between 1 and 65535"));
+            }
+        }
+        d.bind_addrs = Some(addrs);
+    }
+    if let Some(v) = &body.bind_interface {
+        d.bind_interface = Some(validate_bind_interface(v)?);
+    }
+    Ok(d)
+}
+
+fn apply_direct_settings(cfg: &mut OmogConfig, d: &DirectSettings) {
+    if let Some(v) = &d.default_theme_mode { cfg.default_theme_mode = v.clone(); }
+    if let Some(v) = d.theme_follow_omarchy { cfg.theme_follow_omarchy = v; }
+    if let Some(v) = &d.omarchy_theme_dir { cfg.omarchy_theme_dir = v.clone(); }
+    if let Some(v) = &d.storage_layout { cfg.storage_layout = v.clone(); }
+    if let Some(v) = &d.staging_dir { cfg.staging_dir = v.clone(); }
+    if let Some(v) = &d.quarantine_dir { cfg.quarantine_dir = v.clone(); }
+    if let Some(v) = &d.state_dir { cfg.state_dir = v.clone(); }
+    if let Some(v) = d.archive_enabled { cfg.archive_enabled = v; }
+    if let Some(v) = &d.weights_library_dir { cfg.weights_library_dir = v.clone(); }
+    if let Some(v) = d.separate_tools_dir { cfg.separate_tools_dir = v; }
+    if let Some(v) = &d.tools_library_dir { cfg.tools_library_dir = v.clone(); }
+    if let Some(v) = d.nvme_seeding_quota_gb { cfg.nvme_seeding_quota_gb = v; }
+    if let Some(v) = d.archive_free_floor_gb { cfg.archive_free_floor_gb = v; }
+    if let Some(v) = d.rig_vram_gb { cfg.rig_vram_gb = v; }
+    if let Some(v) = d.give_back_enabled { cfg.give_back_enabled = v; }
+    if let Some(v) = d.give_back_max_ratio { cfg.give_back_max_ratio = v; }
+    if let Some(v) = d.give_back_disk_cap_gb { cfg.give_back_disk_cap_gb = v; }
+    if let Some(v) = d.give_back_rare_threshold { cfg.give_back_rare_threshold = v; }
+    if let Some(v) = &d.bind_addrs { cfg.bind_addrs = v.clone(); }
+    if let Some(v) = &d.bind_interface { cfg.bind_interface = v.clone(); }
 }
 
 async fn post_settings_handler(State(st): State<AppState>, Json(body): Json<SettingsBody>) -> Response {
@@ -775,10 +1030,25 @@ async fn post_settings_handler(State(st): State<AppState>, Json(body): Json<Sett
         }
         None => None,
     };
+    let before = st.cfg.read().expect("cfg lock").clone();
+    let direct = match validate_direct_settings(&body) {
+        Ok(d) => d,
+        Err(e) => return json_error(StatusCode::BAD_REQUEST, e),
+    };
+    let omarchy_dir_changed = direct
+        .omarchy_theme_dir
+        .as_ref()
+        .is_some_and(|p| *p != before.omarchy_theme_dir);
+    let give_back_changed = body.give_back_enabled.is_some()
+        || body.give_back_max_ratio.is_some()
+        || body.give_back_disk_cap_gb.is_some()
+        || body.give_back_rare_threshold.is_some();
     let mut theme_updated = false;
     let mut policy_changed = false;
+    let previous;
     {
         let mut cfg = st.cfg.write().expect("cfg lock");
+        previous = cfg.clone();
         if let Some(t) = theme {
             theme_updated = cfg.web_theme != t;
             cfg.web_theme = t;
@@ -796,6 +1066,24 @@ async fn post_settings_handler(State(st): State<AppState>, Json(body): Json<Sett
         if let Some(v) = body.vetting_enabled {
             cfg.vetting_enabled = v;
         }
+        apply_direct_settings(&mut cfg, &direct);
+        theme_updated = theme_updated || omarchy_dir_changed;
+    }
+    if omarchy_dir_changed {
+        let cfg = st.cfg.read().expect("cfg lock").clone();
+        *st.theme_dirs.write().expect("theme dirs lock") = crate::theme::ThemeDirs::for_config(&cfg);
+    }
+    if give_back_changed {
+        let cfg = st.cfg.read().expect("cfg lock").clone();
+        let rule = SeedRule {
+            id: "give-back-endangered".into(),
+            name: "Give-Back Endangered Swarms (<5 seeds)".into(),
+            rare_seed_threshold: cfg.give_back_rare_threshold,
+            max_ratio: cfg.give_back_max_ratio,
+            nvme_quota_gb: cfg.give_back_disk_cap_gb,
+            enabled: cfg.give_back_enabled,
+        };
+        let _ = st.db.upsert_seed_rule(&rule);
     }
     let persist_error = persist_config(&st);
     if theme_updated {
@@ -810,8 +1098,28 @@ async fn post_settings_handler(State(st): State<AppState>, Json(body): Json<Sett
     let _ = st.events_tx.send(
         json!({ "event": "settings.changed", "policy_changed": policy_changed }).to_string(),
     );
+    if let Some(e) = &persist_error {
+        // Roll back in-memory state so a failed save never leaves memory and disk disagreeing.
+        *st.cfg.write().expect("cfg lock") = previous;
+        return json_error(StatusCode::INTERNAL_SERVER_ERROR, format!("could not save config.toml: {e}"));
+    }
     let cfg = st.cfg.read().expect("cfg lock").clone();
+    let mut restart_required: Vec<serde_json::Value> = Vec::new();
+    for (field, why) in RESTART_FIELDS {
+        let changed = match *field {
+            "bind_addrs" => cfg.bind_addrs != before.bind_addrs,
+            "bind_interface" => cfg.bind_interface != before.bind_interface,
+            "state_dir" => cfg.state_dir != before.state_dir,
+            "staging_dir" => cfg.staging_dir != before.staging_dir,
+            "omarchy_theme_dir" => cfg.omarchy_theme_dir != before.omarchy_theme_dir,
+            _ => false,
+        };
+        if changed {
+            restart_required.push(json!({ "field": field, "reason": why }));
+        }
+    }
     let mut out = settings_json(&cfg);
+    out["restart_required"] = json!(restart_required);
     out["saved"] = json!(persist_error.is_none() && st.config_path.is_some());
     if let Some(e) = persist_error {
         out["persist_error"] = json!(e);
@@ -2222,6 +2530,147 @@ mod v2_phase2_tests {
         assert!(js.contains(r#"state.searchCat === "tool" ? (state.searchToolsVettingOverride || "A") : "V""#));
         assert!(js.contains("state.searchToolsVettingOverride = b.dataset.mode"));
     }
+
+    #[tokio::test]
+    async fn settings_direct_edit_persists_every_field_to_temp_config() {
+        let tmp = tempfile::tempdir().unwrap();
+        let cfg_path = tmp.path().join("config.toml");
+        let initial = OmogConfig { state_dir: tmp.path().join("state"), ..Default::default() };
+        initial.save(Some(&cfg_path)).unwrap();
+        // unknown key written by hand must survive settings saves
+        let mut text = std::fs::read_to_string(&cfg_path).unwrap();
+        text.push_str("custom_user_key = 42\n");
+        std::fs::write(&cfg_path, text).unwrap();
+
+        let db = Database::open_in_memory().unwrap();
+        let (tx, _) = broadcast::channel(16);
+        let mut st = AppState::new(OmogConfig::load(Some(&cfg_path)).unwrap(), db, tx);
+        st.config_path = Some(cfg_path.clone());
+        let app = build_router(st);
+
+        let lib = tmp.path().join("models");
+        let body = serde_json::json!({
+            "storage_layout": "custom",
+            "staging_dir": tmp.path().join("staging").to_string_lossy(),
+            "quarantine_dir": tmp.path().join("quarantine").to_string_lossy(),
+            "state_dir": tmp.path().join("state2").to_string_lossy(),
+            "archive_enabled": false,
+            "weights_library_dir": lib.to_string_lossy(),
+            "separate_tools_dir": false,
+            "tools_library_dir": tmp.path().join("tools").to_string_lossy(),
+            "nvme_seeding_quota_gb": 321,
+            "archive_free_floor_gb": 77,
+            "rig_vram_gb": 48.0,
+            "give_back_enabled": true,
+            "give_back_max_ratio": 2.5,
+            "give_back_disk_cap_gb": 120,
+            "give_back_rare_threshold": 4,
+            "bind_addrs": ["127.0.0.1:17879"],
+            "bind_interface": "tailscale0",
+            "default_theme_mode": "gruvbox",
+            "theme_follow_omarchy": false,
+            "omarchy_theme_dir": tmp.path().join("omarchy").to_string_lossy(),
+            "show_news_ticker": false,
+            "news_policy_enabled": true
+        });
+        let (code, resp) = call(&app, "POST", "/v1/settings", Some(&body.to_string())).await;
+        assert_eq!(code, StatusCode::OK, "{resp}");
+        let v = serde_json::from_str::<serde_json::Value>(&resp).unwrap();
+        assert_eq!(v["saved"], serde_json::json!(true));
+        let restart: Vec<String> = v["restart_required"].as_array().unwrap().iter().map(|r| r["field"].as_str().unwrap().to_string()).collect();
+        for f in ["bind_addrs", "bind_interface", "state_dir", "staging_dir", "omarchy_theme_dir"] {
+            assert!(restart.contains(&f.to_string()), "missing restart note for {f}: {restart:?}");
+        }
+
+        let saved = std::fs::read_to_string(&cfg_path).unwrap();
+        assert!(saved.contains("custom_user_key = 42"), "unknown key preserved: {saved}");
+        let disk: OmogConfig = toml::from_str(&saved).unwrap();
+        assert_eq!(disk.storage_layout, "custom");
+        assert_eq!(disk.staging_dir, tmp.path().join("staging"));
+        assert_eq!(disk.quarantine_dir, tmp.path().join("quarantine"));
+        assert_eq!(disk.state_dir, tmp.path().join("state2"));
+        assert!(!disk.archive_enabled);
+        assert_eq!(disk.weights_library_dir, lib);
+        assert!(!disk.separate_tools_dir);
+        assert_eq!(disk.tools_library_dir, tmp.path().join("tools"));
+        assert_eq!(disk.nvme_seeding_quota_gb, 321);
+        assert_eq!(disk.archive_free_floor_gb, 77);
+        assert_eq!(disk.rig_vram_gb, 48.0);
+        assert!(disk.give_back_enabled);
+        assert_eq!(disk.give_back_max_ratio, 2.5);
+        assert_eq!(disk.give_back_disk_cap_gb, 120);
+        assert_eq!(disk.give_back_rare_threshold, 4);
+        assert_eq!(disk.bind_addrs, vec!["127.0.0.1:17879".to_string()]);
+        assert_eq!(disk.bind_interface.as_deref(), Some("tailscale0"));
+        assert_eq!(disk.default_theme_mode, "gruvbox");
+        assert!(!disk.theme_follow_omarchy);
+        assert_eq!(disk.omarchy_theme_dir, tmp.path().join("omarchy"));
+        assert!(!disk.show_news_ticker);
+        assert!(disk.news_policy_enabled);
+
+        // partial update leaves other fields untouched, and clearing bind_interface works
+        let (code, resp) = call(&app, "POST", "/v1/settings", Some(r#"{"bind_interface":"","rig_vram_gb":64}"#)).await;
+        assert_eq!(code, StatusCode::OK, "{resp}");
+        let disk: OmogConfig = toml::from_str(&std::fs::read_to_string(&cfg_path).unwrap()).unwrap();
+        assert_eq!(disk.bind_interface, None);
+        assert_eq!(disk.rig_vram_gb, 64.0);
+        assert_eq!(disk.nvme_seeding_quota_gb, 321);
+
+        // vetting toggle + setup wizard also persist now
+        let (code, _) = call(&app, "POST", "/v1/settings/vetting", Some(r#"{"vetting_enabled":false,"confirm_disable_vetting":"DISABLE VETTING"}"#)).await;
+        assert_eq!(code, StatusCode::OK);
+        let disk: OmogConfig = toml::from_str(&std::fs::read_to_string(&cfg_path).unwrap()).unwrap();
+        assert!(!disk.vetting_enabled);
+        let (code, resp) = call(&app, "POST", "/v1/setup", Some(r#"{"storage_layout":"single_drive","vetting_enabled":true,"give_back_enabled":false,"archive_free_floor_gb":55}"#)).await;
+        assert_eq!(code, StatusCode::OK, "{resp}");
+        let disk: OmogConfig = toml::from_str(&std::fs::read_to_string(&cfg_path).unwrap()).unwrap();
+        assert_eq!(disk.storage_layout, "single_drive");
+        assert!(disk.vetting_enabled);
+        assert_eq!(disk.archive_free_floor_gb, 55);
+        let (code, _) = call(&app, "POST", "/v1/seed-rules", Some(r#"{"enabled":true,"max_ratio":1.5}"#)).await;
+        assert_eq!(code, StatusCode::OK);
+        let disk: OmogConfig = toml::from_str(&std::fs::read_to_string(&cfg_path).unwrap()).unwrap();
+        assert!(disk.give_back_enabled);
+        assert_eq!(disk.give_back_max_ratio, 1.5);
+    }
+
+    #[tokio::test]
+    async fn settings_direct_edit_rejects_invalid_values_without_writing() {
+        let tmp = tempfile::tempdir().unwrap();
+        let cfg_path = tmp.path().join("config.toml");
+        OmogConfig::default().save(Some(&cfg_path)).unwrap();
+        let before = std::fs::read_to_string(&cfg_path).unwrap();
+        let db = Database::open_in_memory().unwrap();
+        let (tx, _) = broadcast::channel(16);
+        let mut st = AppState::new(OmogConfig::default(), db, tx);
+        st.config_path = Some(cfg_path.clone());
+        let app = build_router(st);
+        for bad in [
+            r#"{"bind_addrs":["127.0.0.1:99999"]}"#,
+            r#"{"bind_addrs":["0.0.0.0:7879"]}"#,
+            r#"{"bind_addrs":["localhost:7879"]}"#,
+            r#"{"bind_addrs":[]}"#,
+            r#"{"staging_dir":"relative/path"}"#,
+            r#"{"quarantine_dir":""}"#,
+            r#"{"rig_vram_gb":-4}"#,
+            r#"{"rig_vram_gb":0}"#,
+            r#"{"give_back_max_ratio":-1}"#,
+            r#"{"give_back_disk_cap_gb":0}"#,
+            r#"{"give_back_rare_threshold":0}"#,
+            r#"{"nvme_seeding_quota_gb":0}"#,
+            r#"{"storage_layout":"raid"}"#,
+            r#"{"default_theme_mode":"neon"}"#,
+            r#"{"bind_interface":"bad interface!"}"#,
+        ] {
+            let (code, resp) = call(&app, "POST", "/v1/settings", Some(bad)).await;
+            assert_eq!(code, StatusCode::BAD_REQUEST, "{bad} -> {resp}");
+            assert!(serde_json::from_str::<serde_json::Value>(&resp).unwrap()["error"].is_string(), "{resp}");
+        }
+        // negative unsigned values are rejected by JSON parsing
+        let (code, _) = call(&app, "POST", "/v1/settings", Some(r#"{"nvme_seeding_quota_gb":-5}"#)).await;
+        assert!(code.is_client_error());
+        assert_eq!(std::fs::read_to_string(&cfg_path).unwrap(), before, "invalid updates never touch config.toml");
+        let (_, resp) = call(&app, "GET", "/v1/settings", None).await;
+        assert_eq!(serde_json::from_str::<serde_json::Value>(&resp).unwrap()["config"]["storage_layout"], serde_json::json!(OmogConfig::default().storage_layout));
+    }
 }
-
-

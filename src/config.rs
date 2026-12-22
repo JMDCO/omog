@@ -235,8 +235,41 @@ impl OmogConfig {
         if let Some(parent) = file_path.parent() {
             std::fs::create_dir_all(parent)?;
         }
-        let body = toml::to_string_pretty(self)?;
-        std::fs::write(&file_path, body)?;
+        // Merge into the existing document so unknown / unrelated keys survive a settings save.
+        let mut doc: toml::Table = if file_path.exists() {
+            let text = std::fs::read_to_string(&file_path)?;
+            if text.trim().is_empty() {
+                toml::Table::new()
+            } else {
+                toml::from_str(&text).map_err(|e| {
+                    OmogError::InvalidConfig(format!(
+                        "existing config {} is not valid TOML ({e}); refusing to overwrite it",
+                        file_path.display()
+                    ))
+                })?
+            }
+        } else {
+            toml::Table::new()
+        };
+        let fresh: toml::Table = toml::from_str(&toml::to_string_pretty(self)?)?;
+        for (k, v) in fresh {
+            doc.insert(k, v);
+        }
+        // Optional keys omitted by serialization (None) must be removed, not kept from the old file.
+        if self.bind_interface.is_none() {
+            doc.remove("bind_interface");
+        }
+        let body = toml::to_string_pretty(&doc)?;
+        // Atomic write: temp file in the same directory, then rename over the target.
+        let tmp_path = file_path.with_extension(format!(
+            "toml.tmp-{}",
+            std::process::id()
+        ));
+        std::fs::write(&tmp_path, body)?;
+        if let Err(e) = std::fs::rename(&tmp_path, &file_path) {
+            let _ = std::fs::remove_file(&tmp_path);
+            return Err(e.into());
+        }
         Ok(file_path)
     }
 
@@ -323,6 +356,30 @@ impl OmogConfig {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn save_is_atomic_and_preserves_unknown_keys() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("config.toml");
+        std::fs::write(&path, "# user note\nfuture_option = \"keep-me\"\nvetting_enabled = true\n").unwrap();
+        let cfg = OmogConfig { rig_vram_gb: 64.0, ..Default::default() };
+        cfg.save(Some(&path)).unwrap();
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(text.contains("keep-me"), "{text}");
+        let reloaded: OmogConfig = toml::from_str(&text).unwrap();
+        assert_eq!(reloaded.rig_vram_gb, 64.0);
+        let leftovers: Vec<_> = std::fs::read_dir(tmp.path()).unwrap().map(|e| e.unwrap().file_name()).collect();
+        assert_eq!(leftovers.len(), 1, "no temp file left behind: {leftovers:?}");
+    }
+
+    #[test]
+    fn save_refuses_to_overwrite_unparseable_config() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("config.toml");
+        std::fs::write(&path, "this is = = broken").unwrap();
+        assert!(OmogConfig::default().save(Some(&path)).is_err());
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "this is = = broken");
+    }
 
     #[test]
     fn rejects_unspecified_bind_addr() {
