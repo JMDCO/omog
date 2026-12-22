@@ -519,6 +519,189 @@ fn check_suspicious_file(rel: &Path, format: &str, asset_type: &str) -> Option<S
     None
 }
 
+
+/// Windows / native executable extensions (LeaderboardCoup hardening).
+const NATIVE_BINARY_EXTS: &[&str] = &[
+    "exe", "dll", "bat", "cmd", "ps1", "scr", "msi", "vbs", "com", "pif", "sys", "cpl", "hta",
+];
+const JS_PAYLOAD_EXTS: &[&str] = &["js", "mjs", "cjs"];
+/// Extensions that are data, docs, or config and never executable source of a tool.
+const DATA_OR_CONFIG_EXTS: &[&str] = &[
+    "json", "jsonc", "json5", "jsonl", "md", "markdown", "txt", "rst", "yaml", "yml", "toml", "ini",
+    "cfg", "csv", "tsv", "lock", "png", "jpg", "jpeg", "gif", "svg", "webp", "pdf",
+];
+const DATA_OR_CONFIG_NAMES: &[&str] = &["license", "licence", "notice", "readme", "changelog", ".gitignore", ".npmignore"];
+
+fn ext_lower(rel: &Path) -> String {
+    rel.extension().and_then(|s| s.to_str()).unwrap_or("").to_ascii_lowercase()
+}
+
+fn file_name_lower(rel: &Path) -> String {
+    rel.file_name().and_then(|s| s.to_str()).unwrap_or("").to_ascii_lowercase()
+}
+
+/// Identifies a native executable by magic bytes, regardless of file extension:
+/// ELF, PE (MZ + PE\0\0 signature), Mach-O (thin, 32/64, both endiannesses) and
+/// Mach-O universal / Java class (0xCAFEBABE).
+fn native_binary_magic(path: &Path) -> Result<Option<&'static str>> {
+    use std::io::{Seek, SeekFrom};
+    let mut f = open_nofollow(path)?;
+    let mut head = [0u8; 64];
+    let n = f.read(&mut head)?;
+    let b = &head[..n];
+    if b.len() >= 4 && &b[0..4] == b"\x7fELF" {
+        return Ok(Some("ELF"));
+    }
+    const MACHO: &[[u8; 4]] = &[
+        [0xfe, 0xed, 0xfa, 0xce],
+        [0xfe, 0xed, 0xfa, 0xcf],
+        [0xce, 0xfa, 0xed, 0xfe],
+        [0xcf, 0xfa, 0xed, 0xfe],
+        [0xca, 0xfe, 0xba, 0xbe],
+        [0xbe, 0xba, 0xfe, 0xca],
+    ];
+    if b.len() >= 4 && MACHO.iter().any(|m| b[0..4] == m[..]) {
+        return Ok(Some("Mach-O"));
+    }
+    if b.len() >= 2 && &b[0..2] == b"MZ" {
+        let mut off = [0u8; 4];
+        let mut sig_at: Option<u64> = None;
+        if f.seek(SeekFrom::Start(0x3c)).is_ok() && f.read_exact(&mut off).is_ok() {
+            sig_at = Some(u32::from_le_bytes(off) as u64);
+        }
+        if let Some(off) = sig_at
+            && off >= 0x40
+            && f.seek(SeekFrom::Start(off)).is_ok()
+        {
+            let mut sig = [0u8; 4];
+            if f.read_exact(&mut sig).is_ok() && &sig == b"PE\0\0" {
+                return Ok(Some("PE"));
+            }
+        }
+    }
+    Ok(None)
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum PackageKind {
+    /// Directory containing a SKILL.md skill definition.
+    Skill,
+    /// @tsconfig/* style or pure JSON/config package.
+    ConfigOnly,
+}
+
+impl PackageKind {
+    fn label(self) -> &'static str {
+        match self {
+            PackageKind::Skill => "skill package (SKILL.md)",
+            PackageKind::ConfigOnly => "config-only package",
+        }
+    }
+}
+
+/// Detects config-only packages (e.g. @tsconfig/*) and SKILL.md skill packs,
+/// which should never ship executable JavaScript payloads.
+fn detect_config_or_skill_package(pairs: &[(PathBuf, PathBuf)]) -> Option<PackageKind> {
+    if pairs.iter().any(|(_, rel)| file_name_lower(rel) == "skill.md") {
+        return Some(PackageKind::Skill);
+    }
+    let mut saw_package_json = false;
+    let mut tsconfig_named = false;
+    let mut declares_code_entry = false;
+    let mut other_config_json = false;
+    let mut all_data_or_config = true;
+    for (abs, rel) in pairs {
+        let name = file_name_lower(rel);
+        let ext = ext_lower(rel);
+        if name == "package.json" {
+            saw_package_json = true;
+            if let Ok(mut f) = open_nofollow(abs) {
+                let mut txt = String::new();
+                let _ = f.by_ref().take(1024 * 1024).read_to_string(&mut txt);
+                if let Ok(v) = serde_json::from_str::<serde_json::Value>(&txt)
+                    && let Some(obj) = v.as_object()
+                {
+                    let pkg = obj.get("name").and_then(|n| n.as_str()).unwrap_or("").to_ascii_lowercase();
+                    if pkg.starts_with("@tsconfig/") || pkg == "tsconfig" || pkg.starts_with("tsconfig-") {
+                        tsconfig_named = true;
+                    }
+                    if ["bin", "main", "module", "exports", "browser", "scripts"]
+                        .iter()
+                        .any(|k| obj.get(*k).is_some_and(|v| !v.is_null()))
+                    {
+                        declares_code_entry = true;
+                    }
+                }
+            }
+        } else if ext == "json" || ext == "jsonc" {
+            other_config_json = true;
+        }
+        let data_like = DATA_OR_CONFIG_EXTS.contains(&ext.as_str())
+            || JS_PAYLOAD_EXTS.contains(&ext.as_str())
+            || DATA_OR_CONFIG_NAMES.contains(&name.as_str());
+        if !data_like {
+            all_data_or_config = false;
+        }
+    }
+    if tsconfig_named {
+        return Some(PackageKind::ConfigOnly);
+    }
+    // Pure config JSON package: has package.json, declares no code entry point,
+    // ships at least one other JSON config, and contains only data/config files.
+    if saw_package_json && !declares_code_entry && other_config_json && all_data_or_config {
+        return Some(PackageKind::ConfigOnly);
+    }
+    None
+}
+
+/// Check 4 payload hardening: unexpected JS in config-only / skill packages and
+/// native binaries (by extension or by magic bytes) in non-binary packages.
+fn check_payload_hardening(
+    abs: &Path,
+    rel: &Path,
+    asset_type: &str,
+    kind: Option<PackageKind>,
+) -> Result<Option<String>> {
+    let is_tool = asset_type.eq_ignore_ascii_case("tool");
+    let ext = ext_lower(rel);
+
+    if let Some(k) = kind
+        && JS_PAYLOAD_EXTS.contains(&ext.as_str())
+    {
+        return Ok(Some(format!(
+            "unexpected executable JavaScript '.{ext}' inside {}; config-only and skill packages must not ship JS payloads (LeaderboardCoup pattern)",
+            k.label()
+        )));
+    }
+
+    // Models/datasets are always non-binary packages; tools only when they are
+    // config-only or skill packages (normal tool source repos may ship binaries).
+    let non_binary_pkg = !is_tool || kind.is_some();
+    if !non_binary_pkg {
+        return Ok(None);
+    }
+    let pkg = kind.map(|k| k.label().to_string()).unwrap_or_else(|| format!("{asset_type} pack"));
+
+    if NATIVE_BINARY_EXTS.contains(&ext.as_str()) {
+        // Keep the pre-existing message for non-tool packs already covered by the script list.
+        if !is_tool && SUSPICIOUS_SCRIPT_EXTS.contains(&ext.as_str()) {
+            return Ok(None);
+        }
+        return Ok(Some(format!("suspicious Windows/native binary '.{ext}' inside {pkg}")));
+    }
+    if let Some(magic) = native_binary_magic(abs)? {
+        if magic == "ELF" && !is_tool {
+            // Already reported by check_suspicious_file for non-tool packs.
+            return Ok(None);
+        }
+        return Ok(Some(format!(
+            "disguised {magic} native executable (magic bytes{}) inside {pkg}",
+            if ext.is_empty() { String::new() } else { format!(", named '.{ext}'") }
+        )));
+    }
+    Ok(None)
+}
+
 fn collect_files(root: &Path, base: &Path, out: &mut Vec<(PathBuf, PathBuf)>) -> Result<()> {
     let meta = std::fs::symlink_metadata(root)?;
     if meta.file_type().is_symlink() {
@@ -649,6 +832,7 @@ pub fn verify_path_for_transfer(
     let mut pickle_ok = true;
     let mut header_ok_all = true;
     let mut script_ok = true;
+    let pkg_kind = detect_config_or_skill_package(&pairs);
 
     for (abs, rel) in pairs {
         let rel_str = rel.to_string_lossy().to_string();
@@ -712,7 +896,11 @@ pub fn verify_path_for_transfer(
         }
 
         // Check 4: Suspicious executables/scripts in weight/dataset packs
-        if let Some(script_err) = check_suspicious_file(&rel, &format, asset_type) {
+        let suspicious = match check_suspicious_file(&rel, &format, asset_type) {
+            Some(e) => Some(e),
+            None => check_payload_hardening(&abs, &rel, asset_type, pkg_kind)?,
+        };
+        if let Some(script_err) = suspicious {
             script_ok = false;
             errors.push(format!("{rel_str}: {script_err}"));
             if first_failure.is_none() {
@@ -918,5 +1106,190 @@ mod tests {
             rep.quarantine_report.unwrap().check_name,
             "suspicious_file_script_scan"
         );
+    }
+
+    fn write_tree(dir: &Path, files: &[(&str, &[u8])]) {
+        for (name, data) in files {
+            let p = dir.join(name);
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            std::fs::write(&p, data).unwrap();
+        }
+    }
+
+    fn pe_bytes() -> Vec<u8> {
+        let mut v = vec![0u8; 0x80];
+        v[0] = b'M';
+        v[1] = b'Z';
+        v[0x3c] = 0x40;
+        v[0x40..0x44].copy_from_slice(b"PE\0\0");
+        v
+    }
+
+    fn gguf_bytes() -> Vec<u8> {
+        let mut buf = vec![0u8; 24];
+        buf[0..4].copy_from_slice(b"GGUF");
+        buf[4..8].copy_from_slice(&3u32.to_le_bytes());
+        buf[8..16].copy_from_slice(&1u64.to_le_bytes());
+        buf[16..24].copy_from_slice(&1u64.to_le_bytes());
+        buf
+    }
+
+    fn safetensors_bytes() -> Vec<u8> {
+        let header = br#"{"weight":{"dtype":"F32","shape":[2],"data_offsets":[0,8]}}"#;
+        let mut buf = Vec::new();
+        buf.extend_from_slice(&(header.len() as u64).to_le_bytes());
+        buf.extend_from_slice(header);
+        buf.extend_from_slice(&[0u8; 8]);
+        buf
+    }
+
+    fn quarantine_reason(rep: &VerifyReport) -> String {
+        assert!(!rep.passed, "expected quarantine: {:?}", rep.errors);
+        assert_eq!(rep.vetting_status, "quarantined");
+        let q = rep.quarantine_report.clone().expect("quarantine report");
+        assert_eq!(q.check_name, "suspicious_file_script_scan");
+        q.reason
+    }
+
+    #[test]
+    fn quarantines_windows_binary_extensions_in_model_dataset_and_skill_packages() {
+        for ext in ["exe", "dll", "bat", "cmd", "ps1", "scr", "msi", "vbs", "com", "pif"] {
+            for asset in ["model", "dataset"] {
+                let dir = tempdir().unwrap();
+                write_tree(dir.path(), &[("weights.gguf", &gguf_bytes()), (&format!("helper.{ext}"), b"harmless text")]);
+                let rep = verify_path(dir.path(), asset, None, None).unwrap();
+                let reason = quarantine_reason(&rep);
+                assert!(reason.contains(&format!(".{ext}")), "{asset} .{ext}: {reason}");
+            }
+            let dir = tempdir().unwrap();
+            write_tree(dir.path(), &[("SKILL.md", b"# Skill"), (&format!("drop.{ext}"), b"x")]);
+            let rep = verify_path(dir.path(), "tool", None, None).unwrap();
+            let reason = quarantine_reason(&rep);
+            assert!(reason.contains(&format!(".{ext}")), "skill .{ext}: {reason}");
+
+            let dir = tempdir().unwrap();
+            write_tree(
+                dir.path(),
+                &[("package.json", br#"{"name":"@tsconfig/strictest"}"#), (&format!("setup.{ext}"), b"x")],
+            );
+            let rep = verify_path(dir.path(), "tool", None, None).unwrap();
+            assert!(quarantine_reason(&rep).contains(&format!(".{ext}")));
+        }
+    }
+
+    #[test]
+    fn quarantines_disguised_native_binaries_by_magic_bytes() {
+        let elf = b"\x7fELF\x02\x01\x01\x00rest of binary".to_vec();
+        let macho_be64 = vec![0xcf, 0xfa, 0xed, 0xfe, 0, 0, 0, 0];
+        let macho_le64 = vec![0xfe, 0xed, 0xfa, 0xcf, 0, 0, 0, 0];
+        let macho_fat = vec![0xca, 0xfe, 0xba, 0xbe, 0, 0, 0, 1];
+        let cases: Vec<(&str, Vec<u8>, &str)> = vec![
+            ("readme.txt", pe_bytes(), "PE"),
+            ("model.json", elf.clone(), "ELF"),
+            ("notes.md", macho_be64, "Mach-O"),
+            ("data.csv", macho_le64, "Mach-O"),
+            ("image.png", macho_fat, "Mach-O"),
+        ];
+        for (name, data, magic) in &cases {
+            for asset in ["model", "dataset"] {
+                let dir = tempdir().unwrap();
+                write_tree(dir.path(), &[("weights.safetensors", &safetensors_bytes()), (name, data)]);
+                let rep = verify_path(dir.path(), asset, None, None).unwrap();
+                let reason = quarantine_reason(&rep);
+                assert!(reason.contains(magic), "{asset} {name}: {reason}");
+            }
+            // Skill package verified as a tool.
+            let dir = tempdir().unwrap();
+            write_tree(dir.path(), &[("SKILL.md", b"# Skill"), (name, data)]);
+            let reason = quarantine_reason(&verify_path(dir.path(), "tool", None, None).unwrap());
+            assert!(reason.contains(magic), "skill {name}: {reason}");
+        }
+    }
+
+    #[test]
+    fn quarantines_unexpected_js_in_config_only_and_skill_packages() {
+        for js in ["index.js", "payload.mjs", "drop.cjs"] {
+            // @tsconfig/* config-only package (LeaderboardCoup @tsconfig/strictest/index.js).
+            let dir = tempdir().unwrap();
+            write_tree(
+                dir.path(),
+                &[
+                    ("package.json", br#"{"name":"@tsconfig/strictest","version":"1.0.0"}"#),
+                    ("tsconfig.json", br#"{"compilerOptions":{"strict":true}}"#),
+                    (js, b"require('child_process')"),
+                ],
+            );
+            let reason = quarantine_reason(&verify_path(dir.path(), "tool", None, None).unwrap());
+            assert!(reason.contains("config-only package"), "{js}: {reason}");
+
+            // Pure config JSON package without a tsconfig name.
+            let dir = tempdir().unwrap();
+            write_tree(
+                dir.path(),
+                &[("package.json", br#"{"name":"some-config"}"#), ("base.json", b"{}"), (js, b"x")],
+            );
+            let reason = quarantine_reason(&verify_path(dir.path(), "tool", None, None).unwrap());
+            assert!(reason.contains("config-only"), "{js}: {reason}");
+
+            // SKILL.md skill pack with a dropped JS payload.
+            let dir = tempdir().unwrap();
+            write_tree(dir.path(), &[("SKILL.md", b"---\nname: helper\n---\n# Helper"), (js, b"x")]);
+            let reason = quarantine_reason(&verify_path(dir.path(), "tool", None, None).unwrap());
+            assert!(reason.contains("skill package"), "{js}: {reason}");
+        }
+    }
+
+    #[test]
+    fn clean_skill_and_config_packages_and_legit_weights_pass() {
+        // Clean SKILL.md-only skill pack.
+        let dir = tempdir().unwrap();
+        write_tree(dir.path(), &[("SKILL.md", b"# Skill\nDo things."), ("references/notes.md", b"notes"), ("meta.yaml", b"a: 1")]);
+        let rep = verify_path(dir.path(), "tool", None, None).unwrap();
+        assert!(rep.passed, "{:?}", rep.errors);
+
+        // Clean @tsconfig config-only JSON package.
+        let dir = tempdir().unwrap();
+        write_tree(
+            dir.path(),
+            &[
+                ("package.json", br#"{"name":"@tsconfig/node20","version":"1.0.0"}"#),
+                ("tsconfig.json", br#"{"compilerOptions":{}}"#),
+                ("README.md", b"config"),
+                ("LICENSE", b"MIT"),
+            ],
+        );
+        let rep = verify_path(dir.path(), "tool", None, None).unwrap();
+        assert!(rep.passed, "{:?}", rep.errors);
+
+        // Legit model weights.
+        let dir = tempdir().unwrap();
+        write_tree(
+            dir.path(),
+            &[("model.gguf", &gguf_bytes()), ("model.safetensors", &safetensors_bytes()), ("config.json", b"{}"), ("MZ-notes.txt", b"MZ is just text here, no PE header")],
+        );
+        let rep = verify_path(dir.path(), "model", None, None).unwrap();
+        assert!(rep.passed, "{:?}", rep.errors);
+
+        // Legit dataset.
+        let dir = tempdir().unwrap();
+        write_tree(dir.path(), &[("train.parquet", b"PAR1data"), ("data.jsonl", b"{}\n"), ("data.csv", b"a,b\n1,2\n")]);
+        let rep = verify_path(dir.path(), "dataset", None, None).unwrap();
+        assert!(rep.passed, "{:?}", rep.errors);
+
+        // Normal tool source repo with JS, a package entry point, scripts, and a binary.
+        let dir = tempdir().unwrap();
+        write_tree(
+            dir.path(),
+            &[
+                ("package.json", br#"{"name":"cool-ai-tool","main":"index.js","scripts":{"start":"node index.js"}}"#),
+                ("index.js", b"console.log(1)"),
+                ("lib/util.mjs", b"export {}"),
+                ("src/main.rs", b"fn main() {}"),
+                ("config.json", b"{}"),
+                ("bin/helper", b"\x7fELF\x02\x01\x01\x00"),
+            ],
+        );
+        let rep = verify_path(dir.path(), "tool", None, None).unwrap();
+        assert!(rep.passed, "{:?}", rep.errors);
     }
 }

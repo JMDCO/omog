@@ -241,6 +241,7 @@ main { min-height: 0; position: relative; }
 .pill.warn { color: var(--omog-warn); border-color: color-mix(in srgb, var(--omog-warn) 60%, var(--omog-bg)); background: var(--omog-warn-soft); }
 .pill.danger { color: var(--omog-danger); border-color: color-mix(in srgb, var(--omog-danger) 60%, var(--omog-bg)); background: var(--omog-danger-soft); }
 .pill.endg { color: var(--omog-endangered); border-color: color-mix(in srgb, var(--omog-endangered) 60%, var(--omog-bg)); background: var(--omog-endangered-soft); }
+.pill.warn.caution { font-weight: 600; }
 .pill.nv { color: var(--omog-warn); border: 1px dashed color-mix(in srgb, var(--omog-warn) 65%, var(--omog-bg)); }
 .pill.plain { color: var(--omog-text-muted); }
 .pill.plat { color: var(--omog-accent); border-color: var(--omog-accent-line); }

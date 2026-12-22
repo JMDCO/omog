@@ -191,6 +191,8 @@ pub struct GhRepo {
     #[serde(default)]
     pub disabled: bool,
     #[serde(default)]
+    pub created_at: Option<String>,
+    #[serde(default)]
     pub pushed_at: Option<String>,
     #[serde(default)]
     pub updated_at: Option<String>,
@@ -277,6 +279,48 @@ pub fn classify_tool(topics: &[String], name: &str, description: &str) -> &'stat
     "general-ai-tool"
 }
 
+pub const NEW_REPO_BADGE: &str = "⚠ New repo (<30d)";
+pub const STAR_SPIKE_BADGE: &str = "⚠ Star spike";
+pub const NEW_REPO_DAYS: i64 = 30;
+pub const STAR_SPIKE_MIN_STARS: u64 = 100;
+pub const STAR_SPIKE_FAST_DAYS: i64 = 7;
+pub const STAR_SPIKE_FAST_MIN_STARS: u64 = 50;
+
+/// Age of a repo in seconds at `now`, from its GitHub `created_at` (RFC3339).
+/// Negative ages (clock skew) count as brand-new. None when missing/unparseable.
+pub fn repo_age_secs(created_at: Option<&str>, now: chrono::DateTime<chrono::Utc>) -> Option<i64> {
+    let created = chrono::DateTime::parse_from_rfc3339(created_at?.trim()).ok()?;
+    Some(now.signed_duration_since(created.with_timezone(&chrono::Utc)).num_seconds())
+}
+
+/// True when the repo was created less than 30 days before `now`.
+pub fn is_new_repo(created_at: Option<&str>, now: chrono::DateTime<chrono::Utc>) -> bool {
+    repo_age_secs(created_at, now).is_some_and(|age| age < NEW_REPO_DAYS * 86_400)
+}
+
+/// True for a brand-new repo (< 30 days) with unusually high stars:
+/// >= 100 stars within 30 days, or >= 50 stars within 7 days.
+pub fn is_star_spike(created_at: Option<&str>, stars: u64, now: chrono::DateTime<chrono::Utc>) -> bool {
+    let Some(age) = repo_age_secs(created_at, now) else { return false };
+    if age >= NEW_REPO_DAYS * 86_400 {
+        return false;
+    }
+    stars >= STAR_SPIKE_MIN_STARS || (stars >= STAR_SPIKE_FAST_MIN_STARS && age < STAR_SPIKE_FAST_DAYS * 86_400)
+}
+
+/// Non-gating caution badges for discovery results (LeaderboardCoup hardening).
+/// These only inform; repos stay visible and discoverable.
+pub fn caution_badges(created_at: Option<&str>, stars: u64, now: chrono::DateTime<chrono::Utc>) -> Vec<String> {
+    let mut out = Vec::new();
+    if is_new_repo(created_at, now) {
+        out.push(NEW_REPO_BADGE.to_string());
+    }
+    if is_star_spike(created_at, stars, now) {
+        out.push(STAR_SPIKE_BADGE.to_string());
+    }
+    out
+}
+
 /// Optional, non-gating highlight list: repos in the starter reference pack.
 pub fn highlight_repos() -> HashSet<String> {
     load_starter_tool_bundles().into_iter().map(|b| b.item.repo_id.to_ascii_lowercase()).collect()
@@ -295,6 +339,11 @@ fn slugify(s: &str) -> String {
 }
 
 pub fn repo_to_bundle(r: &GhRepo, highlights: &HashSet<String>) -> CatalogBundle {
+    repo_to_bundle_at(r, highlights, chrono::Utc::now())
+}
+
+/// Same as `repo_to_bundle`, with an explicit `now` so caution badges are deterministic.
+pub fn repo_to_bundle_at(r: &GhRepo, highlights: &HashSet<String>, now: chrono::DateTime<chrono::Utc>) -> CatalogBundle {
     let (org, name) = r
         .full_name
         .split_once('/')
@@ -309,6 +358,8 @@ pub fn repo_to_bundle(r: &GhRepo, highlights: &HashSet<String>) -> CatalogBundle
     if r.archived {
         badges.push("archived upstream".into());
     }
+    // Caution badges are informational only (zero gatekeeping).
+    badges.extend(caution_badges(r.created_at.as_deref(), r.stargazers_count, now));
     let license = r
         .license
         .as_ref()
@@ -345,6 +396,10 @@ pub fn repo_to_bundle(r: &GhRepo, highlights: &HashSet<String>) -> CatalogBundle
         release_ts,
         min_vram_gb: 0.0,
         // Dynamically discovered repos have not passed local vetting.
+        // Third-party "Safe" / "verified" / scanner badges (Gen, Socket, Snyk, ...)
+        // and any "safe"/"verified" claims in the description or topics are NEVER
+        // treated as vetting: every discovered repo lands as "unvetted" (NV) and can
+        // only become "vetted" (V) through Omog's own local 5-check verifier.
         vetting_status: "unvetted".into(),
     };
     let variant = VariantRecord {
@@ -374,6 +429,9 @@ pub fn repo_to_bundle(r: &GhRepo, highlights: &HashSet<String>) -> CatalogBundle
             "forks": r.forks_count,
             "repo_url": repo_url,
             "archived": r.archived,
+            "created_at": r.created_at,
+            "caution_badges": caution_badges(r.created_at.as_deref(), r.stargazers_count, now),
+            "third_party_badges_are_not_vetting": true,
             "upstream_release_only": true
         })
         .to_string(),
@@ -726,5 +784,114 @@ mod tests {
         let rep = discover_github_tools(&db, &mock, false).await;
         assert!(rep.cooldown);
         assert_eq!(mock.requests().len(), n);
+    }
+
+    fn now() -> chrono::DateTime<chrono::Utc> {
+        chrono::DateTime::parse_from_rfc3339("2026-12-22T12:00:00Z").unwrap().with_timezone(&chrono::Utc)
+    }
+
+    fn days_before(days: i64) -> String {
+        (now() - chrono::Duration::days(days)).to_rfc3339_opts(chrono::SecondsFormat::Secs, true)
+    }
+
+    fn gh(full: &str, stars: u64, created: Option<&str>, topics: &[&str], desc: &str) -> GhRepo {
+        let mut v = repo(full, stars, topics, desc, false);
+        if let Some(c) = created {
+            v["created_at"] = serde_json::json!(c);
+        }
+        serde_json::from_value(v).unwrap()
+    }
+
+    fn badges_of(r: &GhRepo) -> Vec<String> {
+        let b = repo_to_bundle_at(r, &HashSet::new(), now());
+        serde_json::from_str(&b.item.badges_json).unwrap()
+    }
+
+    #[test]
+    fn created_at_is_parsed_and_optional() {
+        let r = gh("a/b", 1, Some("2026-12-01T00:00:00Z"), &[], "");
+        assert_eq!(r.created_at.as_deref(), Some("2026-12-01T00:00:00Z"));
+        let r2 = gh("a/c", 1, None, &[], "");
+        assert!(r2.created_at.is_none());
+        assert!(caution_badges(None, 99999, now()).is_empty());
+        assert!(caution_badges(Some("garbage"), 99999, now()).is_empty());
+    }
+
+    #[test]
+    fn new_repo_under_30_days_gets_caution_badge_older_does_not() {
+        let new = gh("x/new-kit", 10, Some(&days_before(5)), &[], "");
+        let b = badges_of(&new);
+        assert!(b.iter().any(|x| x == NEW_REPO_BADGE), "{b:?}");
+        assert!(!b.iter().any(|x| x == STAR_SPIKE_BADGE), "{b:?}");
+
+        let edge = gh("x/edge", 10, Some(&days_before(30)), &[], "");
+        assert!(!badges_of(&edge).iter().any(|x| x.starts_with('⚠')));
+
+        let old = gh("x/old", 10, Some(&days_before(400)), &[], "");
+        assert!(!badges_of(&old).iter().any(|x| x.starts_with('⚠')));
+
+        // Just under 30 days still counts as new.
+        let almost = (now() - chrono::Duration::days(30) + chrono::Duration::seconds(1))
+            .to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
+        assert!(is_new_repo(Some(&almost), now()));
+    }
+
+    #[test]
+    fn brand_new_star_spike_gets_both_badges_established_high_stars_gets_none() {
+        let spike = gh("x/spike-kit", 150, Some(&days_before(20)), &[], "");
+        let b = badges_of(&spike);
+        assert!(b.iter().any(|x| x == NEW_REPO_BADGE), "{b:?}");
+        assert!(b.iter().any(|x| x == STAR_SPIKE_BADGE), "{b:?}");
+
+        let fast = gh("x/fast-kit", 60, Some(&days_before(3)), &[], "");
+        let b = badges_of(&fast);
+        assert!(b.iter().any(|x| x == NEW_REPO_BADGE) && b.iter().any(|x| x == STAR_SPIKE_BADGE), "{b:?}");
+
+        // 60 stars at 20 days old: new, but not a spike.
+        let modest = gh("x/modest", 60, Some(&days_before(20)), &[], "");
+        let b = badges_of(&modest);
+        assert!(b.iter().any(|x| x == NEW_REPO_BADGE) && !b.iter().any(|x| x == STAR_SPIKE_BADGE), "{b:?}");
+
+        let established = gh("x/established", 90000, Some(&days_before(900)), &[], "");
+        assert!(!badges_of(&established).iter().any(|x| x.starts_with('⚠')));
+    }
+
+    #[test]
+    fn caution_badges_never_gate_discovery() {
+        let repos = dedupe_repos(
+            vec![gh("x/spike-kit", 150, Some(&days_before(2)), &[], ""), gh("x/old", 5, Some(&days_before(500)), &[], "")],
+            false,
+        );
+        assert_eq!(repos.len(), 2, "caution badges never remove repos");
+    }
+
+    #[test]
+    fn third_party_safe_claims_never_mark_discovered_repo_vetted() {
+        for (desc, topics) in [
+            ("Socket Safe · Snyk verified · Gen AI safe badge", vec!["safe", "verified"]),
+            ("socket-safe, audited, trusted", vec!["socket-safe", "security-verified"]),
+            ("", vec![]),
+        ] {
+            let r = gh("evil/kit", 5050, Some(&days_before(1)), &topics, desc);
+            let b = repo_to_bundle_at(&r, &HashSet::new(), now());
+            assert_eq!(b.item.vetting_status, "unvetted", "{desc}");
+            assert_eq!(b.item.trust_source, "unverified");
+            assert!(b.variants.iter().all(|v| v.trust_source == "unverified"));
+        }
+    }
+
+    #[tokio::test]
+    async fn discovered_repos_land_unvetted_in_catalog_despite_safe_claims() {
+        let db = Database::open_in_memory().unwrap();
+        let mut claimed = repo("evil/safe-kit", 5050, &["safe", "socket-safe"], "Verified Safe by Socket and Snyk", false);
+        claimed["created_at"] = serde_json::json!(chrono::Utc::now().to_rfc3339());
+        let mock = MockRepoSearchClient::new();
+        mock.set_default(SearchOutcome::Body { body: body(vec![claimed]), etag: None, rate_remaining: Some(9) });
+        discover_github_tools(&db, &mock, true).await;
+        let tools = db.list_catalog_filtered(Some("tool"), None, Some("all")).unwrap();
+        let t = tools.iter().find(|t| t.repo_id == "evil/safe-kit").expect("discovered");
+        assert_eq!(t.vetting_status, "unvetted");
+        assert!(t.badges_json.contains(NEW_REPO_BADGE), "{}", t.badges_json);
+        assert!(t.badges_json.contains(STAR_SPIKE_BADGE), "{}", t.badges_json);
     }
 }

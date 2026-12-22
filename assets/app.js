@@ -109,6 +109,21 @@
     return Math.floor(sec / 86400) + "d ago";
   }
 
+  /* Caution badges (e.g. "⚠ New repo (<30d)", "⚠ Star spike") render as warn pills. */
+  function isCautionBadge(b) { return String(b).trim().indexOf("⚠") === 0; }
+  function badgePill(b, cls) {
+    return isCautionBadge(b)
+      ? '<span class="pill warn caution">' + esc(b) + "</span>"
+      : '<span class="pill ' + cls + '">' + esc(b) + "</span>";
+  }
+  /* Search cards show up to 3 normal badges; caution badges are always shown. */
+  function searchBadgePills(badges) {
+    const caution = badges.filter(isCautionBadge);
+    const rest = badges.filter((b) => !isCautionBadge(b));
+    return caution.map((b) => badgePill(b, "plain")).join("")
+      + rest.slice(0, 3).map((b) => badgePill(b, "plain")).join("");
+  }
+
   function parseJsonArr(raw) {
     if (Array.isArray(raw)) return raw;
     try { const v = JSON.parse(raw || "[]"); return Array.isArray(v) ? v : []; } catch (_) { return []; }
@@ -592,7 +607,7 @@
         + (it.min_vram_gb > 0 ? '<span class="pill ' + (fits ? "ok" : "warn") + '">' + (fits ? "■ fits " + rigVram + " GB" : "□ needs " + it.min_vram_gb + " GB") + "</span>" : "")
         + '<span class="pill indexer">□ ' + esc(it.trust_source || "unverified") + "</span>"
         + (termsGated ? '<span class="pill warn">□ terms gated</span>' : "")
-        + badges.slice(0, 3).map((b) => '<span class="pill plain">' + esc(b) + "</span>").join("")
+        + searchBadgePills(badges)
         + "</div>"
         + "</div>"
         + '<div class="acts">'
@@ -1050,7 +1065,7 @@
       const badges = parseJsonArr(it.badges_json);
       $("#insp-trust").innerHTML = '<span class="pill indexer">□ ' + esc(it.trust_source || "unverified") + "</span>"
         + '<span class="pill plain">adapter: ' + esc(it.source_adapter || "") + "</span>"
-        + badges.map((b) => '<span class="pill ok">■ ' + esc(b) + "</span>").join("");
+        + badges.map((b) => isCautionBadge(b) ? badgePill(b, "ok") : '<span class="pill ok">■ ' + esc(b) + "</span>").join("");
 
       $("#insp-files-count").textContent = variants.length + " variant(s)";
       const tbl = $("#insp-files");
