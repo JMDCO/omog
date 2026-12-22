@@ -151,10 +151,10 @@
 
   function kindTag(kind) {
     const k = String(kind || "model").toLowerCase();
-    if (k === "tool" || k === "tools") return '<span class="tag tool">◆ Tool</span>';
-    if (k === "dataset" || k === "datasets") return '<span class="tag dataset">□ Dataset</span>';
-    if (k === "policy") return '<span class="tag policy">□ Policy</span>';
-    return '<span class="tag model">■ Model</span>';
+    if (k === "tool" || k === "tools") return '<span class="tag tool">Tool</span>';
+    if (k === "dataset" || k === "datasets") return '<span class="tag dataset">Dataset</span>';
+    if (k === "policy") return '<span class="tag policy">Policy</span>';
+    return '<span class="tag model">Model</span>';
   }
 
   async function api(url, opts) {
@@ -529,7 +529,7 @@
       ? dls.map((t) => {
           const pct = transferPct(t);
           return '<div class="trow" data-inspect-id="' + esc(t.variant_id) + '">'
-            + '<div class="top"><span class="tag model">■ ' + esc(t.stage) + '</span><span class="name">' + esc(t.variant_id) + "</span>" + vetBadge(t.vetting_status) + "</div>"
+            + '<div class="top"><span class="tag model">' + esc(t.stage) + '</span><span class="name">' + esc(t.variant_id) + "</span>" + vetBadge(t.vetting_status) + "</div>"
             + '<div class="barwrap"><div class="meter' + (t.vetting_status === "unvetted" ? " warn" : "") + '"><i style="width:' + pct + '%"></i></div><span class="pct">' + pct + "%</span></div>"
             + '<div class="meta"><span>' + esc(fmtBytes(t.progress_bytes)) + " / " + esc(fmtBytes(t.total_bytes)) + "</span><span>tier: " + esc(t.target_tier) + "</span><span>" + esc(fmtAge(t.updated_ts)) + "</span>"
             + '<button class="btn sm" type="button" data-inspect="' + esc(t.variant_id) + '">Inspect</button></div>'
@@ -540,7 +540,7 @@
     $("#dash-ul-rows").innerHTML = uls.length
       ? uls.map((t) => {
           return '<div class="trow" data-inspect-id="' + esc(t.variant_id) + '">'
-            + '<div class="top"><span class="tag tool">◆ seeding</span><span class="name">' + esc(t.variant_id) + "</span>" + vetBadge(t.vetting_status) + "</div>"
+            + '<div class="top"><span class="tag tool">seeding</span><span class="name">' + esc(t.variant_id) + "</span>" + vetBadge(t.vetting_status) + "</div>"
             + '<div class="meta"><span>↑ ' + esc(fmtBytes(t.uploaded_bytes_total)) + "</span><span>ratio " + Number(t.ratio || 0).toFixed(2) + "</span><span>" + esc(fmtAge(t.updated_ts)) + "</span>"
             + '<button class="btn sm" type="button" data-inspect="' + esc(t.variant_id) + '">Inspect</button></div>'
             + "</div>";
@@ -745,7 +745,7 @@
             const rep = t.quarantine_report || {};
             const reasons = Array.isArray(rep.reasons) ? rep.reasons.join("; ") : (rep.summary || "Failed integrity/safety gate");
             return '<div class="xrow">'
-              + '<div class="top"><span class="tag" style="color:var(--omog-danger)">■ Quarantined</span><span class="name">' + esc(t.variant_id) + '</span></div>'
+              + '<div class="top"><span class="tag" style="color:var(--omog-danger)">Quarantined</span><span class="name">' + esc(t.variant_id) + '</span></div>'
               + '<div class="meta"><span>' + esc(reasons) + '</span><span class="acts"><button class="btn sm" type="button" data-review-quarantine="' + esc(t.id) + '" data-variant="' + esc(t.variant_id) + '">Review</button> <button class="btn sm danger" type="button" data-del-quarantine="' + esc(t.id) + '">Delete</button></span></div>'
               + "</div>";
           }).join("")
@@ -908,7 +908,7 @@
     }
     grid.innerHTML = state.news.map((item) => {
       return '<article class="ncard' + (item.read_at ? " read" : "") + '" tabindex="0" role="button" data-news-id="' + esc(item.id) + '">'
-        + '<div class="ntop">' + kindTag(item.kind) + '<span class="mono muted">' + esc(item.source) + '</span><span class="mono muted" style="margin-left:auto">' + esc(fmtAge(item.published_ts)) + "</span></div>"
+        + '<div class="ntop">' + kindTag(item.kind) + '<span class="mono muted nsrc">' + esc(item.source) + '</span><span class="mono muted nage">' + esc(fmtAge(item.published_ts)) + "</span></div>"
         + "<h3>" + esc(item.title) + "</h3>"
         + "<p>" + esc((item.summary || "").slice(0, 180)) + "</p>"
         + '<div class="nfoot"><span class="mono muted">' + (item.is_breaking ? "■ breaking" : (item.read_at ? "read" : "unread")) + '</span><span class="act">Read →</span></div>'
