@@ -429,6 +429,17 @@ impl Database {
             );
             CREATE INDEX IF NOT EXISTS idx_variants_infohash_v1 ON variants(infohash_v1);
             CREATE INDEX IF NOT EXISTS idx_variants_infohash_v2 ON variants(infohash_v2);
+
+            CREATE TABLE IF NOT EXISTS github_tools_cache (
+                query_key TEXT PRIMARY KEY,
+                etag TEXT,
+                body TEXT,
+                fetched_ts TEXT NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS omog_kv (
+                k TEXT PRIMARY KEY,
+                v TEXT NOT NULL
+            );
             "#,
         )?;
 
@@ -814,6 +825,24 @@ impl Database {
     }
 
     pub fn inspect_item(&self, item_id: &str) -> Result<InspectView> {
+        // Transfers and Agent Queue rows reference variant ids; resolve those to the parent item.
+        let resolved: Option<String> = {
+            let conn = self.conn.lock().expect("db lock poisoned");
+            let direct: Option<String> = conn
+                .query_row(
+                    "SELECT id FROM catalog_items WHERE id = ?1 OR slug = ?1",
+                    params![item_id],
+                    |r| r.get(0),
+                )
+                .optional()?;
+            match direct {
+                Some(d) => Some(d),
+                None => conn
+                    .query_row("SELECT item_id FROM variants WHERE id = ?1", params![item_id], |r| r.get(0))
+                    .optional()?,
+            }
+        };
+        let item_id: &str = resolved.as_deref().unwrap_or(item_id);
         let conn = self.conn.lock().expect("db lock poisoned");
         let item = conn
             .query_row(
@@ -1613,6 +1642,46 @@ impl Database {
             )
             .optional()?;
         Ok(row)
+    }
+
+    pub fn get_github_tools_cache(&self, key: &str) -> Result<Option<(Option<String>, Option<String>)>> {
+        let conn = self.conn.lock().expect("db lock poisoned");
+        let row = conn
+            .query_row(
+                "SELECT etag, body FROM github_tools_cache WHERE query_key = ?1",
+                params![key],
+                |r| Ok((r.get::<_, Option<String>>(0)?, r.get::<_, Option<String>>(1)?)),
+            )
+            .optional()?;
+        Ok(row)
+    }
+
+    pub fn set_github_tools_cache(&self, key: &str, etag: Option<&str>, body: Option<&str>) -> Result<()> {
+        let conn = self.conn.lock().expect("db lock poisoned");
+        conn.execute(
+            "INSERT INTO github_tools_cache (query_key, etag, body, fetched_ts) VALUES (?1, ?2, ?3, ?4)
+             ON CONFLICT(query_key) DO UPDATE SET etag = COALESCE(excluded.etag, github_tools_cache.etag),
+                body = COALESCE(excluded.body, github_tools_cache.body), fetched_ts = excluded.fetched_ts",
+            params![key, etag, body, Utc::now().to_rfc3339()],
+        )?;
+        Ok(())
+    }
+
+    pub fn get_kv(&self, k: &str) -> Result<Option<String>> {
+        let conn = self.conn.lock().expect("db lock poisoned");
+        let row = conn
+            .query_row("SELECT v FROM omog_kv WHERE k = ?1", params![k], |r| r.get::<_, String>(0))
+            .optional()?;
+        Ok(row)
+    }
+
+    pub fn set_kv(&self, k: &str, v: &str) -> Result<()> {
+        let conn = self.conn.lock().expect("db lock poisoned");
+        conn.execute(
+            "INSERT INTO omog_kv (k, v) VALUES (?1, ?2) ON CONFLICT(k) DO UPDATE SET v = excluded.v",
+            params![k, v],
+        )?;
+        Ok(())
     }
 
     pub fn set_news_feed_cache(&self, feed_id: &str, etag: Option<&str>, last_modified: Option<&str>) -> Result<()> {

@@ -1,5 +1,6 @@
 pub mod bitface;
 pub mod github_releases;
+pub mod github_tools;
 pub mod huggingface;
 pub mod modeltorrent;
 pub mod nostrface;
@@ -377,6 +378,12 @@ pub async fn sync_live_adapters(db: &Database, adapter: Option<&str>) -> Result<
             merged_swarms: 0,
             notes,
         });
+    }
+
+    if target == "all" || target == "tools" || target == "github_tools" || target == "github_releases" {
+        let client = github_tools::HttpRepoSearchClient::new();
+        let report = github_tools::discover_github_tools(db, &client, false).await;
+        summaries.push(report.to_summary());
     }
 
     if target == "aur" || target == "aur_rpc" {

@@ -64,6 +64,19 @@
     selectedVariantId: null,
     wizardStep: 1,
     refreshInFlight: false,
+    trafficStatus: "all",
+    trafficSource: "all",
+    trafficSize: "all",
+    trafficEndangered: false,
+    trafficSort: "progress",
+    libOrg: "all",
+    libFormat: "all",
+    libReady: "all",
+    libCategory: "all",
+    libSeedingOnly: false,
+    libSort: "name",
+    newsItem: null,
+    newsLinked: null,
   };
 
   function esc(s) {
@@ -490,7 +503,8 @@
           return '<div class="trow" data-inspect-id="' + esc(t.variant_id) + '">'
             + '<div class="top"><span class="tag model">■ ' + esc(t.stage) + '</span><span class="name">' + esc(t.variant_id) + "</span>" + vetBadge(t.vetting_status) + "</div>"
             + '<div class="barwrap"><div class="meter' + (t.vetting_status === "unvetted" ? " warn" : "") + '"><i style="width:' + pct + '%"></i></div><span class="pct">' + pct + "%</span></div>"
-            + '<div class="meta"><span>' + esc(fmtBytes(t.progress_bytes)) + " / " + esc(fmtBytes(t.total_bytes)) + "</span><span>tier: " + esc(t.target_tier) + "</span><span>" + esc(fmtAge(t.updated_ts)) + "</span></div>"
+            + '<div class="meta"><span>' + esc(fmtBytes(t.progress_bytes)) + " / " + esc(fmtBytes(t.total_bytes)) + "</span><span>tier: " + esc(t.target_tier) + "</span><span>" + esc(fmtAge(t.updated_ts)) + "</span>"
+            + '<button class="btn sm" type="button" data-inspect="' + esc(t.variant_id) + '">Inspect</button></div>'
             + "</div>";
         }).join("")
       : '<div class="empty-state">No active downloads for this filter.</div>';
@@ -499,7 +513,8 @@
       ? uls.map((t) => {
           return '<div class="trow" data-inspect-id="' + esc(t.variant_id) + '">'
             + '<div class="top"><span class="tag tool">◆ seeding</span><span class="name">' + esc(t.variant_id) + "</span>" + vetBadge(t.vetting_status) + "</div>"
-            + '<div class="meta"><span>↑ ' + esc(fmtBytes(t.uploaded_bytes_total)) + "</span><span>ratio " + Number(t.ratio || 0).toFixed(2) + "</span><span>" + esc(fmtAge(t.updated_ts)) + "</span></div>"
+            + '<div class="meta"><span>↑ ' + esc(fmtBytes(t.uploaded_bytes_total)) + "</span><span>ratio " + Number(t.ratio || 0).toFixed(2) + "</span><span>" + esc(fmtAge(t.updated_ts)) + "</span>"
+            + '<button class="btn sm" type="button" data-inspect="' + esc(t.variant_id) + '">Inspect</button></div>'
             + "</div>";
         }).join("")
       : '<div class="empty-state">No active uploads/seeding transfers for this filter.</div>';
@@ -596,7 +611,7 @@
         + (q.terms_gated ? '<span class="pill warn">□ terms gated</span>' : "")
         + (q.has_pickle ? '<span class="pill danger">■ pickle</span>' : "")
         + "</div>"
-        + (q.terms_gated ? '<div class="terms-note">Approve disabled until upstream terms are accepted.</div>' : "")
+        + (q.terms_gated ? '<div class="terms-note">▣ Approve locked until terms are accepted on the source site. <button class="btn sm" type="button" data-terms-inspect="' + esc(q.variant_id) + '">Open source page to accept terms</button></div>' : "")
         + '<div class="acts">'
         + (isPending
           ? '<button class="btn sm primary" type="button" data-queue-act="approve" data-req="' + esc(q.req_id) + '"' + (approveDisabled ? ' disabled title="Terms-gated items cannot be approved directly"' : "") + '>Approve</button>'
@@ -605,6 +620,70 @@
         + "</div>"
         + "</div>";
     }).join("");
+  }
+
+
+  function transferEndangered(t) {
+    const vid = String(t.variant_id || "").toLowerCase();
+    return state.drops.some((d) => {
+      const badges = parseJsonArr(d.badges_json);
+      if (!badges.some((b) => String(b).toLowerCase().includes("endangered"))) return false;
+      const keys = [d.id, d.repo_id, d.slug, d.name].map((k) => String(k || "").toLowerCase()).filter((k) => k.length >= 3);
+      return keys.some((k) => vid.includes(k) || vid.includes(k.replace(/^(model|tool|dataset):/, "")));
+    });
+  }
+
+  function fillSelect(sel, label, values, current) {
+    if (!sel) return;
+    const uniq = Array.from(new Set(values.filter(Boolean))).sort();
+    sel.innerHTML = '<option value="all">' + label + ': All</option>' + uniq.map((v) => '<option value="' + esc(v) + '">' + esc(label) + ': ' + esc(v) + "</option>").join("");
+    sel.value = uniq.includes(current) ? current : "all";
+  }
+
+  function updateTrafficSourceOptions(transfers) {
+    const sel = $("#traffic-filter-source");
+    if (!sel) return;
+    fillSelect(sel, "Source", transfers.map((t) => String(t.target_tier || "")), state.trafficSource);
+    state.trafficSource = sel.value;
+  }
+
+  function libOrg(e) {
+    const parts = String(e.dest_path || "").split("/").filter(Boolean);
+    if (parts.length >= 2) return parts[parts.length - 2];
+    const id = String(e.id || "");
+    const m = id.replace(/^(model|tool|dataset):/, "");
+    return m.includes("/") ? m.split("/")[0] : "";
+  }
+
+  function libFormat(e) {
+    const path = String(e.dest_path || "").toLowerCase();
+    const m = path.match(/\.([a-z0-9]+)$/);
+    if (m) return m[1];
+    const h = String(e.header_check || "").toLowerCase();
+    if (h.includes("gguf")) return "gguf";
+    if (h.includes("safetensors")) return "safetensors";
+    return String(e.category || "");
+  }
+
+  function copyText(text, label) {
+    const done = () => { toast("Copied " + label + ": " + text); setFootStatus("Copied " + label); };
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(text).then(done).catch(() => fallbackCopy(text, done));
+    } else {
+      fallbackCopy(text, done);
+    }
+  }
+
+  function fallbackCopy(text, done) {
+    const ta = document.createElement("textarea");
+    ta.value = text;
+    ta.setAttribute("readonly", "");
+    ta.style.position = "fixed";
+    ta.style.opacity = "0";
+    document.body.appendChild(ta);
+    ta.select();
+    try { document.execCommand("copy"); done(); } catch (_) { toast("Copy failed · path: " + text); }
+    document.body.removeChild(ta);
   }
 
   function inferTransferKind(t) {
@@ -629,6 +708,8 @@
     $("#traffic-quarantine").hidden = sub !== "quarantine";
     $("#traffic-giveback").hidden = sub !== "giveback";
 
+    updateTrafficSourceOptions(allTransfers);
+
     if (sub === "quarantine") {
       const qWrap = $("#quarantine-list");
       qWrap.innerHTML = quarantined.length
@@ -637,7 +718,7 @@
             const reasons = Array.isArray(rep.reasons) ? rep.reasons.join("; ") : (rep.summary || "Failed integrity/safety gate");
             return '<div class="xrow">'
               + '<div class="top"><span class="tag" style="color:var(--omog-danger)">■ Quarantined</span><span class="name">' + esc(t.variant_id) + '</span></div>'
-              + '<div class="meta"><span>' + esc(reasons) + '</span><button class="btn sm danger" type="button" data-del-quarantine="' + esc(t.id) + '">Delete quarantined files</button></div>'
+              + '<div class="meta"><span>' + esc(reasons) + '</span><span class="acts"><button class="btn sm" type="button" data-review-quarantine="' + esc(t.id) + '" data-variant="' + esc(t.variant_id) + '">Review</button> <button class="btn sm danger" type="button" data-del-quarantine="' + esc(t.id) + '">Delete</button></span></div>'
               + "</div>";
           }).join("")
         : '<div class="empty-state">No quarantined transfers. All verified items passed the vetting gate.</div>';
@@ -657,7 +738,26 @@
     }
 
     const byKind = filteredTransfers.filter((t) => t.stage !== "quarantined" && inferTransferKind(t) === sub);
-    const byStage = state.trafficStage === "all" ? byKind : byKind.filter((t) => t.stage === state.trafficStage);
+    let byStage = state.trafficStage === "all" ? byKind : byKind.filter((t) => t.stage === state.trafficStage);
+    byStage = byStage.filter((t) => {
+      if (state.trafficStatus === "active" && !(Number(t.progress_bytes || 0) < Number(t.total_bytes || 0) || t.stage === "seeding")) return false;
+      if (state.trafficStatus === "complete" && !(t.stage !== "seeding" && t.total_bytes > 0 && t.progress_bytes >= t.total_bytes)) return false;
+      if (state.trafficStatus === "vetting" && t.stage !== "vetting") return false;
+      if (state.trafficSource !== "all" && String(t.target_tier || "") !== state.trafficSource) return false;
+      const gb = Number(t.total_bytes || 0) / (1024 * 1024 * 1024);
+      if (state.trafficSize === "small" && !(gb < 5)) return false;
+      if (state.trafficSize === "medium" && !(gb >= 5 && gb <= 20)) return false;
+      if (state.trafficSize === "large" && !(gb > 20)) return false;
+      if (state.trafficEndangered && !transferEndangered(t)) return false;
+      return true;
+    });
+    const sorter = (a, b) => {
+      if (state.trafficSort === "size") return Number(b.total_bytes || 0) - Number(a.total_bytes || 0);
+      if (state.trafficSort === "recent") return String(b.updated_ts || "").localeCompare(String(a.updated_ts || ""));
+      if (state.trafficSort === "name") return String(a.variant_id || "").localeCompare(String(b.variant_id || ""));
+      return transferPct(b) - transferPct(a);
+    };
+    byStage = byStage.slice().sort(sorter);
     const dls = byStage.filter((t) => t.stage !== "seeding");
     const uls = byStage.filter((t) => t.stage === "seeding");
 
@@ -670,7 +770,8 @@
           return '<div class="xrow">'
             + '<div class="top">' + kindTag(sub) + '<span class="name">' + esc(t.variant_id) + '</span>' + vetBadge(t.vetting_status) + "</div>"
             + '<div class="bar"><div class="meter"><i style="width:' + pct + '%"></i></div><span class="pct">' + pct + "%</span></div>"
-            + '<div class="meta"><span class="stage-pill">' + esc(t.stage) + "</span><span>" + esc(fmtBytes(t.progress_bytes)) + " / " + esc(fmtBytes(t.total_bytes)) + "</span><span>" + esc(fmtAge(t.updated_ts)) + "</span></div>"
+            + '<div class="meta"><span class="stage-pill">' + esc(t.stage) + "</span><span>" + esc(fmtBytes(t.progress_bytes)) + " / " + esc(fmtBytes(t.total_bytes)) + "</span><span>" + esc(fmtAge(t.updated_ts)) + "</span>"
+            + '<button class="btn sm" type="button" data-inspect="' + esc(t.variant_id) + '">Inspect</button></div>'
             + "</div>";
         }).join("")
       : '<div class="empty-state">No ' + esc(sub) + " downloads for this filter.</div>";
@@ -679,7 +780,8 @@
       ? uls.map((t) => {
           return '<div class="xrow">'
             + '<div class="top">' + kindTag(sub) + '<span class="name">' + esc(t.variant_id) + '</span>' + vetBadge(t.vetting_status) + "</div>"
-            + '<div class="meta"><span class="stage-pill">seeding</span><span>↑ ' + esc(fmtBytes(t.uploaded_bytes_total)) + "</span><span>ratio " + Number(t.ratio || 0).toFixed(2) + "</span><span>" + esc(fmtAge(t.updated_ts)) + "</span></div>"
+            + '<div class="meta"><span class="stage-pill">seeding</span><span>↑ ' + esc(fmtBytes(t.uploaded_bytes_total)) + "</span><span>ratio " + Number(t.ratio || 0).toFixed(2) + "</span><span>" + esc(fmtAge(t.updated_ts)) + "</span>"
+            + '<button class="btn sm" type="button" data-inspect="' + esc(t.variant_id) + '">Inspect</button></div>'
             + "</div>";
         }).join("")
       : '<div class="empty-state">No ' + esc(sub) + " uploads for this filter.</div>";
@@ -711,7 +813,30 @@
       b.setAttribute("aria-selected", String(b.dataset.sub === state.libSub));
     });
 
-    let rows = state.library.filter((e) => String(e.item_type || "model").toLowerCase() === wantType);
+    const sectionRows = state.library.filter((e) => String(e.item_type || "model").toLowerCase() === wantType);
+    fillSelect($("#library-filter-org"), "Org", sectionRows.map(libOrg), state.libOrg);
+    fillSelect($("#library-filter-format"), "Format", sectionRows.map(libFormat), state.libFormat);
+    fillSelect($("#library-filter-ready"), "Ready for", sectionRows.flatMap((e) => parseJsonArr(e.ready_for_json).map(String)), state.libReady);
+    fillSelect($("#library-filter-category"), "Category", sectionRows.map((e) => String(e.category || "")), state.libCategory);
+    state.libOrg = $("#library-filter-org") ? $("#library-filter-org").value : "all";
+    state.libFormat = $("#library-filter-format") ? $("#library-filter-format").value : "all";
+    state.libReady = $("#library-filter-ready") ? $("#library-filter-ready").value : "all";
+    state.libCategory = $("#library-filter-category") ? $("#library-filter-category").value : "all";
+
+    let rows = sectionRows.filter((e) => {
+      if (state.libOrg !== "all" && libOrg(e) !== state.libOrg) return false;
+      if (state.libFormat !== "all" && libFormat(e) !== state.libFormat) return false;
+      if (state.libReady !== "all" && !parseJsonArr(e.ready_for_json).map(String).includes(state.libReady)) return false;
+      if (state.libCategory !== "all" && String(e.category || "") !== state.libCategory) return false;
+      if (state.libSeedingOnly && !e.seeding_active) return false;
+      return true;
+    });
+    rows = rows.slice().sort((a, b) => {
+      if (state.libSort === "recent") return String(b.added_ts || "").localeCompare(String(a.added_ts || ""));
+      if (state.libSort === "org") return libOrg(a).localeCompare(libOrg(b)) || String(a.id).localeCompare(String(b.id));
+      if (state.libSort === "category") return String(a.category || "").localeCompare(String(b.category || "")) || String(a.id).localeCompare(String(b.id));
+      return String(a.id || "").localeCompare(String(b.id || ""));
+    });
     if (q) {
       rows = rows.filter((e) => {
         const hay = [e.id, e.category, e.dest_path, e.header_check, e.ready_for_json].join(" ").toLowerCase();
@@ -738,6 +863,8 @@
         + '<td><span class="pill ' + (seeding ? "ok" : "plain") + '">' + (seeding ? "■ seeding" : "□ not seeding") + "</span></td>"
         + "<td>" + vetBadge(e.vetting_status) + "</td>"
         + '<td class="acts">'
+        + '<button class="btn sm" type="button" data-copy-path="' + esc(e.dest_path) + '">Copy path</button> '
+        + '<button class="btn sm" type="button" data-lib-inspect="' + esc(e.id) + '">Inspect</button> '
         + '<button class="btn sm seedbtn' + (seeding ? " on" : "") + '" type="button" data-seed-id="' + esc(e.id) + '" data-seeding="' + (seeding ? "1" : "0") + '"' + (quarantined ? ' disabled title="Quarantined items cannot be seeded"' : "") + ">" + (seeding ? "Stop seeding" : "Seed") + "</button>"
         + "</td>"
         + "</tr>";
@@ -892,6 +1019,7 @@
     try {
       const view = await api("/v1/inspect/" + itemId);
       state.inspectData = view;
+      state.libraryDetailPath = null;
       const it = view.item || {};
       const variants = view.variants || [];
       state.selectedVariantId = variants.length ? variants[0].id : null;
@@ -941,8 +1069,45 @@
     }
   }
 
+
+  /* Library entry not in the catalog (local import): show its details in the Inspect modal. */
+  function showLibraryDetails(e, trigger) {
+    state.inspectData = { item: { id: e.id, item_type: e.item_type, name: e.id, vetting_status: e.vetting_status }, variants: [] };
+    state.selectedVariantId = null;
+    const cat = $("#insp-cat");
+    if (cat) {
+      cat.className = "tag " + (e.item_type === "tool" ? "tool" : e.item_type === "dataset" ? "dataset" : "model");
+      cat.textContent = e.item_type || "model";
+    }
+    const vet = $("#insp-vet");
+    vet.className = "vetpill " + (e.vetting_status === "vetted" ? "v" : "nv");
+    vet.textContent = e.vetting_status === "vetted" ? "■ V · Vetted" : "□ NV · " + (e.vetting_status || "Unvetted");
+    $("#insp-meta").textContent = (e.category || "") + (e.added_ts ? " · added " + fmtAge(e.added_ts) : "");
+    $("#insp-title").textContent = e.id;
+    $("#insp-sub").textContent = "Local archive entry";
+    $("#insp-trust").innerHTML = '<span class="pill plain">SHA256: ' + esc((e.verified_sha256 || "—").slice(0, 16)) + '</span><span class="pill plain">header: ' + esc(e.header_check || "—") + "</span>";
+    const ready = parseJsonArr(e.ready_for_json);
+    $("#insp-files-count").textContent = "1 local item";
+    $("#insp-files").innerHTML = "<thead><tr><th>Path</th><th>Ready for</th><th>Seeding</th></tr></thead><tbody><tr>"
+      + '<td class="mono">' + esc(e.dest_path) + "</td><td>" + esc(ready.join(", ") || "—") + "</td><td>" + (e.seeding_active ? "■ seeding" : "□ not seeding") + "</td></tr></tbody>";
+    $("#insp-ledger").innerHTML = '<dt>Item ID</dt><dd class="mono">' + esc(e.id) + '</dd><dt>Path</dt><dd class="mono">' + esc(e.dest_path) + '</dd><dt>SHA256</dt><dd class="mono">' + esc(e.verified_sha256 || "—") + "</dd>";
+    $("#insp-pull").disabled = true;
+    state.libraryDetailPath = e.dest_path;
+    openBackdrop("inspect-backdrop", trigger, ".modal-x");
+  }
+
+  function setNewsPullStatus(msg, kind) {
+    const el = $("#news-pull-status");
+    if (!el) return;
+    el.hidden = !msg;
+    el.textContent = msg || "";
+    el.className = "news-pull-status mono" + (kind ? " " + kind : "");
+  }
+
   async function openNewsModal(item, trigger) {
     if (!item) return;
+    state.newsItem = item;
+    state.newsLinked = null;
     const cat = $("#news-cat");
     cat.className = "tag " + (item.kind === "tools" ? "tool" : item.kind === "datasets" ? "dataset" : item.kind === "policy" ? "policy" : "model");
     cat.textContent = item.kind || "models";
@@ -953,12 +1118,79 @@
     const ext = $("#news-ext");
     ext.href = item.url || "#";
     ext.hidden = !item.url;
+    setNewsPullStatus("", "");
+    $("#news-linked").hidden = true;
+    $("#news-inspect").hidden = true;
+    const pull = $("#news-pull");
+    pull.disabled = false;
+    pull.textContent = "Pull";
     openBackdrop("news-backdrop", trigger, ".modal-x");
+    await markNewsRead(item);
+  }
+
+  async function markNewsRead(item) {
+    if (!item) return;
     try {
       await api("/v1/news/" + encodeURIComponent(item.id) + "/read", { method: "POST" });
-      item.read_at = new Date().toISOString();
+      item.read_at = item.read_at || new Date().toISOString();
+      const rb = $("#news-read");
+      if (rb) rb.textContent = "✓ Read";
       renderNews();
     } catch (_) { /* ignore read mark errors */ }
+  }
+
+  function showNewsLinked(itemId, label) {
+    state.newsLinked = itemId;
+    const linked = $("#news-linked");
+    linked.hidden = false;
+    linked.innerHTML = "◆ linked item · " + esc(label || itemId);
+    $("#news-inspect").hidden = false;
+  }
+
+  async function pullFromNews() {
+    const item = state.newsItem;
+    if (!item) return;
+    const btn = $("#news-pull");
+    btn.disabled = true;
+    setNewsPullStatus("Resolving story against the local catalog…", "");
+    try {
+      const res = await api("/v1/news/" + encodeURIComponent(item.id) + "/pull", { method: "POST" });
+      if (res.action === "queued" || res.action === "already_queued") {
+        if (res.item_id) showNewsLinked(res.item_id, res.item_id);
+        setNewsPullStatus("■ " + res.message, "ok");
+        setFootStatus(res.message);
+        toast(res.message);
+        btn.textContent = "Queued ✓";
+        loadQueue().catch(() => {});
+      } else if (res.action === "terms_locked") {
+        if (res.item_id) showNewsLinked(res.item_id, res.item_id);
+        setNewsPullStatus("▣ " + res.message, "warn");
+        setFootStatus(res.message);
+        toast(res.message);
+        btn.disabled = false;
+        if (res.item_id) openInspect(res.item_id, btn);
+      } else {
+        const q = res.query || item.title || "";
+        closeAnyModal();
+        state.searchCat = "all";
+        $$("[data-search-cat]").forEach((x) => x.setAttribute("aria-pressed", String(x.dataset.searchCat === "all")));
+        go("search");
+        const inp = $("#search-input");
+        if (inp) inp.value = q;
+        const msg = "Searching catalog for '" + q + "'…";
+        setFootStatus(msg);
+        toast(msg);
+        await loadDrops().catch(() => {});
+        if (!state.drops.length && state.avnv.search !== "A") {
+          setFootStatus(msg + " · no vetted matches; try A to include unvetted GitHub tools");
+        }
+        setTimeout(() => { if (inp) inp.focus(); }, 0);
+      }
+    } catch (err) {
+      setNewsPullStatus("Pull failed: " + err.message, "warn");
+      toast("Pull failed: " + err.message);
+      btn.disabled = false;
+    }
   }
 
   /* ---------- Setup Wizard (#view=onboarding) ---------- */
@@ -1020,9 +1252,12 @@
         setFootStatus("Dashboard synced");
         toast("Dashboard refreshed");
       } else if (t === "search") {
+        // Programmatic GitHub AI tools discovery (cooldown-guarded server-side; falls back to cached/starter tools).
+        const toolsRes = await api("/v1/tools/refresh", { method: "POST" }).catch(() => null);
         await Promise.all([loadDrops(), loadQueue()]);
-        setFootStatus("Search synced · " + state.drops.length + " items");
-        toast("Catalog & Agent Queue refreshed");
+        const tmsg = "Search synced · " + state.drops.length + " items" + (toolsRes && toolsRes.message ? " · " + toolsRes.message : "");
+        setFootStatus(tmsg);
+        toast(tmsg);
       } else if (t === "traffic") {
         ensureSse();
         await Promise.all([loadSwarm(), loadSettings()]);
@@ -1067,9 +1302,10 @@
     setRefreshSpinning(true);
     try {
       ensureSse();
-      const [libRes, newsRes] = await Promise.all([
+      const [libRes, newsRes, toolsRes] = await Promise.all([
         api("/v1/library/rescan", { method: "POST" }).catch(() => ({ deduped: false, scanned: 0 })),
         api("/v1/news/refresh", { method: "POST" }).catch(() => ({ cached: true })),
+        api("/v1/tools/refresh", { method: "POST" }).catch(() => null),
       ]);
       await Promise.all([
         loadHealth(),
@@ -1086,6 +1322,8 @@
       const parts = ["Global refresh complete"];
       if (newsRes && newsRes.cached) parts.push("news cached");
       if (libRes && libRes.deduped) parts.push("library deduped");
+      if (toolsRes && toolsRes.cooldown) parts.push("tools cached");
+      else if (toolsRes && typeof toolsRes.tools_in_catalog === "number") parts.push(toolsRes.tools_in_catalog + " tools");
       const msg = parts.join(" · ");
       setFootStatus(msg);
       toast(msg);
@@ -1249,6 +1487,32 @@
       else refreshActiveTab();
     });
 
+    /* Dashboard transfer cards: click / Enter opens Inspect */
+    ["#dash-dl-rows", "#dash-ul-rows", "#traffic-dl-rows", "#traffic-ul-rows"].forEach((sel) => {
+      const box = $(sel);
+      if (!box) return;
+      box.addEventListener("click", (e) => {
+        const insp = e.target.closest("[data-inspect]");
+        if (insp) { openInspect(insp.dataset.inspect, insp); return; }
+        const row = e.target.closest("[data-inspect-id]");
+        if (row) openInspect(row.dataset.inspectId, row);
+      });
+      box.addEventListener("keydown", (e) => {
+        if (e.key !== "Enter") return;
+        const row = e.target.closest("[data-inspect-id]");
+        if (row && e.target === row) { e.preventDefault(); openInspect(row.dataset.inspectId, row); }
+      });
+    });
+
+    /* Ticker step bars jump to that headline */
+    $("#tick-bars").addEventListener("click", (e) => {
+      const bars = Array.from($("#tick-bars").children);
+      const i = bars.indexOf(e.target);
+      if (i >= 0 && i < state.tickerItems.length) { state.tickIdx = i; renderTicker(); }
+    });
+    $("#tick-bars").style.cursor = "pointer";
+    $("#tick-bars").removeAttribute("aria-hidden");
+
     /* Need Attention jumps */
     $("#attn-body").addEventListener("click", (e) => {
       const a = e.target.closest("a[data-jump]");
@@ -1321,6 +1585,8 @@
 
     /* Agent Queue approve / reject */
     $("#queue-list").addEventListener("click", async (e) => {
+      const terms = e.target.closest("[data-terms-inspect]");
+      if (terms) { openInspect(terms.dataset.termsInspect, terms); return; }
       const btn = e.target.closest("[data-queue-act]");
       if (!btn || btn.disabled) return;
       const act = btn.dataset.queueAct;
@@ -1344,7 +1610,42 @@
       $$("[data-traffic-stage]").forEach((x) => x.setAttribute("aria-pressed", String(x === b)));
       loadSwarm().catch(() => {});
     }));
+    const trafficSelect = (id, key) => {
+      const el = $(id);
+      if (el) el.addEventListener("change", (e) => { state[key] = e.target.value; loadSwarm().catch(() => {}); });
+    };
+    trafficSelect("#traffic-filter-status", "trafficStatus");
+    trafficSelect("#traffic-filter-source", "trafficSource");
+    trafficSelect("#traffic-filter-size", "trafficSize");
+    trafficSelect("#traffic-sort", "trafficSort");
+    const stageSel = $("#traffic-filter-stage");
+    if (stageSel) stageSel.addEventListener("change", (e) => {
+      state.trafficStage = e.target.value;
+      $$("[data-traffic-stage]").forEach((x) => x.setAttribute("aria-pressed", String(x.dataset.trafficStage === state.trafficStage)));
+      loadSwarm().catch(() => {});
+    });
+    $$("[data-traffic-stage]").forEach((b) => b.addEventListener("click", () => { if (stageSel) stageSel.value = ["all", "downloading", "vetting", "seeding"].includes(state.trafficStage) ? state.trafficStage : "all"; }));
+    $("#traffic-endangered").addEventListener("click", (e) => {
+      state.trafficEndangered = !state.trafficEndangered;
+      e.currentTarget.setAttribute("aria-pressed", String(state.trafficEndangered));
+      loadSwarm().catch(() => {});
+    });
+
     $("#quarantine-list").addEventListener("click", async (e) => {
+      const review = e.target.closest("[data-review-quarantine]");
+      if (review) {
+        try {
+          const rep = await api("/v1/quarantine/" + encodeURIComponent(review.dataset.reviewQuarantine)).catch(() => null);
+          await openInspect(review.dataset.variant, review);
+          const reasons = rep ? (Array.isArray(rep.reasons) ? rep.reasons.join("; ") : (rep.reason || rep.summary || "")) : "";
+          const msg = "Quarantine review · " + review.dataset.variant + (reasons ? " · " + reasons : " · held until reviewed");
+          setFootStatus(msg);
+          toast(msg);
+        } catch (err) {
+          toast("Review failed: " + err.message);
+        }
+        return;
+      }
       const btn = e.target.closest("[data-del-quarantine]");
       if (!btn) return;
       try {
@@ -1372,7 +1673,32 @@
       state.libSub = b.dataset.sub;
       renderLibrary();
     }));
+    const libSelect = (id, key) => { const el = $(id); if (el) el.addEventListener("change", (e) => { state[key] = e.target.value; renderLibrary(); }); };
+    libSelect("#library-filter-org", "libOrg");
+    libSelect("#library-filter-format", "libFormat");
+    libSelect("#library-filter-ready", "libReady");
+    libSelect("#library-filter-category", "libCategory");
+    libSelect("#library-sort", "libSort");
+    $("#library-seeding-only").addEventListener("click", (e) => {
+      state.libSeedingOnly = !state.libSeedingOnly;
+      e.currentTarget.setAttribute("aria-pressed", String(state.libSeedingOnly));
+      renderLibrary();
+    });
     $("#library-tbody").addEventListener("click", async (e) => {
+      const cp = e.target.closest("[data-copy-path]");
+      if (cp) { copyText(cp.dataset.copyPath, "path"); return; }
+      const li = e.target.closest("[data-lib-inspect]");
+      if (li) {
+        const id = li.dataset.libInspect;
+        try {
+          await api("/v1/inspect/" + id);
+          openInspect(id, li);
+        } catch (_) {
+          const entry = state.library.find((x) => x.id === id);
+          if (entry) showLibraryDetails(entry, li);
+        }
+        return;
+      }
       const btn = e.target.closest("[data-seed-id]");
       if (!btn || btn.disabled) return;
       const id = btn.dataset.seedId;
@@ -1594,6 +1920,18 @@
       }
     });
 
+    /* News Article modal: Pull / Inspect item / Mark read */
+    $("#news-pull").addEventListener("click", () => pullFromNews());
+    $("#news-inspect").addEventListener("click", (e) => {
+      if (state.newsLinked) openInspect(state.newsLinked, e.currentTarget);
+    });
+    $("#news-read").addEventListener("click", async () => {
+      await markNewsRead(state.newsItem);
+      const msg = "Marked read · " + ((state.newsItem && state.newsItem.title) || "article");
+      setFootStatus(msg);
+      toast(msg);
+    });
+
     /* Modal close & actions */
     ["inspect-close", "insp-close", "insp-cancel", "about-close", "about-cancel", "news-close", "news-cancel", "keybinds-close", "keybinds-cancel"].forEach((id) => {
       const el = $("#" + id);
@@ -1612,9 +1950,9 @@
     });
     $("#insp-copy").addEventListener("click", () => {
       const v = (state.inspectData && state.inspectData.variants || []).find((x) => x.id === state.selectedVariantId);
-      const hash = (v && (v.infohash_v2 || v.infohash_v1)) || (state.inspectData && state.inspectData.item && state.inspectData.item.id) || "";
-      if (hash && navigator.clipboard) navigator.clipboard.writeText(hash).catch(() => {});
-      toast(hash ? "Copied " + hash : "No infohash available");
+      const hash = (v && (v.infohash_v2 || v.infohash_v1)) || state.libraryDetailPath || (state.inspectData && state.inspectData.item && state.inspectData.item.id) || "";
+      if (hash) copyText(hash, (v && (v.infohash_v2 || v.infohash_v1)) ? "infohash" : "id/path");
+      else toast("No infohash available");
     });
     $("#insp-pull").addEventListener("click", async () => {
       if (!state.selectedVariantId) return;

@@ -423,7 +423,11 @@ fn decode_entities(s: &str) -> String {
     while let Some(i) = rest.find('&') {
         out.push_str(&rest[..i]);
         let tail = &rest[i..];
-        if let Some(end) = tail[..tail.len().min(12)].find(';') {
+        let mut window = tail.len().min(12);
+        while !tail.is_char_boundary(window) {
+            window -= 1;
+        }
+        if let Some(end) = tail[..window].find(';') {
             let ent = &tail[1..end];
             let decoded = match ent {
                 "amp" => Some('&'),
@@ -819,5 +823,15 @@ impl NewsPoller {
             feeds: results,
             policy_feeds_skipped: skipped,
         })
+    }
+}
+
+#[cfg(test)]
+mod entity_boundary_tests {
+    #[test]
+    fn decode_entities_handles_multibyte_chars_near_ampersand() {
+        let out = super::decode_entities("Tom & “quoted” &amp; Jerry &");
+        assert!(out.contains("“quoted”"));
+        assert!(out.contains("& Jerry"));
     }
 }

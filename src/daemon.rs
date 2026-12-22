@@ -43,6 +43,10 @@ pub struct AppState {
     pub news_cooldown_secs: u64,
     /// Single-flight lock for POST /v1/library/rescan so concurrent clicks never stack scans.
     pub library_rescan_lock: Arc<tokio::sync::Mutex<()>>,
+    /// GitHub AI tools discovery client (injectable for offline tests).
+    pub tools_client: Arc<dyn crate::adapters::github_tools::RepoSearchClient>,
+    /// Single-flight lock for tools discovery.
+    pub tools_refresh_lock: Arc<tokio::sync::Mutex<()>>,
 }
 
 impl AppState {
@@ -60,6 +64,8 @@ impl AppState {
             news_last_refresh: Arc::new(std::sync::Mutex::new(None)),
             news_cooldown_secs: 90,
             library_rescan_lock: Arc::new(tokio::sync::Mutex::new(())),
+            tools_client: Arc::new(crate::adapters::github_tools::HttpRepoSearchClient::new()),
+            tools_refresh_lock: Arc::new(tokio::sync::Mutex::new(())),
         }
     }
 }
@@ -166,6 +172,9 @@ pub fn build_router(state: AppState) -> Router {
         .route("/v1/news/refresh", post(news_refresh_handler))
         .route("/v1/news/feeds", get(news_feeds_handler))
         .route("/v1/news/{id}/read", post(news_read_handler))
+        .route("/v1/news/{id}/pull", post(news_pull_handler))
+        .route("/v1/tools/refresh", post(tools_refresh_handler))
+        .route("/v1/tools/discover", post(tools_refresh_handler))
         .route("/v1/library/seed", post(library_seed_body_handler))
         .route("/v1/library/stop-seeding", post(library_stop_seeding_body_handler))
         .route("/v1/library/rescan", post(library_rescan_handler))
@@ -1075,6 +1084,59 @@ async fn enqueue_queue_handler(
         Ok(item) => {
             let _ = st.events_tx.send(format!("queue:staged:{}", item.req_id));
             Json(item).into_response()
+        }
+        Err(OmogError::NotFound(m)) => json_error(StatusCode::NOT_FOUND, m),
+        Err(e) => json_error(StatusCode::INTERNAL_SERVER_ERROR, e),
+    }
+}
+
+
+#[derive(Debug, Default, Deserialize)]
+struct ToolsRefreshQuery {
+    #[serde(default)]
+    force: Option<bool>,
+}
+
+/// Programmatic GitHub AI tools discovery. Honors the soft cooldown unless force=true.
+/// Network / rate-limit failures fall back to cached + starter tools (never an error).
+async fn tools_refresh_handler(State(st): State<AppState>, Query(q): Query<ToolsRefreshQuery>) -> Response {
+    let Ok(_guard) = st.tools_refresh_lock.try_lock() else {
+        let tools = st.db.list_catalog_filtered(Some("tool"), None, Some("all")).map(|v| v.len()).unwrap_or(0);
+        return Json(json!({ "in_flight": true, "tools_in_catalog": tools, "message": "Tools discovery already running · showing cached tools" })).into_response();
+    };
+    let report = crate::adapters::github_tools::discover_github_tools(&st.db, st.tools_client.as_ref(), q.force.unwrap_or(false)).await;
+    if report.inserted_or_updated > 0 {
+        let _ = st.events_tx.send("catalog:synced".into());
+    }
+    let message = if report.cooldown {
+        report.notes.first().cloned().unwrap_or_default()
+    } else if report.discovered == 0 && (report.rate_limited || report.failed > 0) {
+        format!("GitHub unavailable or rate-limited · showing {} cached/starter tools", report.tools_in_catalog)
+    } else {
+        format!(
+            "GitHub tools discovery · {} repos found · {} updated · {} tools in catalog{}{}",
+            report.discovered,
+            report.inserted_or_updated,
+            report.tools_in_catalog,
+            if report.not_modified > 0 { format!(" · {} unchanged (ETag)", report.not_modified) } else { String::new() },
+            if report.rate_limited { " · GitHub rate limit reached, rest from cache".to_string() } else { String::new() }
+        )
+    };
+    let mut v = serde_json::to_value(&report).unwrap_or_else(|_| json!({}));
+    v["message"] = json!(message);
+    v["in_flight"] = json!(false);
+    Json(v).into_response()
+}
+
+/// News Article modal Pull: queue a matched catalog item, or hand off to Search.
+async fn news_pull_handler(State(st): State<AppState>, AxumPath(id): AxumPath<String>) -> Response {
+    let rig = st.cfg.read().expect("cfg lock").rig_vram_gb;
+    match crate::news_pull::pull_from_news(&st.db, &id, rig) {
+        Ok(res) => {
+            if res.action == "queued" {
+                let _ = st.events_tx.send("queue:staged:news".into());
+            }
+            Json(res).into_response()
         }
         Err(OmogError::NotFound(m)) => json_error(StatusCode::NOT_FOUND, m),
         Err(e) => json_error(StatusCode::INTERNAL_SERVER_ERROR, e),
@@ -1995,4 +2057,109 @@ mod v2_phase2_tests {
         let (c4, b4) = call(&app, "GET", "/v1/news", None).await;
         assert_eq!(c4, StatusCode::OK, "{b4}");
     }
+
+    #[tokio::test]
+    async fn tools_refresh_endpoint_discovers_offline_mock_and_falls_back() {
+        use crate::adapters::github_tools::{MockRepoSearchClient, SearchOutcome};
+        let mut st = make_state();
+        crate::adapters::seed_offline_catalog(&st.db).unwrap();
+        let mock = Arc::new(MockRepoSearchClient::new());
+        mock.set_default(SearchOutcome::Body {
+            body: serde_json::json!({"items":[
+                {"full_name":"someone/fresh-agent","name":"fresh-agent","html_url":"https://github.com/someone/fresh-agent","description":"agent harness","stargazers_count":900,"topics":["mcp"],"archived":false}
+            ]}).to_string(),
+            etag: Some("\"t1\"".into()),
+            rate_remaining: Some(8),
+        });
+        st.tools_client = mock.clone();
+        let app = build_router(st);
+        let (code, body) = call(&app, "POST", "/v1/tools/refresh?force=true", None).await;
+        assert_eq!(code, StatusCode::OK, "{body}");
+        let v: serde_json::Value = serde_json::from_str(&body).unwrap();
+        assert!(v["inserted_or_updated"].as_u64().unwrap() >= 1, "{body}");
+        let (_, drops) = call(&app, "GET", "/v1/drops?item_type=tool&vetting=all", None).await;
+        assert!(drops.contains("someone/fresh-agent"), "{drops}");
+
+        // Cooldown: second non-forced call makes no new requests.
+        let n = mock.requests().len();
+        let (_, body2) = call(&app, "POST", "/v1/tools/refresh", None).await;
+        assert!(body2.contains("\"cooldown\":true"), "{body2}");
+        assert_eq!(mock.requests().len(), n);
+    }
+
+    #[tokio::test]
+    async fn tools_refresh_offline_keeps_starter_tools() {
+        use crate::adapters::github_tools::{MockRepoSearchClient, SearchOutcome};
+        let mut st = make_state();
+        crate::adapters::seed_offline_catalog(&st.db).unwrap();
+        let before = st.db.list_catalog_filtered(Some("tool"), None, Some("all")).unwrap().len();
+        let mock = Arc::new(MockRepoSearchClient::new());
+        mock.set_default(SearchOutcome::Failed { error: "offline".into() });
+        st.tools_client = mock;
+        let app = build_router(st);
+        let (code, body) = call(&app, "POST", "/v1/tools/refresh?force=true", None).await;
+        assert_eq!(code, StatusCode::OK);
+        let v: serde_json::Value = serde_json::from_str(&body).unwrap();
+        assert_eq!(v["tools_in_catalog"].as_u64().unwrap() as usize, before);
+    }
+
+    #[tokio::test]
+    async fn news_pull_endpoint_queues_match_or_hands_off_to_search() {
+        let st = make_state();
+        crate::adapters::seed_offline_catalog(&st.db).unwrap();
+        let mk = |id: &str, title: &str, url: &str| crate::db::NewsItem {
+            id: id.into(), kind: "tools".into(), source: "test".into(), title: title.into(), url: url.into(),
+            summary: String::new(), published_ts: "2026-12-21T00:00:00Z".into(), is_breaking: false, read_at: None,
+            fetched_ts: "2026-12-21T00:00:00Z".into(),
+        };
+        st.db.upsert_news_item(&mk("np1", "llama.cpp release", "https://github.com/ggml-org/llama.cpp")).unwrap();
+        st.db.upsert_news_item(&mk("np2", "Zephyr Quantum Notebook debuts", "https://example.com/z")).unwrap();
+        let db = st.db.clone();
+        let app = build_router(st);
+        let (c1, b1) = call(&app, "POST", "/v1/news/np1/pull", None).await;
+        assert_eq!(c1, StatusCode::OK, "{b1}");
+        assert!(b1.contains("\"action\":\"queued\""), "{b1}");
+        assert_eq!(db.list_queue().unwrap().len(), 1);
+        let (c2, b2) = call(&app, "POST", "/v1/news/np2/pull", None).await;
+        assert_eq!(c2, StatusCode::OK, "{b2}");
+        assert!(b2.contains("\"action\":\"search\""), "{b2}");
+        assert!(b2.contains("Searching catalog for"), "{b2}");
+        let (c3, _) = call(&app, "POST", "/v1/news/missing/pull", None).await;
+        assert_eq!(c3, StatusCode::NOT_FOUND);
+    }
+
+    #[tokio::test]
+    async fn inspect_resolves_variant_ids_for_transfer_rows() {
+        let st = make_state();
+        crate::adapters::seed_offline_catalog(&st.db).unwrap();
+        let tool = st.db.list_catalog_filtered(Some("tool"), None, Some("all")).unwrap().remove(0);
+        let vid = st.db.inspect_item(&tool.id).unwrap().variants[0].id.clone();
+        let app = build_router(st);
+        let (code, body) = call(&app, "GET", &format!("/v1/inspect/{vid}"), None).await;
+        assert_eq!(code, StatusCode::OK, "{body}");
+        assert!(body.contains(&tool.id), "{body}");
+    }
+
+    #[tokio::test]
+    async fn web_ui_has_no_stubbed_or_post_mvp_controls() {
+        let app = build_router(make_state());
+        let (_, html) = call(&app, "GET", "/", None).await;
+        let (_, js) = call(&app, "GET", "/assets/app.js", None).await;
+        for needle in ["post-MVP", "post-mvp", "coming soon", "Coming soon", "not implemented", "Not implemented", "TODO", "Pull (post-MVP)"] {
+            assert!(!html.contains(needle), "index.html still contains stub marker {needle}");
+            assert!(!js.contains(needle), "app.js still contains stub marker {needle}");
+        }
+        assert!(html.contains("id=\"news-pull\" type=\"button\" title="));
+        assert!(html.contains("id=\"news-inspect\""));
+        assert!(html.contains("id=\"news-read\""));
+        assert!(html.contains("id=\"tick-open-news\""));
+        assert!(html.contains("id=\"traffic-filter-status\""));
+        assert!(html.contains("id=\"library-seeding-only\""));
+        assert!(js.contains("/pull\", { method: \"POST\" }"));
+        assert!(js.contains("/v1/tools/refresh"));
+        assert!(js.contains("data-copy-path"));
+        assert!(js.contains("data-review-quarantine"));
+        assert!(!html.contains("tailwindcss") && !js.contains("tailwindcss"));
+    }
 }
+

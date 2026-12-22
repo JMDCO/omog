@@ -1532,3 +1532,9 @@ html, body, .app {
     grid-template-columns: minmax(0, 1fr);
   }
 }
+
+/* News Article modal: linked item + Pull status (high contrast) */
+.news-linked { padding: 8px 20px; color: var(--omog-text, inherit); font-weight: 600; }
+.news-pull-status { margin: 0 20px 12px; padding: 8px 12px; border: 2px solid currentColor; border-radius: 8px; font-weight: 600; }
+.news-pull-status.ok { color: var(--omog-ok); }
+.news-pull-status.warn { color: var(--omog-warn); }

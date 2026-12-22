@@ -64,7 +64,7 @@ pub enum Commands {
     Inspect { id: String },
     /// Live read-only catalog/index metadata sync (zero file/torrent downloads)
     Sync {
-        /// Adapter name: all | nostrface | openface | bitface | huggingface | github_releases | aur
+        /// Adapter name: all | nostrface | openface | bitface | huggingface | github_releases | github_tools | tools | aur
         #[arg(long)]
         adapter: Option<String>,
     },

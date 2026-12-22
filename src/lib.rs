@@ -15,3 +15,4 @@ pub mod tui;
 pub mod verify;
 pub mod vetting;
 pub mod web;
+pub mod news_pull;

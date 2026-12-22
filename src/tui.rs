@@ -63,6 +63,7 @@ pub const KEYBINDS: &[Keybind] = &[
     Keybind { group: "Actions", keys: "y / n", action: "Approve / reject the selected Agent Queue request (Search, Dashboard Need Attn.)" },
     Keybind { group: "Actions", keys: "s / Enter", action: "Library: Seed / Stop seeding (runs pre-seed auto-vetting)" },
     Keybind { group: "Actions", keys: "Space", action: "News: toggle category checkbox · Settings: toggle selected option" },
+    Keybind { group: "Actions", keys: "u", action: "Pull: queue selected Search result · News article Pull (queues match or searches catalog)" },
     Keybind { group: "Actions", keys: "r", action: "Context-aware refresh for the active tab" },
     Keybind { group: "Actions", keys: "Shift+R", action: "Global refresh across all tabs (honors cooldowns & single-flight locks)" },
     Keybind { group: "Actions", keys: "n / , · < >", action: "Dashboard ticker: next / previous story" },
@@ -1261,8 +1262,9 @@ impl TuiState {
                 "Refreshed Dashboard · updated 0s ago".to_string()
             }
             Tab::Search => {
+                let tools = self.refresh_tools(db);
                 self.refresh(db)?;
-                "Refreshed Search · catalog & Agent Queue".to_string()
+                format!("Refreshed Search · catalog & Agent Queue · {tools}")
             }
             Tab::Traffic => {
                 self.refresh(db)?;
@@ -1293,7 +1295,25 @@ impl TuiState {
     }
 
     /// Shift+R: global refresh across all subsystems (still honoring cooldowns).
+    /// GitHub AI tools discovery (cooldown-guarded; offline falls back to cached/starter tools).
+    fn refresh_tools(&mut self, db: &Database) -> String {
+        if !self.news_network {
+            let n = db.list_catalog_filtered(Some("tool"), None, Some("all")).map(|v| v.len()).unwrap_or(0);
+            return format!("{n} tools (cached)");
+        }
+        let client = crate::adapters::github_tools::HttpRepoSearchClient::new();
+        let rep = block_on(crate::adapters::github_tools::discover_github_tools(db, &client, false));
+        if rep.cooldown {
+            format!("{} tools (GitHub cooldown)", rep.tools_in_catalog)
+        } else if rep.discovered == 0 && (rep.rate_limited || rep.failed > 0) {
+            format!("GitHub unavailable · {} cached/starter tools", rep.tools_in_catalog)
+        } else {
+            format!("GitHub tools · {} found · {} in catalog", rep.discovered, rep.tools_in_catalog)
+        }
+    }
+
     pub fn refresh_global(&mut self, db: &Database) -> Result<()> {
+        self.refresh_tools(db);
         self.rescan_library(db);
         let news = self.refresh_news(db);
         self.reload_config_and_theme();
@@ -1305,6 +1325,57 @@ impl TuiState {
     }
 
     // ---- News ----
+
+    /// u Pull. Search: queue the selected result. News: resolve the selected article
+    /// against the catalog (queue it) or jump to Search with the extracted query.
+    fn pull_selected(&mut self, db: &Database) -> Result<()> {
+        match self.tab {
+            Tab::Search => {
+                let Some(item) = self.drops.get(self.selected_drop).cloned() else {
+                    self.set_flash("Nothing selected to pull");
+                    return Ok(());
+                };
+                let view = db.inspect_item(&item.id)?;
+                let Some(v) = view.variants.first() else {
+                    self.set_flash(format!("No pullable variant for {}", item.name));
+                    return Ok(());
+                };
+                if v.terms_gated && v.terms_accepted_at.is_none() {
+                    self.inspect_open = true;
+                    self.set_flash(format!("Locked: {} is terms_gated, accept terms on the source site first", item.repo_id));
+                    return Ok(());
+                }
+                match db.stage_queue_request("tui", &v.id, "Queued from TUI Search", self.cfg.rig_vram_gb, false) {
+                    Ok(q) => self.set_flash(format!("Queued {} for approval ({})", item.repo_id, q.req_id)),
+                    Err(e) => self.set_flash(format!("Pull failed: {e}")),
+                }
+                self.refresh(db)
+            }
+            Tab::News => {
+                let Some(n) = self.news.get(self.selected_news).cloned() else {
+                    self.set_flash("No article selected");
+                    return Ok(());
+                };
+                let res = crate::news_pull::pull_from_news(db, &n.id, self.cfg.rig_vram_gb)?;
+                if res.action == "search" {
+                    self.tab = Tab::Search;
+                    self.search_query = res.query.clone();
+                    self.scope_filter = "all".into();
+                    self.refresh(db)?;
+                    let count = self.drops.len();
+                    self.set_flash(format!("Searching catalog for '{}'... {count} matches (v cycles vetting to A)", res.query));
+                } else {
+                    self.set_flash(res.message.clone());
+                    self.refresh(db)?;
+                }
+                Ok(())
+            }
+            _ => {
+                self.set_flash("Pull works on Search results and News articles");
+                Ok(())
+            }
+        }
+    }
 
     fn open_news_article(&mut self, db: &Database) -> Result<()> {
         if let Some(item) = self.news.get(self.selected_news) {
@@ -1443,6 +1514,7 @@ pub fn handle_key(
         }
         KeyCode::Char('s') if st.tab == Tab::Library => st.toggle_seed(db)?,
         KeyCode::Char('/') => st.begin_search(),
+        KeyCode::Char('u') => st.pull_selected(db)?,
         KeyCode::Char('r') => st.refresh_active(db)?,
         KeyCode::Char('R') => st.refresh_global(db)?,
         KeyCode::Esc => {
@@ -1489,9 +1561,6 @@ pub fn handle_key(
         }
         KeyCode::Char(',') | KeyCode::Char('<') if st.tab == Tab::Dashboard => st.ticker_prev(),
         KeyCode::Char('>') | KeyCode::Char('.') if st.tab == Tab::Dashboard => st.ticker_next(),
-        KeyCode::Char(' ') if st.tab == Tab::News => {
-            // Space cycles which category checkboxes... toggle the first unchecked? Use digits instead.
-        }
         KeyCode::Char(' ') | KeyCode::Enter => match st.tab {
             Tab::Dashboard => {
                 if code == KeyCode::Enter {
