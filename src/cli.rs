@@ -7,7 +7,7 @@ use crate::db::{Database, SeedRule};
 use crate::doctor::run_doctor;
 use crate::error::{OmogError, Result};
 use crate::mcp::serve_stdio;
-use crate::tui::{run_setup_wizard_tui, run_tui};
+use crate::tui::run_setup_wizard_tui;
 use crate::verify::verify_path;
 use clap::{Parser, Subcommand};
 use serde::Serialize;
@@ -334,7 +334,7 @@ pub async fn run_cli(cli: Cli) -> Result<()> {
             serve_daemon(cfg, db, cli.config.clone().unwrap_or_else(OmogConfig::default_config_path)).await?;
         }
         Commands::Tui => {
-            run_tui(&cfg, &db)?;
+            crate::tui::run_tui_with_config_path(&cfg, &db, cli.config.as_deref())?;
         }
         Commands::Mcp { http } => {
             if let Some(addr) = http {
