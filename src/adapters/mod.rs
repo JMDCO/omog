@@ -234,6 +234,16 @@ pub fn seed_offline_catalog(db: &Database) -> Result<usize> {
         count += 1;
     }
 
+    // 3. Mimir's 15 starter datasets (omog_datasets_starter_v2), upserted by id so the
+    //    earlier sample ShareGPT52K entry is replaced by the verified record.
+    for bundle in starter_catalog::load_starter_dataset_bundles() {
+        db.upsert_catalog_item(&bundle.item)?;
+        for v in &bundle.variants {
+            let _ = db.upsert_variant(v)?;
+        }
+        count += 1;
+    }
+
     Ok(count)
 }
 

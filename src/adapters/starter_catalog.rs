@@ -2,7 +2,7 @@ use crate::adapters::CatalogBundle;
 use crate::db::{CatalogItem, VariantRecord};
 use serde::{Deserialize, Serialize};
 
-pub const STARTER_CATALOG_JSON: &str = include_str!("../../data/omog-tools-starter-catalog.json");
+pub const STARTER_CATALOG_JSON: &str = include_str!("../../data/tools-starter.json");
 
 #[derive(Debug, Clone, Deserialize)]
 struct StarterRoot {
@@ -384,6 +384,159 @@ pub fn load_starter_tool_bundles() -> Vec<CatalogBundle> {
                 item,
                 variants: vec![variant],
             }
+        })
+        .collect()
+}
+
+// ---------------------------------------------------------------------------
+// Mimir's Dec 25 beta starter datasets (omog_datasets_starter_v2): 15 ungated datasets.
+// ---------------------------------------------------------------------------
+
+pub const STARTER_DATASETS_JSON: &str = include_str!("../../data/datasets-starter.json");
+
+#[derive(Debug, Deserialize)]
+struct DsRoot {
+    datasets: Vec<DsRecord>,
+}
+
+#[derive(Debug, Deserialize)]
+struct DsRecord {
+    slug: String,
+    repo_id: String,
+    name: String,
+    #[serde(default)]
+    summary: String,
+    category: String,
+    #[serde(default)]
+    revision: String,
+    #[serde(default)]
+    last_modified_utc: Option<String>,
+    #[serde(default)]
+    terms_gated: bool,
+    #[serde(default)]
+    license_spdx: Option<String>,
+    #[serde(default)]
+    formats: Vec<String>,
+    #[serde(default)]
+    modalities: Vec<String>,
+    #[serde(default)]
+    torrents: Vec<DsTorrent>,
+}
+
+#[derive(Debug, Deserialize)]
+struct DsTorrent {
+    #[serde(default)]
+    infohash_v1: Option<String>,
+    magnet: String,
+    #[serde(default)]
+    pack_name: Option<String>,
+    #[serde(default)]
+    hubs: Vec<String>,
+    #[serde(default)]
+    size_bytes: Option<u64>,
+    #[serde(default)]
+    seeders: Option<serde_json::Value>,
+    #[serde(default)]
+    openface_verified_org: Option<bool>,
+}
+
+fn max_seeders(v: Option<&serde_json::Value>) -> u32 {
+    match v {
+        Some(serde_json::Value::Number(n)) => n.as_u64().unwrap_or(0) as u32,
+        Some(serde_json::Value::Object(m)) => m.values().filter_map(|x| x.as_u64()).max().unwrap_or(0) as u32,
+        _ => 0,
+    }
+}
+
+/// Loads the embedded starter datasets as catalog bundles (item_type = "dataset").
+/// Datasets without a verified magnet are still listed, with no variants (metadata only).
+pub fn load_starter_dataset_bundles() -> Vec<CatalogBundle> {
+    let parsed: DsRoot = match serde_json::from_str(STARTER_DATASETS_JSON) {
+        Ok(v) => v,
+        Err(_) => return vec![],
+    };
+    parsed
+        .datasets
+        .into_iter()
+        .map(|d| {
+            let id = format!("dataset:{}", d.repo_id);
+            let org = d.repo_id.split('/').next().unwrap_or("community").to_string();
+            let verified_org = d.torrents.iter().any(|t| t.openface_verified_org == Some(true));
+            let trust_source = if verified_org { "verified_org" } else { "unverified" }.to_string();
+            let mut tags: Vec<String> = vec!["dataset".into(), d.category.clone()];
+            tags.extend(d.modalities.iter().cloned());
+            let best_seeds = d.torrents.iter().map(|t| max_seeders(t.seeders.as_ref())).max().unwrap_or(0);
+            let mut badges: Vec<String> = Vec::new();
+            if best_seeds > 0 {
+                badges.push("swarm-seeded".into());
+            }
+            let item = CatalogItem {
+                id: id.clone(),
+                item_type: "dataset".into(),
+                slug: d.slug.clone(),
+                org,
+                name: d.name.clone(),
+                category: d.category.clone(),
+                repo_id: d.repo_id.clone(),
+                version: d.revision.chars().take(12).collect(),
+                revision: d.revision.clone(),
+                family: String::new(),
+                summary: d.summary.clone(),
+                license: d.license_spdx.clone().unwrap_or_default(),
+                platforms_json: "[]".into(),
+                formats_json: serde_json::to_string(&d.formats).unwrap_or_else(|_| "[]".into()),
+                packages_json: "[]".into(),
+                upstream_status: "active".into(),
+                trust_source: trust_source.clone(),
+                badges_json: serde_json::to_string(&badges).unwrap_or_else(|_| "[]".into()),
+                tags_json: serde_json::to_string(&tags).unwrap_or_else(|_| "[]".into()),
+                source_adapter: "starter-datasets".into(),
+                release_ts: d.last_modified_utc.clone().unwrap_or_else(|| "2026-12-21T00:00:00Z".into()),
+                min_vram_gb: 0.0,
+                // Catalog listings are hub metadata; local vetting happens on download.
+                vetting_status: "vetted".into(),
+            };
+            let variants = d
+                .torrents
+                .iter()
+                .enumerate()
+                .map(|(i, t)| {
+                    let key = t
+                        .infohash_v1
+                        .clone()
+                        .unwrap_or_else(|| format!("{i}"));
+                    VariantRecord {
+                        id: format!("ds-{}-{}", d.slug, &key[..key.len().min(12)]),
+                        item_id: id.clone(),
+                        infohash_v1: t.infohash_v1.clone(),
+                        infohash_v2: None,
+                        quant_label: t.pack_name.clone(),
+                        files_json: "[]".into(),
+                        size_bytes: t.size_bytes.unwrap_or(0),
+                        est_vram_gb: 0.0,
+                        est_kv_gb_per_8k: 0.0,
+                        magnet_uri: t.magnet.clone(),
+                        magnet_v2_only: false,
+                        seeds: max_seeders(t.seeders.as_ref()),
+                        leechers: 0,
+                        has_pickle: false,
+                        terms_gated: d.terms_gated,
+                        terms_accepted_at: None,
+                        trust_source: if t.openface_verified_org == Some(true) {
+                            "verified_org".into()
+                        } else if t.hubs.iter().any(|h| h == "openface" || h == "nostrface") {
+                            "indexer_key".into()
+                        } else {
+                            "unverified".into()
+                        },
+                        packing_version: None,
+                        webseeds_json: "[]".into(),
+                        badges_json: "[]".into(),
+                        trust_json: "{}".into(),
+                    }
+                })
+                .collect();
+            CatalogBundle { item, variants }
         })
         .collect()
 }

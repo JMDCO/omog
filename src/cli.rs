@@ -14,7 +14,6 @@ use serde::Serialize;
 use serde_json::json;
 use std::net::SocketAddr;
 use std::path::PathBuf;
-use std::sync::{Arc, RwLock};
 use tokio::sync::broadcast;
 
 #[derive(Debug, Parser)]
@@ -50,7 +49,7 @@ pub enum Commands {
     Drops {
         #[arg(long, default_value = "all")]
         item_type: String,
-        #[arg(long, default_value = "all")]
+        #[arg(long, default_value = "vetted")]
         vetting: String,
     },
     /// Search local catalog
@@ -58,7 +57,7 @@ pub enum Commands {
         query: String,
         #[arg(long, default_value = "all")]
         item_type: String,
-        #[arg(long, default_value = "all")]
+        #[arg(long, default_value = "vetted")]
         vetting: String,
     },
     /// Inspect an asset and its Quant Matrix variants
@@ -115,7 +114,7 @@ pub enum Commands {
     Library {
         #[arg(long, default_value = "all")]
         item_type: String,
-        #[arg(long, default_value = "all")]
+        #[arg(long, default_value = "vetted")]
         vetting: String,
     },
     /// Run the HTTP REST + SSE + Web UI daemon
@@ -204,7 +203,7 @@ pub async fn run_cli(cli: Cli) -> Result<()> {
             ref item_type,
             ref vetting,
         } => {
-            let items = db.list_catalog_filtered(Some(item_type), None, Some(vetting))?;
+            let items = db.list_catalog_filtered(Some(item_type), None, Some(crate::db::normalize_vetting_filter(Some(vetting))))?;
             emit_list(&cli, &items)?;
         }
         Commands::Search {
@@ -212,7 +211,7 @@ pub async fn run_cli(cli: Cli) -> Result<()> {
             ref item_type,
             ref vetting,
         } => {
-            let items = db.list_catalog_filtered(Some(item_type), Some(query), Some(vetting))?;
+            let items = db.list_catalog_filtered(Some(item_type), Some(query), Some(crate::db::normalize_vetting_filter(Some(vetting))))?;
             emit_list(&cli, &items)?;
         }
         Commands::Inspect { ref id } => {
@@ -328,11 +327,11 @@ pub async fn run_cli(cli: Cli) -> Result<()> {
             ref item_type,
             ref vetting,
         } => {
-            let entries = db.list_library_filtered(Some(item_type), Some(vetting))?;
+            let entries = db.list_library_filtered(Some(item_type), Some(crate::db::normalize_vetting_filter(Some(vetting))))?;
             emit_list(&cli, &entries)?;
         }
         Commands::Daemon => {
-            serve_daemon(cfg, db).await?;
+            serve_daemon(cfg, db, cli.config.clone().unwrap_or_else(OmogConfig::default_config_path)).await?;
         }
         Commands::Tui => {
             run_tui(&cfg, &db)?;
@@ -345,11 +344,7 @@ pub async fn run_cli(cli: Cli) -> Result<()> {
                     )));
                 }
                 let (tx, _) = broadcast::channel(32);
-                let app = build_router(AppState {
-                    cfg: Arc::new(RwLock::new(cfg)),
-                    db,
-                    events_tx: tx,
-                });
+                let app = build_router(AppState::new(cfg, db, tx));
                 let listener = bind_listener_freebind(addr)?;
                 axum::serve(listener, app).await?;
             } else {

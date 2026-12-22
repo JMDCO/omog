@@ -1,0 +1,988 @@
+{
+  "schema_version": "omog_news_feeds_v2",
+  "generated_by": "Mimir · Master Researcher",
+  "target": "Omog Dec 25, 2026 beta, aligned to the v2.0 4-checkbox News UI (DESIGN-SPEC §7.5; mockup data-cat model/tool/dataset/policy)",
+  "verified_live": "Every listed feed URL returned HTTP 200 and parsed as RSS/Atom on Mon Dec 21, 2026, 10:19 PM CT. supports_etag is true only when a conditional GET with the server's validator returned 304.",
+  "scope": "Research only. Feed XML and headers only.",
+  "categories": {
+    "models": {
+      "ui_label": "Models",
+      "data_cat": "model",
+      "default_enabled": true,
+      "feed_count": 7
+    },
+    "tools": {
+      "ui_label": "Tools",
+      "data_cat": "tool",
+      "default_enabled": true,
+      "feed_count": 8
+    },
+    "datasets": {
+      "ui_label": "Datasets",
+      "data_cat": "dataset",
+      "default_enabled": true,
+      "feed_count": 5
+    },
+    "policy_access": {
+      "ui_label": "Policy",
+      "settings_label": "Policy & Access feed",
+      "data_cat": "policy",
+      "default_enabled": false,
+      "zero_network_when_disabled": true,
+      "note": "While unchecked, the client must not fetch any policy_access feed (DESIGN-SPEC §7.5 tooltip; Settings → News & Feeds).",
+      "feed_count": 8
+    }
+  },
+  "feeds": [
+    {
+      "id": "hf-blog",
+      "name": "Hugging Face Blog",
+      "category": "models",
+      "default_enabled": true,
+      "url": "https://huggingface.co/blog/feed.xml",
+      "format": "rss",
+      "poll_interval_minutes": 60,
+      "supports_etag": true,
+      "conditional_get": {
+        "validator": "etag",
+        "etag_header_present": true,
+        "last_modified_header_present": false,
+        "conditional_status": 304,
+        "supports_if_modified_since": false
+      },
+      "notes": "Official HF blog: model releases, open-model posts, dataset posts.",
+      "verified": {
+        "checked_at": "Mon Dec 21, 2026 10:19 PM CT",
+        "http_status": 200,
+        "xml_root": "rss",
+        "item_count": 100,
+        "content_type": "application/rss+xml; charset=utf-8"
+      }
+    },
+    {
+      "id": "simonw-llms",
+      "name": "Simon Willison's Weblog (llms tag)",
+      "category": "models",
+      "default_enabled": true,
+      "url": "https://simonwillison.net/tags/llms.atom",
+      "format": "atom",
+      "poll_interval_minutes": 60,
+      "supports_etag": false,
+      "conditional_get": {
+        "validator": "last-modified",
+        "etag_header_present": false,
+        "last_modified_header_present": true,
+        "conditional_status": 304,
+        "supports_if_modified_since": true
+      },
+      "notes": "Atom feed for the llms tag; covers local and open models heavily. Supports conditional GET via Last-Modified.",
+      "verified": {
+        "checked_at": "Mon Dec 21, 2026 10:19 PM CT",
+        "http_status": 200,
+        "xml_root": "feed",
+        "item_count": 30,
+        "content_type": "application/xml; charset=utf-8"
+      }
+    },
+    {
+      "id": "ollama-blog",
+      "name": "Ollama Blog",
+      "category": "models",
+      "default_enabled": true,
+      "url": "https://ollama.com/blog/rss.xml",
+      "format": "rss",
+      "poll_interval_minutes": 120,
+      "supports_etag": false,
+      "conditional_get": {
+        "validator": null,
+        "etag_header_present": false,
+        "last_modified_header_present": false,
+        "conditional_status": null,
+        "supports_if_modified_since": false
+      },
+      "notes": "Ollama model and runtime announcements. No ETag or Last-Modified header, so poll normally.",
+      "verified": {
+        "checked_at": "Mon Dec 21, 2026 10:19 PM CT",
+        "http_status": 200,
+        "xml_root": "rss",
+        "item_count": 64,
+        "content_type": "text/xml; charset=utf-8"
+      }
+    },
+    {
+      "id": "eleutherai-blog",
+      "name": "EleutherAI Blog",
+      "category": "models",
+      "default_enabled": true,
+      "url": "https://blog.eleuther.ai/index.xml",
+      "format": "rss",
+      "poll_interval_minutes": 360,
+      "supports_etag": true,
+      "conditional_get": {
+        "validator": "etag",
+        "etag_header_present": true,
+        "last_modified_header_present": false,
+        "conditional_status": 304,
+        "supports_if_modified_since": false
+      },
+      "notes": "Open research lab posts on open models and pretraining research; posts are infrequent.",
+      "verified": {
+        "checked_at": "Mon Dec 21, 2026 10:19 PM CT",
+        "http_status": 200,
+        "xml_root": "rss",
+        "item_count": 56,
+        "content_type": "application/xml"
+      }
+    },
+    {
+      "id": "mistral-news",
+      "name": "Mistral AI News",
+      "category": "models",
+      "default_enabled": true,
+      "url": "https://mistral.ai/news/rss",
+      "format": "rss",
+      "poll_interval_minutes": 120,
+      "supports_etag": true,
+      "conditional_get": {
+        "validator": "etag",
+        "etag_header_present": true,
+        "last_modified_header_present": false,
+        "conditional_status": 304,
+        "supports_if_modified_since": false
+      },
+      "notes": "Official Mistral news. https://mistral.ai/rss.xml 301-redirects here; https://mistral.ai/news/rss.xml is 404. Mixes open-weight and product posts.",
+      "verified": {
+        "checked_at": "Mon Dec 21, 2026 10:19 PM CT",
+        "http_status": 200,
+        "xml_root": "rss",
+        "item_count": 100,
+        "content_type": "text/plain; charset=UTF-8"
+      }
+    },
+    {
+      "id": "interconnects",
+      "name": "Interconnects (Nathan Lambert)",
+      "category": "models",
+      "default_enabled": true,
+      "url": "https://www.interconnects.ai/feed",
+      "format": "rss",
+      "poll_interval_minutes": 120,
+      "supports_etag": true,
+      "conditional_get": {
+        "validator": "etag",
+        "etag_header_present": true,
+        "last_modified_header_present": false,
+        "conditional_status": 304,
+        "supports_if_modified_since": false
+      },
+      "notes": "Open-model analysis, including recurring \"Latest open artifacts\" roundups.",
+      "verified": {
+        "checked_at": "Mon Dec 21, 2026 10:19 PM CT",
+        "http_status": 200,
+        "xml_root": "rss",
+        "item_count": 20,
+        "content_type": "application/xml; charset=utf-8"
+      }
+    },
+    {
+      "id": "nostrface-listings",
+      "name": "NostrFace RSS (new archives)",
+      "category": "models",
+      "default_enabled": true,
+      "url": "https://nostrface.co/feed.xml",
+      "format": "rss",
+      "poll_interval_minutes": 60,
+      "supports_etag": false,
+      "conditional_get": {
+        "validator": null,
+        "etag_header_present": false,
+        "last_modified_header_present": false,
+        "conditional_status": null,
+        "supports_if_modified_since": false
+      },
+      "notes": "Hub listing feed: new model and dataset archives. Items carry \"(model|dataset, size, N files, N seeders)\". keyword_filters here is an EXCLUDE list for the Models view; the same feed is reused under Datasets with an include filter. Shown as a Models news source in the v2 mockup.",
+      "verified": {
+        "checked_at": "Mon Dec 21, 2026 10:19 PM CT",
+        "http_status": 200,
+        "xml_root": "rss",
+        "item_count": 50,
+        "content_type": "application/rss+xml; charset=utf-8"
+      },
+      "keyword_filters": [
+        "dataset"
+      ],
+      "keyword_filter_mode": "exclude"
+    },
+    {
+      "id": "llama-cpp-releases",
+      "name": "llama.cpp releases",
+      "category": "tools",
+      "default_enabled": true,
+      "url": "https://github.com/ggml-org/llama.cpp/releases.atom",
+      "format": "atom",
+      "poll_interval_minutes": 60,
+      "supports_etag": true,
+      "conditional_get": {
+        "validator": "etag",
+        "etag_header_present": true,
+        "last_modified_header_present": false,
+        "conditional_status": 304,
+        "supports_if_modified_since": false
+      },
+      "notes": "Top entries are bNNNNN build releases (prerelease); stable tags are rarer.",
+      "verified": {
+        "checked_at": "Mon Dec 21, 2026 10:19 PM CT",
+        "http_status": 200,
+        "xml_root": "feed",
+        "item_count": 10,
+        "content_type": "application/atom+xml; charset=utf-8"
+      }
+    },
+    {
+      "id": "ollama-releases",
+      "name": "Ollama releases",
+      "category": "tools",
+      "default_enabled": true,
+      "url": "https://github.com/ollama/ollama/releases.atom",
+      "format": "atom",
+      "poll_interval_minutes": 60,
+      "supports_etag": true,
+      "conditional_get": {
+        "validator": "etag",
+        "etag_header_present": true,
+        "last_modified_header_present": false,
+        "conditional_status": 304,
+        "supports_if_modified_since": false
+      },
+      "notes": "Includes -rc prereleases.",
+      "verified": {
+        "checked_at": "Mon Dec 21, 2026 10:19 PM CT",
+        "http_status": 200,
+        "xml_root": "feed",
+        "item_count": 10,
+        "content_type": "application/atom+xml; charset=utf-8"
+      }
+    },
+    {
+      "id": "unsloth-releases",
+      "name": "Unsloth releases",
+      "category": "tools",
+      "default_enabled": true,
+      "url": "https://github.com/unslothai/unsloth/releases.atom",
+      "format": "atom",
+      "poll_interval_minutes": 60,
+      "supports_etag": true,
+      "conditional_get": {
+        "validator": "etag",
+        "etag_header_present": true,
+        "last_modified_header_present": false,
+        "conditional_status": 304,
+        "supports_if_modified_since": false
+      },
+      "notes": "Entry titles are release titles (e.g. \"Compaction Improvements\"), not always version tags.",
+      "verified": {
+        "checked_at": "Mon Dec 21, 2026 10:19 PM CT",
+        "http_status": 200,
+        "xml_root": "feed",
+        "item_count": 10,
+        "content_type": "application/atom+xml; charset=utf-8"
+      }
+    },
+    {
+      "id": "opencode-releases",
+      "name": "OpenCode releases",
+      "category": "tools",
+      "default_enabled": true,
+      "url": "https://github.com/anomalyco/opencode/releases.atom",
+      "format": "atom",
+      "poll_interval_minutes": 60,
+      "supports_etag": true,
+      "conditional_get": {
+        "validator": "etag",
+        "etag_header_present": true,
+        "last_modified_header_present": false,
+        "conditional_status": 304,
+        "supports_if_modified_since": false
+      },
+      "notes": "Includes opencode-native preview entries.",
+      "verified": {
+        "checked_at": "Mon Dec 21, 2026 10:19 PM CT",
+        "http_status": 200,
+        "xml_root": "feed",
+        "item_count": 10,
+        "content_type": "application/atom+xml; charset=utf-8"
+      }
+    },
+    {
+      "id": "hermes-agent-releases",
+      "name": "Hermes Agent releases",
+      "category": "tools",
+      "default_enabled": true,
+      "url": "https://github.com/NousResearch/hermes-agent/releases.atom",
+      "format": "atom",
+      "poll_interval_minutes": 60,
+      "supports_etag": true,
+      "conditional_get": {
+        "validator": "etag",
+        "etag_header_present": true,
+        "last_modified_header_present": false,
+        "conditional_status": 304,
+        "supports_if_modified_since": false
+      },
+      "notes": "Daily canary.* prereleases interleaved; filter for stable-only views.",
+      "verified": {
+        "checked_at": "Mon Dec 21, 2026 10:19 PM CT",
+        "http_status": 200,
+        "xml_root": "feed",
+        "item_count": 10,
+        "content_type": "application/atom+xml; charset=utf-8"
+      }
+    },
+    {
+      "id": "vllm-releases",
+      "name": "vLLM releases",
+      "category": "tools",
+      "default_enabled": true,
+      "url": "https://github.com/vllm-project/vllm/releases.atom",
+      "format": "atom",
+      "poll_interval_minutes": 60,
+      "supports_etag": true,
+      "conditional_get": {
+        "validator": "etag",
+        "etag_header_present": true,
+        "last_modified_header_present": false,
+        "conditional_status": 304,
+        "supports_if_modified_since": false
+      },
+      "notes": "Includes proto-* and rc prereleases.",
+      "verified": {
+        "checked_at": "Mon Dec 21, 2026 10:19 PM CT",
+        "http_status": 200,
+        "xml_root": "feed",
+        "item_count": 10,
+        "content_type": "application/atom+xml; charset=utf-8"
+      }
+    },
+    {
+      "id": "omlx-releases",
+      "name": "oMLX releases",
+      "category": "tools",
+      "default_enabled": true,
+      "url": "https://github.com/jundot/omlx/releases.atom",
+      "format": "atom",
+      "poll_interval_minutes": 60,
+      "supports_etag": false,
+      "conditional_get": {
+        "validator": "etag",
+        "etag_header_present": true,
+        "last_modified_header_present": false,
+        "conditional_status": 200,
+        "supports_if_modified_since": false
+      },
+      "notes": "ETag header is sent but changes on every request because release notes embed signed image URLs with rotating tokens, so conditional GET always returns 200. Treat as no ETag; dedupe by entry id.",
+      "verified": {
+        "checked_at": "Mon Dec 21, 2026 10:19 PM CT",
+        "http_status": 200,
+        "xml_root": "feed",
+        "item_count": 10,
+        "content_type": "application/atom+xml; charset=utf-8"
+      }
+    },
+    {
+      "id": "freetoken-releases",
+      "name": "FreeToken releases",
+      "category": "tools",
+      "default_enabled": true,
+      "url": "https://github.com/FlashML-org/FreeToken/releases.atom",
+      "format": "atom",
+      "poll_interval_minutes": 120,
+      "supports_etag": true,
+      "conditional_get": {
+        "validator": "etag",
+        "etag_header_present": true,
+        "last_modified_header_present": false,
+        "conditional_status": 304,
+        "supports_if_modified_since": false
+      },
+      "notes": "Has a rolling \"Nightly (rolling)\" prerelease entry.",
+      "verified": {
+        "checked_at": "Mon Dec 21, 2026 10:19 PM CT",
+        "http_status": 200,
+        "xml_root": "feed",
+        "item_count": 9,
+        "content_type": "application/atom+xml; charset=utf-8"
+      }
+    },
+    {
+      "id": "commoncrawl-blog",
+      "name": "Common Crawl Blog",
+      "category": "datasets",
+      "default_enabled": true,
+      "url": "https://commoncrawl.org/blog/rss.xml",
+      "format": "rss",
+      "poll_interval_minutes": 360,
+      "supports_etag": false,
+      "conditional_get": {
+        "validator": "last-modified",
+        "etag_header_present": false,
+        "last_modified_header_present": true,
+        "conditional_status": 304,
+        "supports_if_modified_since": true
+      },
+      "notes": "Monthly crawl archive releases and tooling. https://commoncrawl.org/feed redirects here. Supports conditional GET via Last-Modified.",
+      "verified": {
+        "checked_at": "Mon Dec 21, 2026 10:19 PM CT",
+        "http_status": 200,
+        "xml_root": "rss",
+        "item_count": 100,
+        "content_type": "application/rss+xml; charset=utf-8"
+      }
+    },
+    {
+      "id": "academic-torrents",
+      "name": "Academic Torrents (recent)",
+      "category": "datasets",
+      "default_enabled": true,
+      "url": "https://academictorrents.com/rss.xml",
+      "format": "rss",
+      "poll_interval_minutes": 360,
+      "supports_etag": true,
+      "conditional_get": {
+        "validator": "etag",
+        "etag_header_present": true,
+        "last_modified_header_present": true,
+        "conditional_status": 304,
+        "supports_if_modified_since": false
+      },
+      "notes": "Recent public torrents, mostly datasets (e.g. Wikipedia dumps). The site asks scrapers to use rss.xml / database.xml instead of browse pages; both are cached and updated daily.",
+      "verified": {
+        "checked_at": "Mon Dec 21, 2026 10:19 PM CT",
+        "http_status": 200,
+        "xml_root": "rss",
+        "item_count": 30,
+        "content_type": "text/xml"
+      }
+    },
+    {
+      "id": "allenai-blog",
+      "name": "Ai2 (Allen Institute for AI)",
+      "category": "datasets",
+      "default_enabled": true,
+      "url": "https://allenai.org/rss.xml",
+      "format": "rss",
+      "poll_interval_minutes": 360,
+      "supports_etag": false,
+      "conditional_get": {
+        "validator": null,
+        "etag_header_present": false,
+        "last_modified_header_present": false,
+        "conditional_status": null,
+        "supports_if_modified_since": false
+      },
+      "notes": "Ai2 open models and datasets (OLMo, Dolma, Tulu). No ETag or Last-Modified header.",
+      "verified": {
+        "checked_at": "Mon Dec 21, 2026 10:19 PM CT",
+        "http_status": 200,
+        "xml_root": "rss",
+        "item_count": 25,
+        "content_type": "application/xml;charset=utf-8"
+      }
+    },
+    {
+      "id": "nostrface-datasets",
+      "name": "NostrFace RSS (dataset archives)",
+      "category": "datasets",
+      "default_enabled": true,
+      "url": "https://nostrface.co/feed.xml",
+      "format": "rss",
+      "poll_interval_minutes": 60,
+      "supports_etag": false,
+      "conditional_get": {
+        "validator": null,
+        "etag_header_present": false,
+        "last_modified_header_present": false,
+        "conditional_status": null,
+        "supports_if_modified_since": false
+      },
+      "notes": "Same feed as nostrface-listings, filtered to dataset items by the \"(dataset,\" marker in the description.",
+      "verified": {
+        "checked_at": "Mon Dec 21, 2026 10:19 PM CT",
+        "http_status": 200,
+        "xml_root": "rss",
+        "item_count": 50,
+        "content_type": "application/rss+xml; charset=utf-8"
+      },
+      "keyword_filters": [
+        "(dataset,"
+      ],
+      "keyword_filter_mode": "include"
+    },
+    {
+      "id": "openface-listings",
+      "name": "OpenFace RSS (new listings)",
+      "category": "datasets",
+      "default_enabled": true,
+      "url": "https://openface.co/feed.xml",
+      "format": "rss",
+      "poll_interval_minutes": 60,
+      "supports_etag": true,
+      "conditional_get": {
+        "validator": "etag",
+        "etag_header_present": true,
+        "last_modified_header_present": false,
+        "conditional_status": 304,
+        "supports_if_modified_since": false
+      },
+      "notes": "Hub listing feed for models and datasets; items carry \"Type: model|dataset\". Filtered to datasets here. All 50 items shared one timestamp at check, so it behaves like a current-listings snapshot; dedupe by link/guid.",
+      "verified": {
+        "checked_at": "Mon Dec 21, 2026 10:19 PM CT",
+        "http_status": 200,
+        "xml_root": "rss",
+        "item_count": 50,
+        "content_type": "application/rss+xml; charset=utf-8"
+      },
+      "keyword_filters": [
+        "Type: dataset"
+      ],
+      "keyword_filter_mode": "include"
+    },
+    {
+      "id": "eff-deeplinks",
+      "name": "EFF Deeplinks",
+      "category": "policy_access",
+      "default_enabled": false,
+      "url": "https://www.eff.org/rss/updates.xml",
+      "format": "rss",
+      "poll_interval_minutes": 180,
+      "supports_etag": true,
+      "conditional_get": {
+        "validator": "etag",
+        "etag_header_present": true,
+        "last_modified_header_present": true,
+        "conditional_status": 304,
+        "supports_if_modified_since": false
+      },
+      "notes": "Digital rights, takedowns, copyright and platform policy.",
+      "verified": {
+        "checked_at": "Mon Dec 21, 2026 10:19 PM CT",
+        "http_status": 200,
+        "xml_root": "rss",
+        "item_count": 50,
+        "content_type": "application/rss+xml; charset=utf-8"
+      },
+      "keyword_filters": [
+        "AI",
+        "artificial intelligence",
+        "open weights",
+        "open-weight",
+        "open source",
+        "open-source",
+        "model",
+        "export control",
+        "export controls",
+        "Bureau of Industry and Security",
+        "BIS",
+        "Entity List",
+        "chip",
+        "GPU",
+        "semiconductor",
+        "regulation",
+        "AI Act",
+        "executive order",
+        "takedown",
+        "DMCA",
+        "copyright",
+        "censorship",
+        "dataset",
+        "training data"
+      ],
+      "keyword_filter_mode": "include (recommended, user-adjustable)"
+    },
+    {
+      "id": "mozilla-blog",
+      "name": "Mozilla Blog",
+      "category": "policy_access",
+      "default_enabled": false,
+      "url": "https://blog.mozilla.org/en/feed/",
+      "format": "rss",
+      "poll_interval_minutes": 360,
+      "supports_etag": true,
+      "conditional_get": {
+        "validator": "etag",
+        "etag_header_present": true,
+        "last_modified_header_present": true,
+        "conditional_status": 304,
+        "supports_if_modified_since": false
+      },
+      "notes": "Open internet and AI policy posts mixed with product news; keyword filter recommended.",
+      "verified": {
+        "checked_at": "Mon Dec 21, 2026 10:19 PM CT",
+        "http_status": 200,
+        "xml_root": "rss",
+        "item_count": 21,
+        "content_type": "application/rss+xml; charset=UTF-8"
+      },
+      "keyword_filters": [
+        "AI",
+        "artificial intelligence",
+        "open weights",
+        "open-weight",
+        "open source",
+        "open-source",
+        "model",
+        "export control",
+        "export controls",
+        "Bureau of Industry and Security",
+        "BIS",
+        "Entity List",
+        "chip",
+        "GPU",
+        "semiconductor",
+        "regulation",
+        "AI Act",
+        "executive order",
+        "takedown",
+        "DMCA",
+        "copyright",
+        "censorship",
+        "dataset",
+        "training data"
+      ],
+      "keyword_filter_mode": "include (recommended, user-adjustable)"
+    },
+    {
+      "id": "chinatalk",
+      "name": "ChinaTalk",
+      "category": "policy_access",
+      "default_enabled": false,
+      "url": "https://www.chinatalk.media/feed",
+      "format": "rss",
+      "poll_interval_minutes": 360,
+      "supports_etag": true,
+      "conditional_get": {
+        "validator": "etag",
+        "etag_header_present": true,
+        "last_modified_header_present": false,
+        "conditional_status": 304,
+        "supports_if_modified_since": false
+      },
+      "notes": "US-China tech competition, export controls, AI policy.",
+      "verified": {
+        "checked_at": "Mon Dec 21, 2026 10:19 PM CT",
+        "http_status": 200,
+        "xml_root": "rss",
+        "item_count": 20,
+        "content_type": "application/xml; charset=utf-8"
+      },
+      "keyword_filters": [
+        "AI",
+        "artificial intelligence",
+        "open weights",
+        "open-weight",
+        "open source",
+        "open-source",
+        "model",
+        "export control",
+        "export controls",
+        "Bureau of Industry and Security",
+        "BIS",
+        "Entity List",
+        "chip",
+        "GPU",
+        "semiconductor",
+        "regulation",
+        "AI Act",
+        "executive order",
+        "takedown",
+        "DMCA",
+        "copyright",
+        "censorship",
+        "dataset",
+        "training data"
+      ],
+      "keyword_filter_mode": "include (recommended, user-adjustable)"
+    },
+    {
+      "id": "import-ai",
+      "name": "Import AI (Jack Clark)",
+      "category": "policy_access",
+      "default_enabled": false,
+      "url": "https://importai.substack.com/feed",
+      "format": "rss",
+      "poll_interval_minutes": 720,
+      "supports_etag": true,
+      "conditional_get": {
+        "validator": "etag",
+        "etag_header_present": true,
+        "last_modified_header_present": false,
+        "conditional_status": 304,
+        "supports_if_modified_since": false
+      },
+      "notes": "Weekly newsletter; research plus policy.",
+      "verified": {
+        "checked_at": "Mon Dec 21, 2026 10:19 PM CT",
+        "http_status": 200,
+        "xml_root": "rss",
+        "item_count": 20,
+        "content_type": "application/xml; charset=utf-8"
+      },
+      "keyword_filters": [
+        "AI",
+        "artificial intelligence",
+        "open weights",
+        "open-weight",
+        "open source",
+        "open-source",
+        "model",
+        "export control",
+        "export controls",
+        "Bureau of Industry and Security",
+        "BIS",
+        "Entity List",
+        "chip",
+        "GPU",
+        "semiconductor",
+        "regulation",
+        "AI Act",
+        "executive order",
+        "takedown",
+        "DMCA",
+        "copyright",
+        "censorship",
+        "dataset",
+        "training data"
+      ],
+      "keyword_filter_mode": "include (recommended, user-adjustable)"
+    },
+    {
+      "id": "ars-tech-policy",
+      "name": "Ars Technica Tech Policy",
+      "category": "policy_access",
+      "default_enabled": false,
+      "url": "https://feeds.arstechnica.com/arstechnica/tech-policy",
+      "format": "rss",
+      "poll_interval_minutes": 180,
+      "supports_etag": true,
+      "conditional_get": {
+        "validator": "etag",
+        "etag_header_present": true,
+        "last_modified_header_present": true,
+        "conditional_status": 304,
+        "supports_if_modified_since": false
+      },
+      "notes": "Tech policy news; broad, so keyword filter recommended.",
+      "verified": {
+        "checked_at": "Mon Dec 21, 2026 10:19 PM CT",
+        "http_status": 200,
+        "xml_root": "rss",
+        "item_count": 20,
+        "content_type": "application/rss+xml; charset=UTF-8"
+      },
+      "keyword_filters": [
+        "AI",
+        "artificial intelligence",
+        "open weights",
+        "open-weight",
+        "open source",
+        "open-source",
+        "model",
+        "export control",
+        "export controls",
+        "Bureau of Industry and Security",
+        "BIS",
+        "Entity List",
+        "chip",
+        "GPU",
+        "semiconductor",
+        "regulation",
+        "AI Act",
+        "executive order",
+        "takedown",
+        "DMCA",
+        "copyright",
+        "censorship",
+        "dataset",
+        "training data"
+      ],
+      "keyword_filter_mode": "include (recommended, user-adjustable)"
+    },
+    {
+      "id": "federal-register-ai",
+      "name": "US Federal Register: \"artificial intelligence\"",
+      "category": "policy_access",
+      "default_enabled": false,
+      "url": "https://www.federalregister.gov/api/v1/documents.rss?conditions%5Bterm%5D=artificial+intelligence",
+      "format": "rss",
+      "poll_interval_minutes": 360,
+      "supports_etag": false,
+      "conditional_get": {
+        "validator": null,
+        "etag_header_present": false,
+        "last_modified_header_present": false,
+        "conditional_status": null,
+        "supports_if_modified_since": false
+      },
+      "notes": "Official US government notices matching the term; full-text match makes it noisy (unrelated notices appear), so keyword filter optional. No validators; sends cache-control no-store.",
+      "verified": {
+        "checked_at": "Mon Dec 21, 2026 10:19 PM CT",
+        "http_status": 200,
+        "xml_root": "rss",
+        "item_count": 20,
+        "content_type": "application/rss+xml; charset=utf-8"
+      }
+    },
+    {
+      "id": "federal-register-bis",
+      "name": "US Federal Register: Bureau of Industry and Security",
+      "category": "policy_access",
+      "default_enabled": false,
+      "url": "https://www.federalregister.gov/api/v1/documents.rss?conditions%5Bagencies%5D%5B%5D=industry-and-security-bureau",
+      "format": "rss",
+      "poll_interval_minutes": 360,
+      "supports_etag": false,
+      "conditional_get": {
+        "validator": null,
+        "etag_header_present": false,
+        "last_modified_header_present": false,
+        "conditional_status": null,
+        "supports_if_modified_since": false
+      },
+      "notes": "Export-control agency notices. No validators.",
+      "verified": {
+        "checked_at": "Mon Dec 21, 2026 10:19 PM CT",
+        "http_status": 200,
+        "xml_root": "rss",
+        "item_count": 15,
+        "content_type": "application/rss+xml; charset=utf-8"
+      }
+    },
+    {
+      "id": "cset",
+      "name": "CSET Georgetown",
+      "category": "policy_access",
+      "default_enabled": false,
+      "url": "https://cset.georgetown.edu/feed/",
+      "format": "rss",
+      "poll_interval_minutes": 360,
+      "supports_etag": false,
+      "conditional_get": {
+        "validator": "etag",
+        "etag_header_present": true,
+        "last_modified_header_present": true,
+        "conditional_status": 200,
+        "supports_if_modified_since": false
+      },
+      "notes": "AI and emerging-tech policy research. ETag and Last-Modified are sent but conditional requests returned 200 in testing, so poll normally.",
+      "verified": {
+        "checked_at": "Mon Dec 21, 2026 10:19 PM CT",
+        "http_status": 200,
+        "xml_root": "rss",
+        "item_count": 10,
+        "content_type": "application/rss+xml; charset=UTF-8"
+      }
+    }
+  ],
+  "policy_access_keyword_filters_recommended": [
+    "AI",
+    "artificial intelligence",
+    "open weights",
+    "open-weight",
+    "open source",
+    "open-source",
+    "model",
+    "export control",
+    "export controls",
+    "Bureau of Industry and Security",
+    "BIS",
+    "Entity List",
+    "chip",
+    "GPU",
+    "semiconductor",
+    "regulation",
+    "AI Act",
+    "executive order",
+    "takedown",
+    "DMCA",
+    "copyright",
+    "censorship",
+    "dataset",
+    "training data"
+  ],
+  "rejected_or_replaced": [
+    {
+      "url": "https://huggingface.co/papers/feed.xml",
+      "result": "401 (HTML)",
+      "category": "models"
+    },
+    {
+      "url": "https://huggingface.co/papers.rss",
+      "result": "404 (HTML)",
+      "category": "models"
+    },
+    {
+      "url": "https://www.reddit.com/r/LocalLLaMA/.rss",
+      "result": "404, empty Atom feed (0 entries)",
+      "category": "models"
+    },
+    {
+      "url": "https://www.reddit.com/r/LocalLLaMA/new/.rss",
+      "result": "404, empty Atom feed (0 entries)",
+      "category": "models"
+    },
+    {
+      "url": "https://mistral.ai/news/rss.xml",
+      "result": "404 (HTML)",
+      "category": "models"
+    },
+    {
+      "url": "https://ai.meta.com/blog/rss/",
+      "result": "200 but HTML, not a feed",
+      "category": "models"
+    },
+    {
+      "url": "https://lmstudio.ai/blog/rss.xml",
+      "result": "404 (HTML)",
+      "category": "models"
+    },
+    {
+      "url": "https://qwenlm.github.io/blog/index.xml",
+      "result": "200 valid RSS, but newest item is Sep 23, 2025 (stale); left out of defaults",
+      "category": "models"
+    },
+    {
+      "url": "https://allenai.org/blog/rss.xml",
+      "result": "404 (HTML); use https://allenai.org/rss.xml",
+      "category": "datasets"
+    },
+    {
+      "url": "https://laion.ai/blog/index.xml",
+      "result": "404 (HTML)",
+      "category": "datasets"
+    },
+    {
+      "url": "https://pirateface.co/feed.xml",
+      "result": "404 (empty body)",
+      "category": "datasets"
+    },
+    {
+      "url": "https://academictorrents.com/rss",
+      "result": "404 (HTML); use /rss.xml",
+      "category": "datasets"
+    },
+    {
+      "url": "https://www.lawfaremedia.org/feed",
+      "result": "403",
+      "category": "policy_access"
+    },
+    {
+      "url": "https://www.fsf.org/rss",
+      "result": "404 (HTML)",
+      "category": "policy_access"
+    },
+    {
+      "url": "https://blog.mozilla.org/en/category/mozilla-explains/feed/",
+      "result": "404",
+      "category": "policy_access"
+    }
+  ]
+}

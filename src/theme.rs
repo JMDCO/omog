@@ -393,6 +393,8 @@ pub fn spawn_theme_watcher(
                     .unwrap_or(false)
             }) || ev.paths.is_empty();
             if relevant {
+                let _ = tx.send("theme.changed".to_string());
+                // Legacy alias kept for the v1 Web UI listener.
                 let _ = tx.send("theme:changed".to_string());
             }
         }
@@ -401,6 +403,316 @@ pub fn spawn_theme_watcher(
 
     let _ = watcher.watch(&watch_target, RecursiveMode::NonRecursive);
     Some(watcher)
+}
+
+
+// ---------------------------------------------------------------------------
+// Omog v2 dynamic theme discovery & selection (DESIGN-SPEC v2 section3)
+// ---------------------------------------------------------------------------
+
+/// Theme source ids returned by GET /v1/themes.
+pub const SOURCE_ACTIVE: &str = "active_omarchy";
+pub const SOURCE_OMARCHY_BUILTIN: &str = "omarchy_builtin";
+pub const SOURCE_OMARCHY_USER: &str = "omarchy_user";
+pub const SOURCE_OMOG_USER: &str = "omog_user";
+pub const SOURCE_BUILTIN: &str = "builtin";
+
+/// Where themes are discovered from. Injectable so tests can use mock directories.
+#[derive(Debug, Clone)]
+pub struct ThemeDirs {
+    /// ~/.local/state/omarchy/current (contains theme/colors.toml and theme.name)
+    pub active_omarchy: PathBuf,
+    /// /usr/share/omarchy/themes
+    pub omarchy_builtin: PathBuf,
+    /// ~/.config/omarchy/themes (overrides built-in on name collision)
+    pub omarchy_user: PathBuf,
+    /// ~/.config/omog/themes (custom themes, e.g. on non-Omarchy Linux hosts)
+    pub omog_user: PathBuf,
+}
+
+impl ThemeDirs {
+    pub fn for_config(cfg: &crate::config::OmogConfig) -> Self {
+        let home = std::env::var_os("HOME")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| PathBuf::from("/tmp"));
+        let config_home = std::env::var_os("XDG_CONFIG_HOME")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| home.join(".config"));
+        Self {
+            active_omarchy: cfg.omarchy_theme_dir.clone(),
+            omarchy_builtin: PathBuf::from("/usr/share/omarchy/themes"),
+            omarchy_user: config_home.join("omarchy/themes"),
+            omog_user: config_home.join("omog/themes"),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct ThemeEntry {
+    pub id: String,
+    pub name: String,
+    /// active_omarchy | omarchy_builtin | omarchy_user | omog_user | builtin
+    pub source: String,
+    /// dark | light | high-contrast
+    pub mode: String,
+    /// 4 swatch preview colors: [background, accent, ok, warn]
+    pub swatch: [String; 4],
+    /// Filesystem path of colors.toml (absent for built-in presets and, on non-Omarchy hosts, the auto entry)
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub path: Option<String>,
+    /// For the pinned "auto" entry: the active Omarchy theme name it currently follows.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub follows: Option<String>,
+}
+
+#[derive(Debug, Clone)]
+pub struct ResolvedTheme {
+    pub id: String,
+    pub name: String,
+    pub source: String,
+    pub palette: ThemePalette,
+    /// True when "auto" was requested but no active Omarchy theme exists (non-Omarchy host).
+    pub fallback: bool,
+}
+
+fn slugify(name: &str) -> String {
+    let mut out = String::new();
+    let mut dash = false;
+    for c in name.trim().chars() {
+        if c.is_ascii_alphanumeric() {
+            out.push(c.to_ascii_lowercase());
+            dash = false;
+        } else if !dash && !out.is_empty() {
+            out.push('-');
+            dash = true;
+        }
+    }
+    out.trim_end_matches('-').to_string()
+}
+
+fn display_name(slug: &str) -> String {
+    slug.split('-')
+        .filter(|w| !w.is_empty())
+        .map(|w| {
+            let mut cs = w.chars();
+            match cs.next() {
+                Some(f) => f.to_ascii_uppercase().to_string() + cs.as_str(),
+                None => String::new(),
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+fn normalize_mode(mode: &str, slug: &str) -> String {
+    let m = mode.trim().to_ascii_lowercase();
+    if slug.contains("high-contrast") {
+        return "high-contrast".into();
+    }
+    if m == "light" { "light".into() } else { "dark".into() }
+}
+
+fn read_palette(colors: &Path, name: &str, source: &str) -> Option<ThemePalette> {
+    let text = std::fs::read_to_string(colors).ok()?;
+    let mut p = ThemePalette::from_omarchy_toml(&text, Some(name.to_string()), source.to_string());
+    p.mode = normalize_mode(&p.mode, name);
+    Some(p)
+}
+
+fn swatch_of(p: &ThemePalette) -> [String; 4] {
+    [p.background.clone(), p.accent.clone(), p.green.clone(), p.yellow.clone()]
+}
+
+fn scan_theme_dir(dir: &Path) -> Vec<(String, PathBuf)> {
+    let mut out = Vec::new();
+    let Ok(rd) = std::fs::read_dir(dir) else {
+        return out;
+    };
+    for e in rd.flatten() {
+        let path = e.path();
+        let colors = path.join("colors.toml");
+        if !colors.is_file() {
+            continue;
+        }
+        let Some(raw) = path.file_name().and_then(|n| n.to_str()) else {
+            continue;
+        };
+        let slug = slugify(raw);
+        if slug.is_empty() {
+            continue;
+        }
+        out.push((slug, colors));
+    }
+    out.sort_by(|a, b| a.0.cmp(&b.0));
+    out
+}
+
+/// Reads the active Omarchy theme (colors.toml + theme.name), if present.
+pub fn load_active_omarchy(dirs: &ThemeDirs) -> Option<(String, ThemePalette)> {
+    let colors = dirs.active_omarchy.join("theme/colors.toml");
+    if !colors.is_file() {
+        return None;
+    }
+    let name = std::fs::read_to_string(dirs.active_omarchy.join("theme.name"))
+        .ok()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| "omarchy".into());
+    let slug = slugify(&name);
+    let p = read_palette(&colors, &slug, SOURCE_ACTIVE)?;
+    Some((slug, p))
+}
+
+/// True when an active Omarchy theme is readable.
+pub fn omarchy_active_present(dirs: &ThemeDirs) -> bool {
+    dirs.active_omarchy.join("theme/colors.toml").is_file()
+}
+
+struct Discovered {
+    entry: ThemeEntry,
+    palette: ThemePalette,
+}
+
+fn discover(dirs: &ThemeDirs) -> Vec<Discovered> {
+    let mut out: Vec<Discovered> = Vec::new();
+    let mut push = |id: String, name: String, source: &str, path: Option<&Path>, palette: ThemePalette, follows: Option<String>| {
+        let entry = ThemeEntry {
+            id,
+            name,
+            source: source.to_string(),
+            mode: palette.mode.clone(),
+            swatch: swatch_of(&palette),
+            path: path.map(|p| p.to_string_lossy().to_string()),
+            follows,
+        };
+        out.push(Discovered { entry, palette });
+    };
+
+    // 1. Pinned "Follow Active Omarchy Theme".
+    match load_active_omarchy(dirs) {
+        Some((slug, p)) => {
+            let colors = dirs.active_omarchy.join("theme/colors.toml");
+            push("auto".into(), "Follow Active Omarchy Theme".into(), SOURCE_ACTIVE, Some(&colors), p, Some(slug));
+        }
+        None => {
+            let p = ThemePalette::dark();
+            push("auto".into(), "Follow Active Omarchy Theme".into(), SOURCE_ACTIVE, None, p, None);
+        }
+    }
+
+    // 2 + 3. Built-in Omarchy themes, overridden by user Omarchy themes with the same name.
+    let mut omarchy: Vec<(String, PathBuf, &'static str)> = scan_theme_dir(&dirs.omarchy_builtin)
+        .into_iter()
+        .map(|(s, p)| (s, p, SOURCE_OMARCHY_BUILTIN))
+        .collect();
+    for (slug, path) in scan_theme_dir(&dirs.omarchy_user) {
+        if let Some(existing) = omarchy.iter_mut().find(|(s, _, _)| *s == slug) {
+            existing.1 = path;
+            existing.2 = SOURCE_OMARCHY_USER;
+        } else {
+            omarchy.push((slug, path, SOURCE_OMARCHY_USER));
+        }
+    }
+    omarchy.sort_by(|a, b| a.0.cmp(&b.0));
+    for (slug, path, source) in omarchy {
+        if let Some(p) = read_palette(&path, &slug, source) {
+            push(format!("omarchy-{slug}"), display_name(&slug), source, Some(&path), p, None);
+        }
+    }
+
+    // 4. User Omog themes (non-Omarchy hosts or custom palettes).
+    for (slug, path) in scan_theme_dir(&dirs.omog_user) {
+        if let Some(p) = read_palette(&path, &slug, SOURCE_OMOG_USER) {
+            push(format!("omog-{slug}"), display_name(&slug), SOURCE_OMOG_USER, Some(&path), p, None);
+        }
+    }
+
+    // 5. Built-in fallback presets.
+    for (id, name, p) in [
+        ("dark", "Dark", ThemePalette::dark()),
+        ("light", "Light", ThemePalette::light()),
+        ("high-contrast", "High-Contrast", ThemePalette::high_contrast()),
+    ] {
+        let mut p = p;
+        p.mode = id.to_string();
+        push(id.into(), name.into(), SOURCE_BUILTIN, None, p, None);
+    }
+    out
+}
+
+/// Lists every selectable theme for GET /v1/themes.
+pub fn discover_themes(dirs: &ThemeDirs) -> Vec<ThemeEntry> {
+    discover(dirs).into_iter().map(|d| d.entry).collect()
+}
+
+/// Resolves a web_theme selection (or explicit override) to a palette.
+/// "auto" follows the live active Omarchy theme and falls back to the built-in Dark preset
+/// on non-Omarchy hosts. Unknown ids also fall back to the active theme / Dark.
+pub fn resolve_theme(selection: &str, dirs: &ThemeDirs) -> ResolvedTheme {
+    let sel = selection.trim().to_ascii_lowercase();
+    let all = discover(dirs);
+
+    let auto = |all: &[Discovered]| -> ResolvedTheme {
+        let d = all.iter().find(|d| d.entry.id == "auto").expect("auto entry");
+        let present = d.entry.follows.is_some();
+        ResolvedTheme {
+            id: "auto".into(),
+            name: d.entry.follows.clone().unwrap_or_else(|| "dark".into()),
+            source: if present { SOURCE_ACTIVE.into() } else { SOURCE_BUILTIN.into() },
+            palette: d.palette.clone(),
+            fallback: !present,
+        }
+    };
+
+    if sel.is_empty() || sel == "auto" || sel == "omarchy" || sel == "follow" {
+        return auto(&all);
+    }
+    // Legacy preset aliases kept working.
+    let sel = match sel.as_str() {
+        "hc" => "high-contrast".to_string(),
+        "tokyo-night" => "omarchy-tokyo-night".to_string(),
+        "gruvbox" => "omarchy-gruvbox".to_string(),
+        "catppuccin" => "omarchy-catppuccin".to_string(),
+        other => other.to_string(),
+    };
+    if let Some(d) = all.iter().find(|d| d.entry.id == sel) {
+        return ResolvedTheme {
+            id: d.entry.id.clone(),
+            name: d.entry.name.clone(),
+            source: d.entry.source.clone(),
+            palette: d.palette.clone(),
+            fallback: false,
+        };
+    }
+    // Legacy compiled-in Omarchy presets when the theme isn't installed on disk.
+    let legacy = match sel.as_str() {
+        "omarchy-tokyo-night" => Some(ThemePalette::tokyo_night()),
+        "omarchy-gruvbox" => Some(ThemePalette::gruvbox()),
+        "omarchy-catppuccin" => Some(ThemePalette::catppuccin()),
+        _ => None,
+    };
+    if let Some(p) = legacy {
+        return ResolvedTheme {
+            id: sel.clone(),
+            name: display_name(sel.trim_start_matches("omarchy-")),
+            source: SOURCE_BUILTIN.into(),
+            palette: p,
+            fallback: false,
+        };
+    }
+    let mut r = auto(&all);
+    r.fallback = true;
+    r
+}
+
+/// True when the selection names a known theme id (or "auto").
+pub fn is_known_theme(selection: &str, dirs: &ThemeDirs) -> bool {
+    let sel = selection.trim().to_ascii_lowercase();
+    if matches!(sel.as_str(), "auto" | "omarchy" | "follow" | "hc" | "tokyo-night" | "gruvbox" | "catppuccin") {
+        return true;
+    }
+    discover(dirs).iter().any(|d| d.entry.id == sel)
+        || matches!(sel.as_str(), "omarchy-tokyo-night" | "omarchy-gruvbox" | "omarchy-catppuccin")
 }
 
 #[cfg(test)]
@@ -461,5 +773,96 @@ magenta = "#bb9af7"
             std::thread::sleep(std::time::Duration::from_millis(30));
         }
         assert!(got, "expected theme:changed event from inotify watcher");
+    }
+
+    fn write_theme(root: &std::path::Path, name: &str, mode: &str, bg: &str, accent: &str) {
+        let d = root.join(name);
+        std::fs::create_dir_all(&d).unwrap();
+        std::fs::write(
+            d.join("colors.toml"),
+            format!("mode = \"{mode}\"\nbackground = \"{bg}\"\naccent = \"{accent}\"\ngreen = \"#00ff00\"\nyellow = \"#ffff00\"\n"),
+        )
+        .unwrap();
+    }
+
+    fn mock_dirs(root: &std::path::Path) -> ThemeDirs {
+        ThemeDirs {
+            active_omarchy: root.join("state/current"),
+            omarchy_builtin: root.join("usr/themes"),
+            omarchy_user: root.join("config/omarchy/themes"),
+            omog_user: root.join("config/omog/themes"),
+        }
+    }
+
+    #[test]
+    fn discovers_all_sources_with_user_override_and_four_color_swatches() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dirs = mock_dirs(tmp.path());
+        let active = dirs.active_omarchy.join("theme");
+        std::fs::create_dir_all(&active).unwrap();
+        std::fs::write(active.join("colors.toml"), "mode = \"light\"\nbackground = \"#ffffff\"\naccent = \"#3b6ea5\"\ngreen = \"#2e7d32\"\nyellow = \"#a16207\"\n").unwrap();
+        std::fs::write(dirs.active_omarchy.join("theme.name"), "slate-light\n").unwrap();
+        write_theme(&dirs.omarchy_builtin, "tokyo-night", "dark", "#1a1b26", "#7aa2f7");
+        write_theme(&dirs.omarchy_builtin, "gruvbox", "dark", "#282828", "#83a598");
+        write_theme(&dirs.omarchy_user, "gruvbox", "dark", "#111111", "#abcdef");
+        write_theme(&dirs.omarchy_user, "my-theme", "dark", "#101010", "#123456");
+        write_theme(&dirs.omog_user, "mine", "light", "#fafafa", "#654321");
+
+        let themes = discover_themes(&dirs);
+        let ids: Vec<&str> = themes.iter().map(|t| t.id.as_str()).collect();
+        assert_eq!(ids[0], "auto");
+        assert_eq!(themes[0].source, "active_omarchy");
+        assert_eq!(themes[0].follows.as_deref(), Some("slate-light"));
+        assert_eq!(themes[0].mode, "light");
+        assert_eq!(themes[0].swatch, ["#ffffff", "#3b6ea5", "#2e7d32", "#a16207"]);
+
+        let gruv = themes.iter().find(|t| t.id == "omarchy-gruvbox").unwrap();
+        assert_eq!(gruv.source, "omarchy_user", "user theme overrides built-in on name collision");
+        assert_eq!(gruv.swatch[0], "#111111");
+        assert_eq!(gruv.swatch[1], "#abcdef");
+        assert_eq!(themes.iter().filter(|t| t.id == "omarchy-gruvbox").count(), 1);
+
+        let tn = themes.iter().find(|t| t.id == "omarchy-tokyo-night").unwrap();
+        assert_eq!(tn.source, "omarchy_builtin");
+        assert_eq!(tn.name, "Tokyo Night");
+        assert_eq!(tn.swatch.len(), 4);
+
+        assert_eq!(themes.iter().find(|t| t.id == "omarchy-my-theme").unwrap().source, "omarchy_user");
+        assert_eq!(themes.iter().find(|t| t.id == "omog-mine").unwrap().source, "omog_user");
+        for id in ["dark", "light", "high-contrast"] {
+            let t = themes.iter().find(|t| t.id == id).unwrap();
+            assert_eq!(t.source, "builtin");
+            assert_eq!(t.mode, id);
+            assert_eq!(t.swatch.len(), 4);
+        }
+
+        // Resolution
+        let r = resolve_theme("auto", &dirs);
+        assert_eq!(r.palette.background, "#ffffff");
+        assert!(!r.fallback);
+        let r = resolve_theme("omarchy-gruvbox", &dirs);
+        assert_eq!(r.palette.background, "#111111");
+        let r = resolve_theme("omog-mine", &dirs);
+        assert_eq!(r.palette.accent, "#654321");
+        let r = resolve_theme("high-contrast", &dirs);
+        assert_eq!(r.palette.background, "#000000");
+        assert!(is_known_theme("omarchy-tokyo-night", &dirs));
+        assert!(!is_known_theme("nope", &dirs));
+    }
+
+    #[test]
+    fn non_omarchy_host_falls_back_to_builtin_presets() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dirs = mock_dirs(tmp.path());
+        let themes = discover_themes(&dirs);
+        let ids: Vec<&str> = themes.iter().map(|t| t.id.as_str()).collect();
+        assert_eq!(ids, vec!["auto", "dark", "light", "high-contrast"]);
+        assert!(themes[0].follows.is_none());
+        let r = resolve_theme("auto", &dirs);
+        assert!(r.fallback);
+        assert_eq!(r.palette.background, ThemePalette::dark().background);
+        assert_eq!(r.source, "builtin");
+        // Unknown selection also falls back safely.
+        assert!(resolve_theme("does-not-exist", &dirs).fallback);
     }
 }

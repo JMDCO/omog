@@ -3,6 +3,47 @@ use serde::{Deserialize, Serialize};
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 
+/// Every Vitals widget id accepted in `dashboard_vitals` (DESIGN-SPEC v2 section 7.6.2).
+pub const VITALS_WIDGETS: &[&str] = &[
+    "live_throughput",
+    "active_swarms",
+    "nvme_staging",
+    "archive_space",
+    "vetting_gate",
+    "gpu_vram",
+    "give_back_ratio",
+];
+
+/// Default Vitals strip: five boxes checked by default; GPU / VRAM and Give-Back Ratio are optional (off).
+pub fn default_dashboard_vitals() -> Vec<String> {
+    ["live_throughput", "active_swarms", "nvme_staging", "archive_space", "vetting_gate"]
+        .iter()
+        .map(|s| s.to_string())
+        .collect()
+}
+
+/// Normalizes a requested Vitals widget list: trims, lowercases, maps dashes to underscores,
+/// drops duplicates (keeping first occurrence). Returns an error naming any unknown widget.
+pub fn normalize_dashboard_vitals(list: &[String]) -> Result<Vec<String>> {
+    let mut out: Vec<String> = Vec::new();
+    for raw in list {
+        let id = raw.trim().to_ascii_lowercase().replace('-', "_");
+        if id.is_empty() {
+            continue;
+        }
+        if !VITALS_WIDGETS.contains(&id.as_str()) {
+            return Err(OmogError::InvalidConfig(format!(
+                "unknown dashboard vitals widget '{raw}'; expected one of {}",
+                VITALS_WIDGETS.join(", ")
+            )));
+        }
+        if !out.contains(&id) {
+            out.push(id);
+        }
+    }
+    Ok(out)
+}
+
 /// Exact confirmation phrase required to explicitly disable malicious-code vetting.
 pub const DISABLE_VETTING_PHRASE: &str = "DISABLE VETTING";
 
@@ -37,6 +78,16 @@ pub struct OmogConfig {
     pub give_back_disk_cap_gb: u64,
     pub give_back_rare_threshold: u32,
     pub setup_completed: bool,
+    /// Web UI theme selection. "auto" = Follow Active Omarchy Theme (default).
+    /// Other values are theme ids from GET /v1/themes (e.g. "omarchy-tokyo-night", "dark", "light", "high-contrast").
+    pub web_theme: String,
+    /// Policy & Access news. Strictly opt-in (OFF by default).
+    /// While OFF, policy feeds are never fetched (zero network calls) and policy items are never returned.
+    pub news_policy_enabled: bool,
+    /// Dashboard NEWS ticker visibility (Settings -> 02 Dashboard & Vitals). ON by default.
+    pub show_news_ticker: bool,
+    /// Enabled Dashboard Vitals widgets, in display order (Settings -> 02 Dashboard & Vitals).
+    pub dashboard_vitals: Vec<String>,
 }
 
 impl Default for OmogConfig {
@@ -67,6 +118,10 @@ impl Default for OmogConfig {
             give_back_disk_cap_gb: 500,
             give_back_rare_threshold: 5,
             setup_completed: false,
+            web_theme: "auto".to_string(),
+            news_policy_enabled: false,
+            show_news_ticker: true,
+            dashboard_vitals: default_dashboard_vitals(),
         }
     }
 }
@@ -153,6 +208,7 @@ impl OmogConfig {
             cfg = toml::from_str(&text)?;
         }
         cfg.apply_env_overrides();
+        cfg.normalize_v2_fields();
         cfg.validate()?;
         Ok(cfg)
     }
@@ -168,6 +224,17 @@ impl OmogConfig {
         let body = toml::to_string_pretty(self)?;
         std::fs::write(&file_path, body)?;
         Ok(file_path)
+    }
+
+    /// Fills v2 defaults for blank values loaded from older config files.
+    pub fn normalize_v2_fields(&mut self) {
+        if self.web_theme.trim().is_empty() {
+            self.web_theme = "auto".to_string();
+        }
+        self.web_theme = self.web_theme.trim().to_ascii_lowercase();
+        if let Ok(v) = normalize_dashboard_vitals(&self.dashboard_vitals) {
+            self.dashboard_vitals = v;
+        }
     }
 
     pub fn apply_env_overrides(&mut self) {
@@ -225,6 +292,7 @@ impl OmogConfig {
                 )));
             }
         }
+        normalize_dashboard_vitals(&self.dashboard_vitals)?;
         if !matches!(
             self.storage_layout.as_str(),
             "two_tier" | "single_drive" | "custom"
@@ -255,6 +323,32 @@ mod tests {
     fn accepts_loopback_and_tailscale() {
         let cfg = OmogConfig { bind_addrs: vec!["127.0.0.1:7879".into(), "100.92.177.57:7879".into()], ..Default::default() };
         assert!(cfg.validate().is_ok());
+    }
+
+    #[test]
+    fn v2_defaults_theme_auto_policy_off_ticker_on_and_five_vitals() {
+        let cfg = OmogConfig::default();
+        assert_eq!(cfg.web_theme, "auto");
+        assert!(!cfg.news_policy_enabled);
+        assert!(cfg.show_news_ticker);
+        assert_eq!(cfg.dashboard_vitals, default_dashboard_vitals());
+        assert_eq!(cfg.dashboard_vitals.len(), 5);
+    }
+
+    #[test]
+    fn old_config_without_v2_keys_loads_v2_defaults() {
+        let cfg: OmogConfig = toml::from_str("vetting_enabled = true\nsetup_completed = true\n").unwrap();
+        assert_eq!(cfg.web_theme, "auto");
+        assert!(!cfg.news_policy_enabled);
+        assert!(cfg.show_news_ticker);
+        assert_eq!(cfg.dashboard_vitals.len(), 5);
+    }
+
+    #[test]
+    fn vitals_normalization_dedupes_and_rejects_unknown() {
+        let v = normalize_dashboard_vitals(&["GPU-VRAM".into(), "live_throughput".into(), "gpu_vram".into()]).unwrap();
+        assert_eq!(v, vec!["gpu_vram".to_string(), "live_throughput".to_string()]);
+        assert!(normalize_dashboard_vitals(&["weather".into()]).is_err());
     }
 
     #[test]

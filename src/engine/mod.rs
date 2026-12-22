@@ -8,6 +8,18 @@ use std::path::PathBuf;
 
 pub type TorrentId = String;
 
+/// Request to start seeding a local Library path.
+#[derive(Debug, Clone)]
+pub struct SeedLocalRequest {
+    pub library_id: String,
+    pub path: PathBuf,
+    /// Generated .torrent bytes (already stamped when unvetted).
+    pub torrent_bytes: Vec<u8>,
+    pub unvetted: bool,
+    /// Outgoing client identity string, e.g. "Omog 0.2.0 (unvetted)".
+    pub client_name: String,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct TransferSnapshot {
     pub id: TorrentId,
@@ -29,4 +41,6 @@ pub trait TorrentEngine: Send + Sync {
     async fn remove(&self, id: &str, delete_files: bool) -> Result<()>;
     async fn status(&self, id: &str) -> Result<TransferSnapshot>;
     async fn list_transfers(&self) -> Result<Vec<TransferSnapshot>>;
+    /// Start seeding a local path from generated .torrent bytes.
+    async fn seed_local(&self, req: SeedLocalRequest) -> Result<TransferSnapshot>;
 }

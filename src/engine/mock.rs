@@ -1,4 +1,4 @@
-use crate::engine::{TorrentEngine, TransferSnapshot};
+use crate::engine::{SeedLocalRequest, TorrentEngine, TransferSnapshot};
 use crate::error::{OmogError, Result};
 use async_trait::async_trait;
 use std::collections::BTreeMap;
@@ -10,11 +10,17 @@ use uuid::Uuid;
 #[derive(Default)]
 pub struct MockEngine {
     inner: Mutex<BTreeMap<String, TransferSnapshot>>,
+    seeds: Mutex<Vec<SeedLocalRequest>>,
 }
 
 impl MockEngine {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// Seed requests received so far (test inspection).
+    pub fn seed_requests(&self) -> Vec<SeedLocalRequest> {
+        self.seeds.lock().unwrap().clone()
     }
 }
 
@@ -78,6 +84,29 @@ impl TorrentEngine for MockEngine {
 
     async fn list_transfers(&self) -> Result<Vec<TransferSnapshot>> {
         Ok(self.inner.lock().unwrap().values().cloned().collect())
+    }
+
+    async fn seed_local(&self, req: SeedLocalRequest) -> Result<TransferSnapshot> {
+        // Offline: records the request, never opens sockets or touches the network.
+        let id = format!("mock-seed-{}", &Uuid::new_v4().simple().to_string()[..8]);
+        let snap = TransferSnapshot {
+            id: id.clone(),
+            name: req
+                .path
+                .file_name()
+                .map(|n| n.to_string_lossy().to_string())
+                .unwrap_or_else(|| req.library_id.clone()),
+            state: "seeding".into(),
+            progress_bytes: 0,
+            total_bytes: 0,
+            uploaded_bytes: 0,
+            finished: true,
+            paused: false,
+            output_dir: req.path.clone(),
+        };
+        self.seeds.lock().unwrap().push(req);
+        self.inner.lock().unwrap().insert(id, snap.clone());
+        Ok(snap)
     }
 }
 

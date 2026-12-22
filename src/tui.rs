@@ -98,7 +98,7 @@ impl TuiState {
         let mut st = Self {
             zoomed_tab: None,
             scope_filter: "all".into(),
-            vetting_filter: "all".into(),
+            vetting_filter: crate::db::DEFAULT_VETTING_FILTER.into(),
             search_mode: false,
             search_query: String::new(),
             drops_total: 0,
@@ -1642,6 +1642,9 @@ mod tests {
     fn filter_change_resets_selection_and_offset_cleanly() {
         let db = seeded_db(N);
         let mut st = loaded(&db);
+        // v2 default vetting filter is V (vetted); start from A (all) for this scenario.
+        st.vetting_filter = "all".into();
+        st.refresh(&db).unwrap();
         let mut term = small_terminal();
         st.zoomed_tab = Some(0);
         st.move_end(&db).unwrap();

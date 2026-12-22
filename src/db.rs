@@ -247,6 +247,23 @@ fn classify_search_match(
     }
 }
 
+/// Default vetting list filter (DESIGN-SPEC v2 section6): V = vetted.
+pub const DEFAULT_VETTING_FILTER: &str = "vetted";
+
+/// Normalizes a vetting filter from API query strings / CLI flags.
+/// Missing or empty => "vetted" (V, the v2 default). Accepts A/all, V/vetted, NV/unvetted
+/// (case-insensitive). Unknown values fall back to the default.
+pub fn normalize_vetting_filter(raw: Option<&str>) -> &'static str {
+    match raw.map(|s| s.trim().to_ascii_lowercase()).as_deref() {
+        None | Some("") => DEFAULT_VETTING_FILTER,
+        Some("all") | Some("a") | Some("*") => "all",
+        Some("vetted") | Some("v") => "vetted",
+        Some("unvetted") | Some("nv") | Some("not_vetted") | Some("not-vetted") => "unvetted",
+        Some("quarantined") => "quarantined",
+        Some(_) => DEFAULT_VETTING_FILTER,
+    }
+}
+
 impl Database {
     pub fn open(path: &Path) -> Result<Self> {
         if let Some(parent) = path.parent() {
@@ -389,6 +406,27 @@ impl Database {
                 quarantined_at TEXT NOT NULL
             );
 
+
+            CREATE TABLE IF NOT EXISTS news_items (
+                id TEXT PRIMARY KEY,
+                kind TEXT NOT NULL CHECK (kind IN ('models', 'tools', 'datasets', 'policy')),
+                source TEXT NOT NULL,
+                title TEXT NOT NULL,
+                url TEXT NOT NULL DEFAULT '',
+                summary TEXT NOT NULL DEFAULT '',
+                published_ts TEXT NOT NULL,
+                is_breaking INTEGER NOT NULL DEFAULT 0,
+                read_at TEXT,
+                fetched_ts TEXT NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS idx_news_items_kind_published ON news_items(kind, published_ts);
+
+            CREATE TABLE IF NOT EXISTS news_feed_cache (
+                feed_id TEXT PRIMARY KEY,
+                etag TEXT,
+                last_modified TEXT,
+                fetched_ts TEXT NOT NULL
+            );
             CREATE INDEX IF NOT EXISTS idx_variants_infohash_v1 ON variants(infohash_v1);
             CREATE INDEX IF NOT EXISTS idx_variants_infohash_v2 ON variants(infohash_v2);
             "#,
@@ -420,6 +458,8 @@ impl Database {
         ensure_column(&conn, "agent_queue", "terms_accepted_at", "TEXT");
         ensure_column(&conn, "library_entries", "item_type", "TEXT NOT NULL DEFAULT 'model'");
         ensure_column(&conn, "library_entries", "vetting_status", "TEXT NOT NULL DEFAULT 'vetted'");
+        ensure_column(&conn, "library_entries", "seed_engine_id", "TEXT");
+        ensure_column(&conn, "library_entries", "seed_fingerprint", "TEXT");
 
         // Default Give-Back seed rule is strictly OFF (opt-in) by default!
         conn.execute(
@@ -1393,6 +1433,243 @@ impl Database {
             out.push(r?);
         }
         Ok(out)
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct NewsItem {
+    pub id: String,
+    /// "models" | "tools" | "datasets" | "policy"
+    pub kind: String,
+    pub source: String,
+    pub title: String,
+    pub url: String,
+    pub summary: String,
+    pub published_ts: String,
+    pub is_breaking: bool,
+    pub read_at: Option<String>,
+    pub fetched_ts: String,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct NewsQuery {
+    pub q: Option<String>,
+    /// Allowed kinds (already policy-filtered by the caller).
+    pub kinds: Vec<String>,
+    pub limit: usize,
+    pub breaking_only: bool,
+}
+
+impl Database {
+    pub fn upsert_news_item(&self, item: &NewsItem) -> Result<()> {
+        let conn = self.conn.lock().expect("db lock poisoned");
+        conn.execute(
+            r#"
+            INSERT INTO news_items (id, kind, source, title, url, summary, published_ts, is_breaking, read_at, fetched_ts)
+            VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
+            ON CONFLICT(id) DO UPDATE SET
+                kind = excluded.kind,
+                source = excluded.source,
+                title = excluded.title,
+                url = excluded.url,
+                summary = excluded.summary,
+                published_ts = excluded.published_ts,
+                is_breaking = excluded.is_breaking,
+                fetched_ts = excluded.fetched_ts
+            "#,
+            params![
+                item.id,
+                item.kind,
+                item.source,
+                item.title,
+                item.url,
+                item.summary,
+                item.published_ts,
+                item.is_breaking as i32,
+                item.read_at,
+                item.fetched_ts,
+            ],
+        )?;
+        Ok(())
+    }
+
+    fn news_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<NewsItem> {
+        Ok(NewsItem {
+            id: r.get(0)?,
+            kind: r.get(1)?,
+            source: r.get(2)?,
+            title: r.get(3)?,
+            url: r.get(4)?,
+            summary: r.get(5)?,
+            published_ts: r.get(6)?,
+            is_breaking: r.get::<_, i32>(7)? != 0,
+            read_at: r.get(8)?,
+            fetched_ts: r.get(9)?,
+        })
+    }
+
+    pub fn list_news(&self, query: &NewsQuery) -> Result<Vec<NewsItem>> {
+        if query.kinds.is_empty() {
+            return Ok(Vec::new());
+        }
+        let conn = self.conn.lock().expect("db lock poisoned");
+        let placeholders = vec!["?"; query.kinds.len()].join(", ");
+        let mut sql = format!(
+            "SELECT id, kind, source, title, url, summary, published_ts, is_breaking, read_at, fetched_ts
+             FROM news_items WHERE kind IN ({placeholders})"
+        );
+        let mut binds: Vec<String> = query.kinds.clone();
+        if let Some(q) = query.q.as_deref().map(str::trim).filter(|q| !q.is_empty()) {
+            sql.push_str(" AND (title LIKE ? ESCAPE '\\' OR summary LIKE ? ESCAPE '\\' OR source LIKE ? ESCAPE '\\')");
+            let esc = q.replace('\\', "\\\\").replace('%', "\\%").replace('_', "\\_");
+            let pat = format!("%{esc}%");
+            binds.push(pat.clone());
+            binds.push(pat.clone());
+            binds.push(pat);
+        }
+        if query.breaking_only {
+            sql.push_str(" AND is_breaking = 1");
+        }
+        sql.push_str(" ORDER BY published_ts DESC, fetched_ts DESC LIMIT ?");
+        let limit = if query.limit == 0 { 100 } else { query.limit.min(500) };
+        let mut stmt = conn.prepare(&sql)?;
+        let mut params_vec: Vec<rusqlite::types::Value> = binds
+            .into_iter()
+            .map(rusqlite::types::Value::Text)
+            .collect();
+        params_vec.push(rusqlite::types::Value::Integer(limit as i64));
+        let rows = stmt.query_map(rusqlite::params_from_iter(params_vec.iter()), Self::news_row)?;
+        let mut out = Vec::new();
+        for r in rows {
+            out.push(r?);
+        }
+        Ok(out)
+    }
+
+    /// Top N ticker items: breaking first, then most recent, restricted to allowed kinds.
+    pub fn news_ticker(&self, kinds: &[String], limit: usize) -> Result<Vec<NewsItem>> {
+        if kinds.is_empty() {
+            return Ok(Vec::new());
+        }
+        let conn = self.conn.lock().expect("db lock poisoned");
+        let placeholders = vec!["?"; kinds.len()].join(", ");
+        let sql = format!(
+            "SELECT id, kind, source, title, url, summary, published_ts, is_breaking, read_at, fetched_ts
+             FROM news_items WHERE kind IN ({placeholders})
+             ORDER BY is_breaking DESC, published_ts DESC LIMIT ?1"
+        );
+        // LIMIT uses ?1; kind placeholders follow.
+        let sql = sql.replace(
+            &format!("kind IN ({placeholders})"),
+            &format!(
+                "kind IN ({})",
+                (0..kinds.len()).map(|i| format!("?{}", i + 2)).collect::<Vec<_>>().join(", ")
+            ),
+        );
+        let mut stmt = conn.prepare(&sql)?;
+        let mut params_vec: Vec<rusqlite::types::Value> = vec![rusqlite::types::Value::Integer(limit as i64)];
+        params_vec.extend(kinds.iter().map(|k| rusqlite::types::Value::Text(k.clone())));
+        let rows = stmt.query_map(rusqlite::params_from_iter(params_vec.iter()), Self::news_row)?;
+        let mut out = Vec::new();
+        for r in rows {
+            out.push(r?);
+        }
+        Ok(out)
+    }
+
+    pub fn get_news_item(&self, id: &str) -> Result<NewsItem> {
+        let conn = self.conn.lock().expect("db lock poisoned");
+        conn.query_row(
+            "SELECT id, kind, source, title, url, summary, published_ts, is_breaking, read_at, fetched_ts FROM news_items WHERE id = ?1",
+            params![id],
+            Self::news_row,
+        )
+        .optional()?
+        .ok_or_else(|| OmogError::NotFound(format!("news item '{id}'")))
+    }
+
+    /// Marks a news item read (idempotent: keeps the first read_at).
+    pub fn mark_news_read(&self, id: &str) -> Result<NewsItem> {
+        {
+            let conn = self.conn.lock().expect("db lock poisoned");
+            let n = conn.execute(
+                "UPDATE news_items SET read_at = COALESCE(read_at, ?2) WHERE id = ?1",
+                params![id, Utc::now().to_rfc3339()],
+            )?;
+            if n == 0 {
+                return Err(OmogError::NotFound(format!("news item '{id}'")));
+            }
+        }
+        self.get_news_item(id)
+    }
+
+    pub fn get_news_feed_cache(&self, feed_id: &str) -> Result<Option<(Option<String>, Option<String>)>> {
+        let conn = self.conn.lock().expect("db lock poisoned");
+        let row = conn
+            .query_row(
+                "SELECT etag, last_modified FROM news_feed_cache WHERE feed_id = ?1",
+                params![feed_id],
+                |r| Ok((r.get::<_, Option<String>>(0)?, r.get::<_, Option<String>>(1)?)),
+            )
+            .optional()?;
+        Ok(row)
+    }
+
+    pub fn set_news_feed_cache(&self, feed_id: &str, etag: Option<&str>, last_modified: Option<&str>) -> Result<()> {
+        let conn = self.conn.lock().expect("db lock poisoned");
+        conn.execute(
+            "INSERT INTO news_feed_cache (feed_id, etag, last_modified, fetched_ts) VALUES (?1, ?2, ?3, ?4)
+             ON CONFLICT(feed_id) DO UPDATE SET etag = excluded.etag, last_modified = excluded.last_modified, fetched_ts = excluded.fetched_ts",
+            params![feed_id, etag, last_modified, Utc::now().to_rfc3339()],
+        )?;
+        Ok(())
+    }
+}
+
+impl Database {
+    pub fn get_library_entry(&self, id: &str) -> Result<LibraryEntry> {
+        self.list_library_filtered(None, Some("all"))?
+            .into_iter()
+            .find(|e| e.id == id)
+            .ok_or_else(|| OmogError::NotFound(format!("library item '{id}'")))
+    }
+
+    pub fn set_library_vetting(&self, id: &str, vetting_status: &str, seeding_active: bool) -> Result<()> {
+        let conn = self.conn.lock().expect("db lock poisoned");
+        let n = conn.execute(
+            "UPDATE library_entries SET vetting_status = ?2, seeding_active = ?3 WHERE id = ?1",
+            params![id, vetting_status, seeding_active as i32],
+        )?;
+        if n == 0 {
+            return Err(OmogError::NotFound(format!("library item '{id}'")));
+        }
+        Ok(())
+    }
+
+    /// engine_id: Some(id) sets it, None clears it. fingerprint: Some(fp) stores it, None keeps the stored value.
+    pub fn set_library_seed_state(&self, id: &str, engine_id: Option<&str>, fingerprint: Option<&str>) -> Result<()> {
+        let conn = self.conn.lock().expect("db lock poisoned");
+        conn.execute(
+            "UPDATE library_entries SET seed_engine_id = ?2, seed_fingerprint = COALESCE(?3, seed_fingerprint) WHERE id = ?1",
+            params![id, engine_id, fingerprint],
+        )?;
+        Ok(())
+    }
+
+    pub fn get_library_seed_engine_id(&self, id: &str) -> Result<Option<String>> {
+        let conn = self.conn.lock().expect("db lock poisoned");
+        let v = conn
+            .query_row("SELECT seed_engine_id FROM library_entries WHERE id = ?1", params![id], |r| r.get::<_, Option<String>>(0))
+            .optional()?;
+        Ok(v.flatten())
+    }
+
+    pub fn get_library_seed_fingerprint(&self, id: &str) -> Result<Option<String>> {
+        let conn = self.conn.lock().expect("db lock poisoned");
+        let v = conn
+            .query_row("SELECT seed_fingerprint FROM library_entries WHERE id = ?1", params![id], |r| r.get::<_, Option<String>>(0))
+            .optional()?;
+        Ok(v.flatten())
     }
 }
 

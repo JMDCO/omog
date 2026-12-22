@@ -1,0 +1,1149 @@
+{
+  "schema_version": "omog_datasets_starter_v2",
+  "generated_by": "Mimir · Master Researcher",
+  "target": "Omog Dec 25, 2026 beta, aligned to DaVinci Omog v2.0 Design Pack",
+  "verified_live": "Mon Dec 21, 2026 evening CT",
+  "scope": "Research only. Only HF API JSON, datasets-server JSON, README text, and hub catalog metadata (NostrFace stats JSON, OpenFace catalog snapshot JSONL, Academic Torrents database.xml) were fetched. No dataset files downloaded.",
+  "sources": [
+    "https://huggingface.co/api/datasets/<id>",
+    "https://huggingface.co/api/datasets/<id>/tree/main?recursive=true (paginated)",
+    "https://datasets-server.huggingface.co/size?dataset=<id>",
+    "https://nostrface.co/api/stats.json",
+    "https://openface.co/api/v1/snapshot/catalog.jsonl",
+    "https://academictorrents.com/database.xml"
+  ],
+  "category_field_note": "DESIGN-SPEC v2.0 defines dataset as an item_type but does not enumerate dataset subcategory ids. The 'category' values below are Mimir's proposed ids from the beta brief (pretraining-web, instruction-chat, preference-rlhf, reasoning-math, code, multimodal-vision, audio-speech, eval-benchmark); Daedalus/DaVinci can rename them.",
+  "subcategory_counts": {
+    "pretraining-web": 2,
+    "instruction-chat": 4,
+    "preference-rlhf": 1,
+    "reasoning-math": 2,
+    "code": 2,
+    "multimodal-vision": 1,
+    "audio-speech": 1,
+    "eval-benchmark": 2
+  },
+  "count": 15,
+  "all_ungated": true,
+  "datasets": [
+    {
+      "item_type": "dataset",
+      "top_level_category": "Datasets",
+      "slug": "fineweb-edu",
+      "repo_id": "HuggingFaceFW/fineweb-edu",
+      "hf_url": "https://huggingface.co/datasets/HuggingFaceFW/fineweb-edu",
+      "hf_api": "https://huggingface.co/api/datasets/HuggingFaceFW/fineweb-edu",
+      "name": "fineweb-edu",
+      "summary": "FineWeb-Edu: educational-quality subset of FineWeb Common Crawl text.",
+      "category": "pretraining-web",
+      "revision": "87f09149ef4734204d70ed1d046ddc9ca3f2b8f9",
+      "last_modified_utc": "2025-07-11T20:16:53.000Z",
+      "gated": false,
+      "terms_gated": false,
+      "license_card": "odc-by",
+      "license_spdx": "ODC-By-1.0",
+      "license_note": "",
+      "modalities": [
+        "tabular",
+        "text"
+      ],
+      "formats": [
+        "parquet"
+      ],
+      "downloads": 727735,
+      "likes": 1543,
+      "repo_file_count": 3038,
+      "repo_size_bytes": 5835742481176,
+      "repo_size_gb": 5835.742,
+      "rows_datasets_server": 3496736741,
+      "torrents": [
+        {
+          "infohash_v1": "5c8213019453fc2c8b17b4578f811fbe461d0300",
+          "magnet": "magnet:?xt=urn:btmh:1220097a9984c872079459bea981e726318fe32280e4e17fe2f00799f7e6d3c3fde7&xt=urn:btih:5c8213019453fc2c8b17b4578f811fbe461d0300&dn=HuggingFaceFW--fineweb-edu--sample-100BT-p002-of-002%4087f09149ef47&tr=udp%3A%2F%2Ftracker.openface.co%3A6969%2Fannounce&tr=udp%3A%2F%2Ftracker.opentrackr.org%3A1337%2Fannounce&tr=udp%3A%2F%2Fopen.stealth.si%3A80%2Fannounce&tr=udp%3A%2F%2Ftracker.torrent.eu.org%3A451%2Fannounce&tr=udp%3A%2F%2Fexodus.desync.com%3A6969%2Fannounce&ws=https%3A%2F%2Fopenface.co%2Fws%2Fdataset%2FHuggingFaceFW%2Ffineweb-edu%2F87f09149ef4734204d70ed1d046ddc9ca3f2b8f9%2F&ws=https%3A%2F%2Fhuggingface.co%2Fdatasets%2FHuggingFaceFW%2Ffineweb-edu%2Fresolve%2F87f09149ef4734204d70ed1d046ddc9ca3f2b8f9%2F",
+          "magnet_source": "openface catalog snapshot magnet_uri",
+          "pack_name": "HuggingFaceFW--fineweb-edu--sample-100BT-p002-of-002@87f09149ef47",
+          "hubs": [
+            "nostrface",
+            "openface"
+          ],
+          "revision": "87f09149ef4734204d70ed1d046ddc9ca3f2b8f9",
+          "size_bytes": 36773558600,
+          "file_count": 24,
+          "seeders": {
+            "nostrface": 7,
+            "openface": 6
+          },
+          "openface_security_status": "safe",
+          "openface_verified_org": true,
+          "listing_urls": [
+            "https://nostrface.co/model/5c8213019453fc2c8b17b4578f811fbe461d0300",
+            "https://openface.co"
+          ]
+        },
+        {
+          "infohash_v1": "75fb682ecc608e8e58fbe05ecfd40d84df525358",
+          "magnet": "magnet:?xt=urn:btmh:122052d2d869b6274d798a40e9d2c32a650cec1e8b659f92c9b8ef07876a963af2c7&xt=urn:btih:75fb682ecc608e8e58fbe05ecfd40d84df525358&dn=HuggingFaceFW--fineweb-edu--sample-10BT%4087f09149ef47&tr=udp%3A%2F%2Ftracker.openface.co%3A6969%2Fannounce&tr=udp%3A%2F%2Ftracker.opentrackr.org%3A1337%2Fannounce&tr=udp%3A%2F%2Fopen.stealth.si%3A80%2Fannounce&tr=udp%3A%2F%2Ftracker.torrent.eu.org%3A451%2Fannounce&tr=udp%3A%2F%2Fexodus.desync.com%3A6969%2Fannounce&ws=https%3A%2F%2Fopenface.co%2Fws%2Fdataset%2FHuggingFaceFW%2Ffineweb-edu%2F87f09149ef4734204d70ed1d046ddc9ca3f2b8f9%2F&ws=https%3A%2F%2Fhuggingface.co%2Fdatasets%2FHuggingFaceFW%2Ffineweb-edu%2Fresolve%2F87f09149ef4734204d70ed1d046ddc9ca3f2b8f9%2F",
+          "magnet_source": "openface catalog snapshot magnet_uri",
+          "pack_name": "HuggingFaceFW--fineweb-edu--sample-10BT@87f09149ef47",
+          "hubs": [
+            "nostrface",
+            "openface"
+          ],
+          "revision": "87f09149ef4734204d70ed1d046ddc9ca3f2b8f9",
+          "size_bytes": 28518193415,
+          "file_count": 14,
+          "seeders": {
+            "nostrface": 4,
+            "openface": 4
+          },
+          "openface_security_status": "safe",
+          "openface_verified_org": true,
+          "listing_urls": [
+            "https://nostrface.co/model/75fb682ecc608e8e58fbe05ecfd40d84df525358",
+            "https://openface.co"
+          ]
+        },
+        {
+          "infohash_v1": "e7f0ac1ea9e8e26f4758af76a27f8d1167dc911f",
+          "magnet": "magnet:?xt=urn:btmh:12206080aa65352e527c56050a9a6819032020a61dc01e5b7cc1ebad64f629c54e4c&xt=urn:btih:e7f0ac1ea9e8e26f4758af76a27f8d1167dc911f&dn=HuggingFaceFW--fineweb-edu--sample-100BT-p001-of-002%4087f09149ef47&tr=udp%3A%2F%2Ftracker.openface.co%3A6969%2Fannounce&tr=udp%3A%2F%2Ftracker.opentrackr.org%3A1337%2Fannounce&tr=udp%3A%2F%2Fopen.stealth.si%3A80%2Fannounce&tr=udp%3A%2F%2Ftracker.torrent.eu.org%3A451%2Fannounce&tr=udp%3A%2F%2Fexodus.desync.com%3A6969%2Fannounce&ws=https%3A%2F%2Fopenface.co%2Fws%2Fdataset%2FHuggingFaceFW%2Ffineweb-edu%2F87f09149ef4734204d70ed1d046ddc9ca3f2b8f9%2F&ws=https%3A%2F%2Fhuggingface.co%2Fdatasets%2FHuggingFaceFW%2Ffineweb-edu%2Fresolve%2F87f09149ef4734204d70ed1d046ddc9ca3f2b8f9%2F",
+          "magnet_source": "openface catalog snapshot magnet_uri",
+          "pack_name": "HuggingFaceFW--fineweb-edu--sample-100BT-p001-of-002@87f09149ef47",
+          "hubs": [
+            "nostrface",
+            "openface"
+          ],
+          "revision": "87f09149ef4734204d70ed1d046ddc9ca3f2b8f9",
+          "size_bytes": 249620964004,
+          "file_count": 116,
+          "seeders": {
+            "nostrface": 5,
+            "openface": 7
+          },
+          "openface_security_status": "safe",
+          "openface_verified_org": true,
+          "listing_urls": [
+            "https://nostrface.co/model/e7f0ac1ea9e8e26f4758af76a27f8d1167dc911f",
+            "https://openface.co"
+          ]
+        }
+      ],
+      "full_repo_torrent_available": false,
+      "academic_torrents": {
+        "checked": "https://academictorrents.com/database.xml (full listing, 3,709 items, fetched Dec 21, 2026)",
+        "found": false
+      },
+      "seeding_strategy": "existing-magnet",
+      "seeding_note": "Existing magnets cover subsets only; for the full dataset use hf-mirror-to-v1-torrent (5.84 TB, likely too large for the beta; consider the sample packs).",
+      "notes": "Listed torrents are SUBSETS only (sample-10BT, sample-100BT part 1/2 and 2/2); the full repo is ~5.84 TB. Full copy would need hf-mirror-to-v1-torrent.",
+      "verified_live": "Mon Dec 21, 2026 evening CT"
+    },
+    {
+      "item_type": "dataset",
+      "top_level_category": "Datasets",
+      "slug": "smollm-corpus",
+      "repo_id": "HuggingFaceTB/smollm-corpus",
+      "hf_url": "https://huggingface.co/datasets/HuggingFaceTB/smollm-corpus",
+      "hf_api": "https://huggingface.co/api/datasets/HuggingFaceTB/smollm-corpus",
+      "name": "smollm-corpus",
+      "summary": "SmolLM corpus (Cosmopedia v2, FineWeb-Edu dedup, Python-Edu).",
+      "category": "pretraining-web",
+      "revision": "3ba9d605774198c5868892d7a8deda78031a781f",
+      "last_modified_utc": "2024-09-06T07:04:57.000Z",
+      "gated": false,
+      "terms_gated": false,
+      "license_card": "odc-by",
+      "license_spdx": "ODC-By-1.0",
+      "license_note": "",
+      "modalities": [
+        "tabular",
+        "text"
+      ],
+      "formats": [
+        "parquet"
+      ],
+      "downloads": 152069,
+      "likes": 555,
+      "repo_file_count": 342,
+      "repo_size_bytes": 673074329964,
+      "repo_size_gb": 673.074,
+      "rows_datasets_server": 236980453,
+      "torrents": [
+        {
+          "infohash_v1": "9018396581be2776e19c2a718cd31fd849bd7d0c",
+          "magnet": "magnet:?xt=urn:btmh:12203518c64d4ccfcbb22c6061a7eeb25d475acc7306fbe4bb2589f6eddc94e90c93&xt=urn:btih:9018396581be2776e19c2a718cd31fd849bd7d0c&dn=HuggingFaceTB--smollm-corpus%403ba9d6057741&tr=udp%3A%2F%2Ftracker.openface.co%3A6969%2Fannounce&tr=udp%3A%2F%2Ftracker.opentrackr.org%3A1337%2Fannounce&tr=udp%3A%2F%2Fopen.stealth.si%3A80%2Fannounce&tr=udp%3A%2F%2Ftracker.torrent.eu.org%3A451%2Fannounce&tr=udp%3A%2F%2Fexodus.desync.com%3A6969%2Fannounce&ws=https%3A%2F%2Fopenface.co%2Fws%2Fdataset%2FHuggingFaceTB%2Fsmollm-corpus%2F3ba9d605774198c5868892d7a8deda78031a781f%2F&ws=https%3A%2F%2Fhuggingface.co%2Fdatasets%2FHuggingFaceTB%2Fsmollm-corpus%2Fresolve%2F3ba9d605774198c5868892d7a8deda78031a781f%2F",
+          "magnet_source": "openface catalog snapshot magnet_uri",
+          "pack_name": "HuggingFaceTB--smollm-corpus@3ba9d6057741",
+          "hubs": [
+            "nostrface",
+            "openface"
+          ],
+          "revision": "3ba9d605774198c5868892d7a8deda78031a781f",
+          "size_bytes": 673074329964,
+          "file_count": 342,
+          "seeders": {
+            "nostrface": 0,
+            "openface": 0
+          },
+          "openface_security_status": "safe",
+          "openface_verified_org": true,
+          "listing_urls": [
+            "https://nostrface.co/model/9018396581be2776e19c2a718cd31fd849bd7d0c",
+            "https://openface.co"
+          ]
+        },
+        {
+          "infohash_v1": "dd772784056cfd92deeb4f30489a7b8d6702cfe8",
+          "magnet": "magnet:?xt=urn:btmh:12205e79e828274b8e2af22ce6c42044b150de01e1a4b24e3125d3dc212fc865a140&xt=urn:btih:dd772784056cfd92deeb4f30489a7b8d6702cfe8&dn=HuggingFaceTB--smollm-corpus--cosmopedia-v2%403ba9d6057741&tr=udp%3A%2F%2Ftracker.openface.co%3A6969%2Fannounce&tr=udp%3A%2F%2Ftracker.opentrackr.org%3A1337%2Fannounce&tr=udp%3A%2F%2Fopen.stealth.si%3A80%2Fannounce&tr=udp%3A%2F%2Ftracker.torrent.eu.org%3A451%2Fannounce&tr=udp%3A%2F%2Fexodus.desync.com%3A6969%2Fannounce&ws=https%3A%2F%2Fopenface.co%2Fws%2Fdataset%2FHuggingFaceTB%2Fsmollm-corpus%2F3ba9d605774198c5868892d7a8deda78031a781f%2F&ws=https%3A%2F%2Fhuggingface.co%2Fdatasets%2FHuggingFaceTB%2Fsmollm-corpus%2Fresolve%2F3ba9d605774198c5868892d7a8deda78031a781f%2F",
+          "magnet_source": "openface catalog snapshot magnet_uri",
+          "pack_name": "HuggingFaceTB--smollm-corpus--cosmopedia-v2@3ba9d6057741",
+          "hubs": [
+            "nostrface",
+            "openface"
+          ],
+          "revision": "3ba9d605774198c5868892d7a8deda78031a781f",
+          "size_bytes": 122361137711,
+          "file_count": 104,
+          "seeders": {
+            "nostrface": 0,
+            "openface": 0
+          },
+          "openface_security_status": "safe",
+          "openface_verified_org": true,
+          "listing_urls": [
+            "https://nostrface.co/model/dd772784056cfd92deeb4f30489a7b8d6702cfe8",
+            "https://openface.co"
+          ]
+        }
+      ],
+      "full_repo_torrent_available": true,
+      "academic_torrents": {
+        "checked": "https://academictorrents.com/database.xml (full listing, 3,709 items, fetched Dec 21, 2026)",
+        "found": false
+      },
+      "seeding_strategy": "existing-magnet",
+      "seeding_note": "Use the listed hub magnet(s); verify files against HF LFS SHA-256 after download.",
+      "notes": "Two packs: full repo (342 files, 673 GB) and cosmopedia-v2 subset (104 files, 122 GB). Both 0 seeders at check (endangered).",
+      "verified_live": "Mon Dec 21, 2026 evening CT"
+    },
+    {
+      "item_type": "dataset",
+      "top_level_category": "Datasets",
+      "slug": "openhermes-2.5",
+      "repo_id": "teknium/OpenHermes-2.5",
+      "hf_url": "https://huggingface.co/datasets/teknium/OpenHermes-2.5",
+      "hf_api": "https://huggingface.co/api/datasets/teknium/OpenHermes-2.5",
+      "name": "OpenHermes-2.5",
+      "summary": "OpenHermes 2.5 instruction/chat compilation (~1M samples).",
+      "category": "instruction-chat",
+      "revision": "b82037821055c377bed0d495e72e46de3bc72e84",
+      "last_modified_utc": "2024-04-15T08:18:12.000Z",
+      "gated": false,
+      "terms_gated": false,
+      "license_card": null,
+      "license_spdx": null,
+      "license_note": "No license stated on the HF card.",
+      "modalities": [
+        "text"
+      ],
+      "formats": [
+        "json"
+      ],
+      "downloads": 28378,
+      "likes": 901,
+      "repo_file_count": 3,
+      "repo_size_bytes": 1936283760,
+      "repo_size_gb": 1.936,
+      "rows_datasets_server": 1001551,
+      "torrents": [
+        {
+          "infohash_v1": "8b2482262247f859aae1524bbcb49047f4589e9f",
+          "magnet": "magnet:?xt=urn:btmh:1220a57232319724a5aa9b923dcc82341ddf0113d1bd111c6d56c4f31a75e0199bce&xt=urn:btih:8b2482262247f859aae1524bbcb49047f4589e9f&dn=teknium--OpenHermes-2.5%40b82037821055&tr=udp%3A%2F%2Ftracker.openface.co%3A6969%2Fannounce&tr=udp%3A%2F%2Ftracker.opentrackr.org%3A1337%2Fannounce&tr=udp%3A%2F%2Fopen.stealth.si%3A80%2Fannounce&tr=udp%3A%2F%2Ftracker.torrent.eu.org%3A451%2Fannounce&tr=udp%3A%2F%2Fexodus.desync.com%3A6969%2Fannounce&ws=https%3A%2F%2Fopenface.co%2Fws%2Fdataset%2Fteknium%2FOpenHermes-2.5%2Fb82037821055c377bed0d495e72e46de3bc72e84%2F&ws=https%3A%2F%2Fhuggingface.co%2Fdatasets%2Fteknium%2FOpenHermes-2.5%2Fresolve%2Fb82037821055c377bed0d495e72e46de3bc72e84%2F",
+          "magnet_source": "openface catalog snapshot magnet_uri",
+          "pack_name": "teknium--OpenHermes-2.5@b82037821055",
+          "hubs": [
+            "nostrface",
+            "openface"
+          ],
+          "revision": "b82037821055c377bed0d495e72e46de3bc72e84",
+          "size_bytes": 1936283760,
+          "file_count": 3,
+          "seeders": {
+            "nostrface": 0,
+            "openface": 0
+          },
+          "openface_security_status": "safe",
+          "openface_verified_org": false,
+          "listing_urls": [
+            "https://nostrface.co/model/8b2482262247f859aae1524bbcb49047f4589e9f",
+            "https://openface.co"
+          ]
+        }
+      ],
+      "full_repo_torrent_available": true,
+      "academic_torrents": {
+        "checked": "https://academictorrents.com/database.xml (full listing, 3,709 items, fetched Dec 21, 2026)",
+        "found": false
+      },
+      "seeding_strategy": "existing-magnet",
+      "seeding_note": "Use the listed hub magnet(s); verify files against HF LFS SHA-256 after download.",
+      "notes": "No license stated on the HF card.",
+      "verified_live": "Mon Dec 21, 2026 evening CT"
+    },
+    {
+      "item_type": "dataset",
+      "top_level_category": "Datasets",
+      "slug": "tulu-3-sft-mixture",
+      "repo_id": "allenai/tulu-3-sft-mixture",
+      "hf_url": "https://huggingface.co/datasets/allenai/tulu-3-sft-mixture",
+      "hf_api": "https://huggingface.co/api/datasets/allenai/tulu-3-sft-mixture",
+      "name": "tulu-3-sft-mixture",
+      "summary": "Tulu 3 supervised fine-tuning mixture.",
+      "category": "instruction-chat",
+      "revision": "b14afda60f1bbebe55d5d2fa1e4df5042f97f8be",
+      "last_modified_utc": "2024-12-02T19:48:33.000Z",
+      "gated": false,
+      "terms_gated": false,
+      "license_card": "odc-by",
+      "license_spdx": "ODC-By-1.0",
+      "license_note": "",
+      "modalities": [
+        "text"
+      ],
+      "formats": [
+        "parquet"
+      ],
+      "downloads": 70634,
+      "likes": 282,
+      "repo_file_count": 8,
+      "repo_size_bytes": 1412964994,
+      "repo_size_gb": 1.413,
+      "rows_datasets_server": 939343,
+      "torrents": [
+        {
+          "infohash_v1": "4faed67286a71261ac0503886d84b5b514e5828b",
+          "magnet": "magnet:?xt=urn:btmh:122098d86804af3a336af100ba1442d051aa8239185b6e87bbf9240b0c11f44a6281&xt=urn:btih:4faed67286a71261ac0503886d84b5b514e5828b&dn=allenai--tulu-3-sft-mixture%40b14afda60f1b&tr=udp%3A%2F%2Ftracker.opentrackr.org%3A1337%2Fannounce&tr=udp%3A%2F%2Fopen.stealth.si%3A80%2Fannounce&tr=udp%3A%2F%2Ftracker.torrent.eu.org%3A451%2Fannounce&tr=udp%3A%2F%2Fexodus.desync.com%3A6969%2Fannounce&ws=https%3A%2F%2Fopenface.co%2Fws%2Fdataset%2Fallenai%2Ftulu-3-sft-mixture%2Fb14afda60f1bbebe55d5d2fa1e4df5042f97f8be%2F&ws=https%3A%2F%2Fhuggingface.co%2Fdatasets%2Fallenai%2Ftulu-3-sft-mixture%2Fresolve%2Fb14afda60f1bbebe55d5d2fa1e4df5042f97f8be%2F",
+          "magnet_source": "openface catalog snapshot magnet_uri",
+          "pack_name": "allenai--tulu-3-sft-mixture@b14afda60f1b",
+          "hubs": [
+            "nostrface",
+            "openface"
+          ],
+          "revision": "b14afda60f1bbebe55d5d2fa1e4df5042f97f8be",
+          "size_bytes": 1412964994,
+          "file_count": 8,
+          "seeders": {
+            "nostrface": 4,
+            "openface": 4
+          },
+          "openface_security_status": "safe",
+          "openface_verified_org": true,
+          "listing_urls": [
+            "https://nostrface.co/model/4faed67286a71261ac0503886d84b5b514e5828b",
+            "https://openface.co"
+          ]
+        }
+      ],
+      "full_repo_torrent_available": true,
+      "academic_torrents": {
+        "checked": "https://academictorrents.com/database.xml (full listing, 3,709 items, fetched Dec 21, 2026)",
+        "found": false
+      },
+      "seeding_strategy": "existing-magnet",
+      "seeding_note": "Use the listed hub magnet(s); verify files against HF LFS SHA-256 after download.",
+      "notes": "",
+      "verified_live": "Mon Dec 21, 2026 evening CT"
+    },
+    {
+      "item_type": "dataset",
+      "top_level_category": "Datasets",
+      "slug": "ultrachat-200k",
+      "repo_id": "HuggingFaceH4/ultrachat_200k",
+      "hf_url": "https://huggingface.co/datasets/HuggingFaceH4/ultrachat_200k",
+      "hf_api": "https://huggingface.co/api/datasets/HuggingFaceH4/ultrachat_200k",
+      "name": "ultrachat_200k",
+      "summary": "UltraChat 200k multi-turn chat SFT set.",
+      "category": "instruction-chat",
+      "revision": "8049631c405ae6576f93f445c6b8166f76f5505a",
+      "last_modified_utc": "2024-10-16T11:52:27.000Z",
+      "gated": false,
+      "terms_gated": false,
+      "license_card": "mit",
+      "license_spdx": "MIT",
+      "license_note": "",
+      "modalities": [
+        "text"
+      ],
+      "formats": [
+        "parquet"
+      ],
+      "downloads": 138133,
+      "likes": 807,
+      "repo_file_count": 10,
+      "repo_size_bytes": 1624055929,
+      "repo_size_gb": 1.624,
+      "rows_datasets_server": 515311,
+      "torrents": [
+        {
+          "infohash_v1": "e61b345923f383dce35a0ee2e6a8d31c6c9e8c22",
+          "magnet": "magnet:?xt=urn:btmh:122037a615bfe23dea5a8ce53bff4e99fa40b7a395b40a5114d9f1aa534609fc6efa&xt=urn:btih:e61b345923f383dce35a0ee2e6a8d31c6c9e8c22&dn=HuggingFaceH4--ultrachat_200k%408049631c405a&tr=udp%3A%2F%2Ftracker.openface.co%3A6969%2Fannounce&tr=udp%3A%2F%2Ftracker.opentrackr.org%3A1337%2Fannounce&tr=udp%3A%2F%2Fopen.stealth.si%3A80%2Fannounce&tr=udp%3A%2F%2Ftracker.torrent.eu.org%3A451%2Fannounce&tr=udp%3A%2F%2Fexodus.desync.com%3A6969%2Fannounce&ws=https%3A%2F%2Fopenface.co%2Fws%2Fdataset%2FHuggingFaceH4%2Fultrachat_200k%2F8049631c405ae6576f93f445c6b8166f76f5505a%2F&ws=https%3A%2F%2Fhuggingface.co%2Fdatasets%2FHuggingFaceH4%2Fultrachat_200k%2Fresolve%2F8049631c405ae6576f93f445c6b8166f76f5505a%2F",
+          "magnet_source": "openface catalog snapshot magnet_uri",
+          "pack_name": "HuggingFaceH4--ultrachat_200k@8049631c405a",
+          "hubs": [
+            "nostrface",
+            "openface"
+          ],
+          "revision": "8049631c405ae6576f93f445c6b8166f76f5505a",
+          "size_bytes": 1624055929,
+          "file_count": 10,
+          "seeders": {
+            "nostrface": 0,
+            "openface": 0
+          },
+          "openface_security_status": "safe",
+          "openface_verified_org": true,
+          "listing_urls": [
+            "https://nostrface.co/model/e61b345923f383dce35a0ee2e6a8d31c6c9e8c22",
+            "https://openface.co"
+          ]
+        }
+      ],
+      "full_repo_torrent_available": true,
+      "academic_torrents": {
+        "checked": "https://academictorrents.com/database.xml (full listing, 3,709 items, fetched Dec 21, 2026)",
+        "found": false
+      },
+      "seeding_strategy": "existing-magnet",
+      "seeding_note": "Use the listed hub magnet(s); verify files against HF LFS SHA-256 after download.",
+      "notes": "",
+      "verified_live": "Mon Dec 21, 2026 evening CT"
+    },
+    {
+      "item_type": "dataset",
+      "top_level_category": "Datasets",
+      "slug": "sharegpt52k",
+      "repo_id": "RyokoAI/ShareGPT52K",
+      "hf_url": "https://huggingface.co/datasets/RyokoAI/ShareGPT52K",
+      "hf_api": "https://huggingface.co/api/datasets/RyokoAI/ShareGPT52K",
+      "name": "ShareGPT52K",
+      "summary": "ShareGPT52K conversations; the dataset shown as the sample card in the v2 mockup.",
+      "category": "instruction-chat",
+      "revision": "6f9b78cc1dd15dbb51d3c51ccc219c558962fd77",
+      "last_modified_utc": "2023-04-02T13:16:51.000Z",
+      "gated": false,
+      "terms_gated": false,
+      "license_card": "cc0-1.0",
+      "license_spdx": "CC0-1.0",
+      "license_note": "",
+      "modalities": [],
+      "formats": [],
+      "downloads": 1169,
+      "likes": 366,
+      "repo_file_count": 5,
+      "repo_size_bytes": 2861455106,
+      "repo_size_gb": 2.861,
+      "rows_datasets_server": null,
+      "torrents": [
+        {
+          "infohash_v1": "27922db788007872d14f665a15d01baa437a9c01",
+          "magnet": "magnet:?xt=urn:btih:27922db788007872d14f665a15d01baa437a9c01&xt=urn:btmh:12208b938d9f09da9e13a02a92f12eed9b181539e33114258df8128e29cfbdc9814a&dn=RyokoAI%2FShareGPT52K&tr=udp%3A%2F%2Ftracker.nostrface.co%3A6969%2Fannounce&tr=udp%3A%2F%2Ftracker.opentrackr.org%3A1337%2Fannounce&tr=udp%3A%2F%2Fopen.stealth.si%3A80%2Fannounce&tr=udp%3A%2F%2Ftracker.torrent.eu.org%3A451%2Fannounce",
+          "magnet_source": "nostrface detail page https://nostrface.co/model/27922db788007872d14f665a15d01baa437a9c01",
+          "pack_name": "RyokoAI/ShareGPT52K",
+          "hubs": [
+            "nostrface"
+          ],
+          "revision": "6f9b78cc1dd15dbb51d3c51ccc219c558962fd77",
+          "size_bytes": 2861452798,
+          "file_count": 4,
+          "seeders": {
+            "nostrface": 0,
+            "openface": null
+          },
+          "openface_security_status": null,
+          "openface_verified_org": null,
+          "listing_urls": [
+            "https://nostrface.co/model/27922db788007872d14f665a15d01baa437a9c01"
+          ]
+        }
+      ],
+      "full_repo_torrent_available": true,
+      "academic_torrents": {
+        "checked": "https://academictorrents.com/database.xml (full listing, 3,709 items, fetched Dec 21, 2026)",
+        "found": false
+      },
+      "seeding_strategy": "existing-magnet",
+      "seeding_note": "Use the listed hub magnet(s); verify files against HF LFS SHA-256 after download.",
+      "notes": "NostrFace only (not in OpenFace snapshot). 0 seeders at check. datasets-server reports 0 rows (viewer unavailable), so row count is not given.",
+      "verified_live": "Mon Dec 21, 2026 evening CT"
+    },
+    {
+      "item_type": "dataset",
+      "top_level_category": "Datasets",
+      "slug": "ultrafeedback-binarized",
+      "repo_id": "HuggingFaceH4/ultrafeedback_binarized",
+      "hf_url": "https://huggingface.co/datasets/HuggingFaceH4/ultrafeedback_binarized",
+      "hf_api": "https://huggingface.co/api/datasets/HuggingFaceH4/ultrafeedback_binarized",
+      "name": "ultrafeedback_binarized",
+      "summary": "UltraFeedback binarized preference pairs.",
+      "category": "preference-rlhf",
+      "revision": "3949bf5f8c17c394422ccfab0c31ea9c20bdeb85",
+      "last_modified_utc": "2024-10-16T11:49:06.000Z",
+      "gated": false,
+      "terms_gated": false,
+      "license_card": "mit",
+      "license_spdx": "MIT",
+      "license_note": "",
+      "modalities": [
+        "tabular",
+        "text"
+      ],
+      "formats": [
+        "parquet"
+      ],
+      "downloads": 26324,
+      "likes": 352,
+      "repo_file_count": 9,
+      "repo_size_bytes": 649980296,
+      "repo_size_gb": 0.65,
+      "rows_datasets_server": 187405,
+      "torrents": [
+        {
+          "infohash_v1": "bbf12314029e903c030c7113c91e7a24b86e7107",
+          "magnet": "magnet:?xt=urn:btmh:1220748f34201fed0a0f726d3c7f0ba65a06ec5e79c1dc9bac9e5b76b6d52ce257cb&xt=urn:btih:bbf12314029e903c030c7113c91e7a24b86e7107&dn=HuggingFaceH4--ultrafeedback_binarized%403949bf5f8c17&tr=udp%3A%2F%2Ftracker.opentrackr.org%3A1337%2Fannounce&tr=udp%3A%2F%2Fopen.stealth.si%3A80%2Fannounce&tr=udp%3A%2F%2Ftracker.torrent.eu.org%3A451%2Fannounce&tr=udp%3A%2F%2Fexodus.desync.com%3A6969%2Fannounce&ws=https%3A%2F%2Fopenface.co%2Fws%2Fdataset%2FHuggingFaceH4%2Fultrafeedback_binarized%2F3949bf5f8c17c394422ccfab0c31ea9c20bdeb85%2F&ws=https%3A%2F%2Fhuggingface.co%2Fdatasets%2FHuggingFaceH4%2Fultrafeedback_binarized%2Fresolve%2F3949bf5f8c17c394422ccfab0c31ea9c20bdeb85%2F",
+          "magnet_source": "openface catalog snapshot magnet_uri",
+          "pack_name": "HuggingFaceH4--ultrafeedback_binarized@3949bf5f8c17",
+          "hubs": [
+            "nostrface",
+            "openface"
+          ],
+          "revision": "3949bf5f8c17c394422ccfab0c31ea9c20bdeb85",
+          "size_bytes": 649980296,
+          "file_count": 9,
+          "seeders": {
+            "nostrface": 2,
+            "openface": 2
+          },
+          "openface_security_status": "safe",
+          "openface_verified_org": true,
+          "listing_urls": [
+            "https://nostrface.co/model/bbf12314029e903c030c7113c91e7a24b86e7107",
+            "https://openface.co"
+          ]
+        }
+      ],
+      "full_repo_torrent_available": true,
+      "academic_torrents": {
+        "checked": "https://academictorrents.com/database.xml (full listing, 3,709 items, fetched Dec 21, 2026)",
+        "found": false
+      },
+      "seeding_strategy": "existing-magnet",
+      "seeding_note": "Use the listed hub magnet(s); verify files against HF LFS SHA-256 after download.",
+      "notes": "",
+      "verified_live": "Mon Dec 21, 2026 evening CT"
+    },
+    {
+      "item_type": "dataset",
+      "top_level_category": "Datasets",
+      "slug": "openr1-math-220k",
+      "repo_id": "open-r1/OpenR1-Math-220k",
+      "hf_url": "https://huggingface.co/datasets/open-r1/OpenR1-Math-220k",
+      "hf_api": "https://huggingface.co/api/datasets/open-r1/OpenR1-Math-220k",
+      "name": "OpenR1-Math-220k",
+      "summary": "Open R1 math reasoning traces.",
+      "category": "reasoning-math",
+      "revision": "e4e141ec9dea9f8326f4d347be56105859b2bd68",
+      "last_modified_utc": "2025-02-18T11:45:27.000Z",
+      "gated": false,
+      "terms_gated": false,
+      "license_card": "apache-2.0",
+      "license_spdx": "Apache-2.0",
+      "license_note": "",
+      "modalities": [
+        "text"
+      ],
+      "formats": [
+        "parquet"
+      ],
+      "downloads": 460386,
+      "likes": 762,
+      "repo_file_count": 63,
+      "repo_size_bytes": 12649350862,
+      "repo_size_gb": 12.649,
+      "rows_datasets_server": 450258,
+      "torrents": [
+        {
+          "infohash_v1": "959a494e2eb95909431ee33fde3d05bb38218aa3",
+          "magnet": "magnet:?xt=urn:btmh:1220407f3224efd8cb4839e4ac71f51dfa5d20c95b0a6e5ac84ed5a0b9d4cbdf2afe&xt=urn:btih:959a494e2eb95909431ee33fde3d05bb38218aa3&dn=open-r1--OpenR1-Math-220k%40e4e141ec9dea&tr=udp%3A%2F%2Ftracker.openface.co%3A6969%2Fannounce&tr=udp%3A%2F%2Ftracker.opentrackr.org%3A1337%2Fannounce&tr=udp%3A%2F%2Fopen.stealth.si%3A80%2Fannounce&tr=udp%3A%2F%2Ftracker.torrent.eu.org%3A451%2Fannounce&tr=udp%3A%2F%2Fexodus.desync.com%3A6969%2Fannounce&ws=https%3A%2F%2Fopenface.co%2Fws%2Fdataset%2Fopen-r1%2FOpenR1-Math-220k%2Fe4e141ec9dea9f8326f4d347be56105859b2bd68%2F&ws=https%3A%2F%2Fhuggingface.co%2Fdatasets%2Fopen-r1%2FOpenR1-Math-220k%2Fresolve%2Fe4e141ec9dea9f8326f4d347be56105859b2bd68%2F",
+          "magnet_source": "openface catalog snapshot magnet_uri",
+          "pack_name": "open-r1--OpenR1-Math-220k@e4e141ec9dea",
+          "hubs": [
+            "nostrface",
+            "openface"
+          ],
+          "revision": "e4e141ec9dea9f8326f4d347be56105859b2bd68",
+          "size_bytes": 12649350862,
+          "file_count": 63,
+          "seeders": {
+            "nostrface": 0,
+            "openface": 0
+          },
+          "openface_security_status": "safe",
+          "openface_verified_org": true,
+          "listing_urls": [
+            "https://nostrface.co/model/959a494e2eb95909431ee33fde3d05bb38218aa3",
+            "https://openface.co"
+          ]
+        }
+      ],
+      "full_repo_torrent_available": true,
+      "academic_torrents": {
+        "checked": "https://academictorrents.com/database.xml (full listing, 3,709 items, fetched Dec 21, 2026)",
+        "found": false
+      },
+      "seeding_strategy": "existing-magnet",
+      "seeding_note": "Use the listed hub magnet(s); verify files against HF LFS SHA-256 after download.",
+      "notes": "Repo files total 12.65 GB; datasets-server reports 8.44 GB original bytes (it may count only loaded configs). Use repo bytes for disk planning.",
+      "verified_live": "Mon Dec 21, 2026 evening CT"
+    },
+    {
+      "item_type": "dataset",
+      "top_level_category": "Datasets",
+      "slug": "numinamath-cot",
+      "repo_id": "project-numina/NuminaMath-CoT",
+      "hf_url": "https://huggingface.co/datasets/project-numina/NuminaMath-CoT",
+      "hf_api": "https://huggingface.co/api/datasets/project-numina/NuminaMath-CoT",
+      "name": "NuminaMath-CoT",
+      "summary": "NuminaMath chain-of-thought math problems.",
+      "category": "reasoning-math",
+      "revision": "9d8d210c9f6a36c8f3cd84045668c9b7800ef517",
+      "last_modified_utc": "2024-11-25T05:31:43.000Z",
+      "gated": false,
+      "terms_gated": false,
+      "license_card": "apache-2.0",
+      "license_spdx": "Apache-2.0",
+      "license_note": "",
+      "modalities": [
+        "text"
+      ],
+      "formats": [
+        "parquet"
+      ],
+      "downloads": 140846,
+      "likes": 596,
+      "repo_file_count": 8,
+      "repo_size_bytes": 1234356624,
+      "repo_size_gb": 1.234,
+      "rows_datasets_server": 859594,
+      "torrents": [
+        {
+          "infohash_v1": "69a01e3e88ae5ef7bfd61bad2e5f67ae6aeb5132",
+          "magnet": "magnet:?xt=urn:btmh:122004e859272f6c1c02cb87cd9dbc0b54f7e465803e83ace0b7b279328795a3eef6&xt=urn:btih:69a01e3e88ae5ef7bfd61bad2e5f67ae6aeb5132&dn=project-numina--NuminaMath-CoT%409d8d210c9f6a&tr=udp%3A%2F%2Ftracker.openface.co%3A6969%2Fannounce&tr=udp%3A%2F%2Ftracker.opentrackr.org%3A1337%2Fannounce&tr=udp%3A%2F%2Fopen.stealth.si%3A80%2Fannounce&tr=udp%3A%2F%2Ftracker.torrent.eu.org%3A451%2Fannounce&tr=udp%3A%2F%2Fexodus.desync.com%3A6969%2Fannounce&ws=https%3A%2F%2Fopenface.co%2Fws%2Fdataset%2Fproject-numina%2FNuminaMath-CoT%2F9d8d210c9f6a36c8f3cd84045668c9b7800ef517%2F&ws=https%3A%2F%2Fhuggingface.co%2Fdatasets%2Fproject-numina%2FNuminaMath-CoT%2Fresolve%2F9d8d210c9f6a36c8f3cd84045668c9b7800ef517%2F",
+          "magnet_source": "openface catalog snapshot magnet_uri",
+          "pack_name": "project-numina--NuminaMath-CoT@9d8d210c9f6a",
+          "hubs": [
+            "nostrface",
+            "openface"
+          ],
+          "revision": "9d8d210c9f6a36c8f3cd84045668c9b7800ef517",
+          "size_bytes": 1234356624,
+          "file_count": 8,
+          "seeders": {
+            "nostrface": 0,
+            "openface": 0
+          },
+          "openface_security_status": "safe",
+          "openface_verified_org": false,
+          "listing_urls": [
+            "https://nostrface.co/model/69a01e3e88ae5ef7bfd61bad2e5f67ae6aeb5132",
+            "https://openface.co"
+          ]
+        }
+      ],
+      "full_repo_torrent_available": true,
+      "academic_torrents": {
+        "checked": "https://academictorrents.com/database.xml (full listing, 3,709 items, fetched Dec 21, 2026)",
+        "found": false
+      },
+      "seeding_strategy": "existing-magnet",
+      "seeding_note": "Use the listed hub magnet(s); verify files against HF LFS SHA-256 after download.",
+      "notes": "The candidate id AI-MO/NuminaMath-CoT now 307-redirects to project-numina/NuminaMath-CoT; use the new id.",
+      "verified_live": "Mon Dec 21, 2026 evening CT"
+    },
+    {
+      "item_type": "dataset",
+      "top_level_category": "Datasets",
+      "slug": "opencodeinstruct",
+      "repo_id": "nvidia/OpenCodeInstruct",
+      "hf_url": "https://huggingface.co/datasets/nvidia/OpenCodeInstruct",
+      "hf_api": "https://huggingface.co/api/datasets/nvidia/OpenCodeInstruct",
+      "name": "OpenCodeInstruct",
+      "summary": "OpenCodeInstruct synthetic code instruction data (5M rows).",
+      "category": "code",
+      "revision": "8f3ba5bafe4d6e8db46082cf7ae6741bc370604d",
+      "last_modified_utc": "2025-04-28T19:08:02.000Z",
+      "gated": false,
+      "terms_gated": false,
+      "license_card": "cc-by-4.0",
+      "license_spdx": "CC-BY-4.0",
+      "license_note": "",
+      "modalities": [
+        "text"
+      ],
+      "formats": [
+        "parquet"
+      ],
+      "downloads": 84694,
+      "likes": 123,
+      "repo_file_count": 52,
+      "repo_size_bytes": 6861119940,
+      "repo_size_gb": 6.861,
+      "rows_datasets_server": 5000000,
+      "torrents": [
+        {
+          "infohash_v1": "209ccee51a266a24a03e7cac6fccf237200a2735",
+          "magnet": "magnet:?xt=urn:btih:209ccee51a266a24a03e7cac6fccf237200a2735&xt=urn:btmh:122022144a9c87f9a5a014df757cbea8b43ef5b94162ef7711207910f7a38be55a49&dn=nvidia%2FOpenCodeInstruct&tr=udp%3A%2F%2Ftracker.nostrface.co%3A6969%2Fannounce&tr=udp%3A%2F%2Ftracker.opentrackr.org%3A1337%2Fannounce&tr=udp%3A%2F%2Fopen.stealth.si%3A80%2Fannounce&tr=udp%3A%2F%2Ftracker.torrent.eu.org%3A451%2Fannounce",
+          "magnet_source": "nostrface detail page https://nostrface.co/model/209ccee51a266a24a03e7cac6fccf237200a2735",
+          "pack_name": "nvidia/OpenCodeInstruct",
+          "hubs": [
+            "nostrface"
+          ],
+          "revision": "8f3ba5bafe4d6e8db46082cf7ae6741bc370604d",
+          "size_bytes": 6861117479,
+          "file_count": 51,
+          "seeders": {
+            "nostrface": 0,
+            "openface": null
+          },
+          "openface_security_status": null,
+          "openface_verified_org": null,
+          "listing_urls": [
+            "https://nostrface.co/model/209ccee51a266a24a03e7cac6fccf237200a2735"
+          ]
+        }
+      ],
+      "full_repo_torrent_available": true,
+      "academic_torrents": {
+        "checked": "https://academictorrents.com/database.xml (full listing, 3,709 items, fetched Dec 21, 2026)",
+        "found": false
+      },
+      "seeding_strategy": "existing-magnet",
+      "seeding_note": "Use the listed hub magnet(s); verify files against HF LFS SHA-256 after download.",
+      "notes": "NostrFace only. 0 seeders at check. Card: CC-BY-4.0, ready for commercial/non-commercial use.",
+      "verified_live": "Mon Dec 21, 2026 evening CT"
+    },
+    {
+      "item_type": "dataset",
+      "top_level_category": "Datasets",
+      "slug": "magicoder-evol-instruct-110k",
+      "repo_id": "ise-uiuc/Magicoder-Evol-Instruct-110K",
+      "hf_url": "https://huggingface.co/datasets/ise-uiuc/Magicoder-Evol-Instruct-110K",
+      "hf_api": "https://huggingface.co/api/datasets/ise-uiuc/Magicoder-Evol-Instruct-110K",
+      "name": "Magicoder-Evol-Instruct-110K",
+      "summary": "Magicoder Evol-Instruct 110K code instructions.",
+      "category": "code",
+      "revision": "b0079beaa0361d82412520b873715bee59cc7dd4",
+      "last_modified_utc": "2023-12-28T03:23:17.000Z",
+      "gated": false,
+      "terms_gated": false,
+      "license_card": "apache-2.0",
+      "license_spdx": "Apache-2.0",
+      "license_note": "",
+      "modalities": [
+        "text"
+      ],
+      "formats": [
+        "json"
+      ],
+      "downloads": 24787,
+      "likes": 194,
+      "repo_file_count": 3,
+      "repo_size_bytes": 255189001,
+      "repo_size_gb": 0.255,
+      "rows_datasets_server": 111183,
+      "torrents": [],
+      "full_repo_torrent_available": false,
+      "academic_torrents": {
+        "checked": "https://academictorrents.com/database.xml (full listing, 3,709 items, fetched Dec 21, 2026)",
+        "found": false
+      },
+      "seeding_strategy": "hf-mirror-to-v1-torrent",
+      "seeding_note": "No hub magnet found; mirror from Hugging Face over HTTPS, hash, and build a deterministic v1 torrent.",
+      "notes": "No NostrFace/OpenFace listing found, so mirror from HF and build a v1 torrent.",
+      "verified_live": "Mon Dec 21, 2026 evening CT"
+    },
+    {
+      "item_type": "dataset",
+      "top_level_category": "Datasets",
+      "slug": "the-cauldron",
+      "repo_id": "HuggingFaceM4/the_cauldron",
+      "hf_url": "https://huggingface.co/datasets/HuggingFaceM4/the_cauldron",
+      "hf_api": "https://huggingface.co/api/datasets/HuggingFaceM4/the_cauldron",
+      "name": "the_cauldron",
+      "summary": "The Cauldron: 50 vision-language datasets for Idefics2/Idefics3.",
+      "category": "multimodal-vision",
+      "revision": "847a98a779b1652d65111daf20c972dfcd333605",
+      "last_modified_utc": "2024-05-06T13:37:52.000Z",
+      "gated": false,
+      "terms_gated": false,
+      "license_card": null,
+      "license_spdx": null,
+      "license_note": "No single repo license; the card says each sub-dataset keeps its own license, and prompts are CC-BY-4.0 where the authors hold rights.",
+      "modalities": [
+        "image",
+        "text"
+      ],
+      "formats": [
+        "parquet"
+      ],
+      "downloads": 477342,
+      "likes": 563,
+      "repo_file_count": 940,
+      "repo_size_bytes": 168904013601,
+      "repo_size_gb": 168.904,
+      "rows_datasets_server": 1880992,
+      "torrents": [
+        {
+          "infohash_v1": "6f34d5879bd5090af49b9a52c9c24e6c53523a14",
+          "magnet": "magnet:?xt=urn:btmh:122043baea2ad0bec0acd4cb6055b8845c91176590c5a41a34fdf2d467385e447966&xt=urn:btih:6f34d5879bd5090af49b9a52c9c24e6c53523a14&dn=HuggingFaceM4--the_cauldron%40847a98a779b1&tr=udp%3A%2F%2Ftracker.openface.co%3A6969%2Fannounce&tr=udp%3A%2F%2Ftracker.opentrackr.org%3A1337%2Fannounce&tr=udp%3A%2F%2Fopen.stealth.si%3A80%2Fannounce&tr=udp%3A%2F%2Ftracker.torrent.eu.org%3A451%2Fannounce&tr=udp%3A%2F%2Fexodus.desync.com%3A6969%2Fannounce&ws=https%3A%2F%2Fopenface.co%2Fws%2Fdataset%2FHuggingFaceM4%2Fthe_cauldron%2F847a98a779b1652d65111daf20c972dfcd333605%2F&ws=https%3A%2F%2Fhuggingface.co%2Fdatasets%2FHuggingFaceM4%2Fthe_cauldron%2Fresolve%2F847a98a779b1652d65111daf20c972dfcd333605%2F",
+          "magnet_source": "openface catalog snapshot magnet_uri",
+          "pack_name": "HuggingFaceM4--the_cauldron@847a98a779b1",
+          "hubs": [
+            "nostrface",
+            "openface"
+          ],
+          "revision": "847a98a779b1652d65111daf20c972dfcd333605",
+          "size_bytes": 168904013601,
+          "file_count": 940,
+          "seeders": {
+            "nostrface": 0,
+            "openface": 0
+          },
+          "openface_security_status": "safe",
+          "openface_verified_org": false,
+          "listing_urls": [
+            "https://nostrface.co/model/6f34d5879bd5090af49b9a52c9c24e6c53523a14",
+            "https://openface.co"
+          ]
+        }
+      ],
+      "full_repo_torrent_available": true,
+      "academic_torrents": {
+        "checked": "https://academictorrents.com/database.xml (full listing, 3,709 items, fetched Dec 21, 2026)",
+        "found": false
+      },
+      "seeding_strategy": "existing-magnet",
+      "seeding_note": "Use the listed hub magnet(s); verify files against HF LFS SHA-256 after download.",
+      "notes": "No single repo license; the card says each sub-dataset keeps its own license, and prompts are CC-BY-4.0 where the authors hold rights.",
+      "verified_live": "Mon Dec 21, 2026 evening CT"
+    },
+    {
+      "item_type": "dataset",
+      "top_level_category": "Datasets",
+      "slug": "librispeech-asr",
+      "repo_id": "openslr/librispeech_asr",
+      "hf_url": "https://huggingface.co/datasets/openslr/librispeech_asr",
+      "hf_api": "https://huggingface.co/api/datasets/openslr/librispeech_asr",
+      "name": "librispeech_asr",
+      "summary": "LibriSpeech ASR corpus (parquet on HF).",
+      "category": "audio-speech",
+      "revision": "71cacbfb7e2354c4226d01e70d77d5fca3d04ba1",
+      "last_modified_utc": "2025-07-25T15:13:49.000Z",
+      "gated": false,
+      "terms_gated": false,
+      "license_card": [
+        "cc-by-4.0"
+      ],
+      "license_spdx": "CC-BY-4.0",
+      "license_note": "",
+      "modalities": [
+        "audio",
+        "text"
+      ],
+      "formats": [
+        "parquet"
+      ],
+      "downloads": 196619,
+      "likes": 262,
+      "repo_file_count": 262,
+      "repo_size_bytes": 123675353811,
+      "repo_size_gb": 123.675,
+      "rows_datasets_server": 584734,
+      "torrents": [],
+      "full_repo_torrent_available": false,
+      "academic_torrents": {
+        "checked": "https://academictorrents.com/database.xml (full listing, 3,709 items, fetched Dec 21, 2026)",
+        "found": false
+      },
+      "seeding_strategy": "hf-mirror-to-v1-torrent",
+      "seeding_note": "No hub magnet found; mirror from Hugging Face over HTTPS, hash, and build a deterministic v1 torrent.",
+      "notes": "No NostrFace/OpenFace listing found. Replaces Common Voice 17 (see excluded).",
+      "verified_live": "Mon Dec 21, 2026 evening CT"
+    },
+    {
+      "item_type": "dataset",
+      "top_level_category": "Datasets",
+      "slug": "mmlu",
+      "repo_id": "cais/mmlu",
+      "hf_url": "https://huggingface.co/datasets/cais/mmlu",
+      "hf_api": "https://huggingface.co/api/datasets/cais/mmlu",
+      "name": "mmlu",
+      "summary": "MMLU benchmark.",
+      "category": "eval-benchmark",
+      "revision": "c30699e8356da336a370243923dbaf21066bb9fe",
+      "last_modified_utc": "2024-03-08T20:36:26.000Z",
+      "gated": false,
+      "terms_gated": false,
+      "license_card": [
+        "mit"
+      ],
+      "license_spdx": "MIT",
+      "license_note": "",
+      "modalities": [
+        "text"
+      ],
+      "formats": [
+        "parquet"
+      ],
+      "downloads": 1139222,
+      "likes": 812,
+      "repo_file_count": 181,
+      "repo_size_bytes": 270035224,
+      "repo_size_gb": 0.27,
+      "rows_datasets_server": 231400,
+      "torrents": [
+        {
+          "infohash_v1": "e13fbaee569a68826366c2f1e97c25c21659d525",
+          "magnet": "magnet:?xt=urn:btmh:1220386982676d93e24c337e4503647ae97d26023bef37f4bb20d2b478d43bf0f56c&xt=urn:btih:e13fbaee569a68826366c2f1e97c25c21659d525&dn=cais--mmlu%40c30699e8356d&tr=udp%3A%2F%2Ftracker.openface.co%3A6969%2Fannounce&tr=udp%3A%2F%2Ftracker.opentrackr.org%3A1337%2Fannounce&tr=udp%3A%2F%2Fopen.stealth.si%3A80%2Fannounce&tr=udp%3A%2F%2Ftracker.torrent.eu.org%3A451%2Fannounce&tr=udp%3A%2F%2Fexodus.desync.com%3A6969%2Fannounce&ws=https%3A%2F%2Fopenface.co%2Fws%2Fdataset%2Fcais%2Fmmlu%2Fc30699e8356da336a370243923dbaf21066bb9fe%2F&ws=https%3A%2F%2Fhuggingface.co%2Fdatasets%2Fcais%2Fmmlu%2Fresolve%2Fc30699e8356da336a370243923dbaf21066bb9fe%2F",
+          "magnet_source": "openface catalog snapshot magnet_uri",
+          "pack_name": "cais--mmlu@c30699e8356d",
+          "hubs": [
+            "nostrface",
+            "openface"
+          ],
+          "revision": "c30699e8356da336a370243923dbaf21066bb9fe",
+          "size_bytes": 270035224,
+          "file_count": 181,
+          "seeders": {
+            "nostrface": 4,
+            "openface": 4
+          },
+          "openface_security_status": "caution_python_code",
+          "openface_verified_org": false,
+          "listing_urls": [
+            "https://nostrface.co/model/e13fbaee569a68826366c2f1e97c25c21659d525",
+            "https://openface.co"
+          ]
+        }
+      ],
+      "full_repo_torrent_available": true,
+      "academic_torrents": {
+        "checked": "https://academictorrents.com/database.xml (full listing, 3,709 items, fetched Dec 21, 2026)",
+        "found": false
+      },
+      "seeding_strategy": "existing-magnet",
+      "seeding_note": "Use the listed hub magnet(s); verify files against HF LFS SHA-256 after download.",
+      "notes": "Includes a dataset loading script (.py); OpenFace security.status = caution_python_code. Data files are parquet.",
+      "verified_live": "Mon Dec 21, 2026 evening CT"
+    },
+    {
+      "item_type": "dataset",
+      "top_level_category": "Datasets",
+      "slug": "gsm8k",
+      "repo_id": "openai/gsm8k",
+      "hf_url": "https://huggingface.co/datasets/openai/gsm8k",
+      "hf_api": "https://huggingface.co/api/datasets/openai/gsm8k",
+      "name": "gsm8k",
+      "summary": "GSM8K grade-school math benchmark.",
+      "category": "eval-benchmark",
+      "revision": "740312add88f781978c0658806c59bc2815b9866",
+      "last_modified_utc": "2026-03-23T10:18:13.000Z",
+      "gated": false,
+      "terms_gated": false,
+      "license_card": [
+        "mit"
+      ],
+      "license_spdx": "MIT",
+      "license_note": "",
+      "modalities": [
+        "text"
+      ],
+      "formats": [
+        "parquet"
+      ],
+      "downloads": 1969482,
+      "likes": 1967,
+      "repo_file_count": 7,
+      "repo_size_bytes": 5900352,
+      "repo_size_gb": 0.006,
+      "rows_datasets_server": 17584,
+      "torrents": [
+        {
+          "infohash_v1": "36df2e8ca00b8c5b29126146e2e474184637a1dc",
+          "magnet": "magnet:?xt=urn:btmh:12209b05751783629433a3015e0228cb081635dd97e4f2caf8aa8e849f20bb27e74d&xt=urn:btih:36df2e8ca00b8c5b29126146e2e474184637a1dc&dn=openai--gsm8k%40740312add88f&tr=udp%3A%2F%2Ftracker.openface.co%3A6969%2Fannounce&tr=udp%3A%2F%2Ftracker.opentrackr.org%3A1337%2Fannounce&tr=udp%3A%2F%2Fopen.stealth.si%3A80%2Fannounce&tr=udp%3A%2F%2Ftracker.torrent.eu.org%3A451%2Fannounce&tr=udp%3A%2F%2Fexodus.desync.com%3A6969%2Fannounce&ws=https%3A%2F%2Fopenface.co%2Fws%2Fdataset%2Fopenai%2Fgsm8k%2F740312add88f781978c0658806c59bc2815b9866%2F&ws=https%3A%2F%2Fhuggingface.co%2Fdatasets%2Fopenai%2Fgsm8k%2Fresolve%2F740312add88f781978c0658806c59bc2815b9866%2F",
+          "magnet_source": "openface catalog snapshot magnet_uri",
+          "pack_name": "openai--gsm8k@740312add88f",
+          "hubs": [
+            "nostrface",
+            "openface"
+          ],
+          "revision": "740312add88f781978c0658806c59bc2815b9866",
+          "size_bytes": 5900352,
+          "file_count": 7,
+          "seeders": {
+            "nostrface": 5,
+            "openface": 5
+          },
+          "openface_security_status": "safe",
+          "openface_verified_org": true,
+          "listing_urls": [
+            "https://nostrface.co/model/36df2e8ca00b8c5b29126146e2e474184637a1dc",
+            "https://openface.co"
+          ]
+        }
+      ],
+      "full_repo_torrent_available": true,
+      "academic_torrents": {
+        "checked": "https://academictorrents.com/database.xml (full listing, 3,709 items, fetched Dec 21, 2026)",
+        "found": false
+      },
+      "seeding_strategy": "existing-magnet",
+      "seeding_note": "Use the listed hub magnet(s); verify files against HF LFS SHA-256 after download.",
+      "notes": "",
+      "verified_live": "Mon Dec 21, 2026 evening CT"
+    }
+  ],
+  "alternates_verified": [
+    {
+      "repo_id": "HuggingFaceFW/fineweb",
+      "hf_url": "https://huggingface.co/datasets/HuggingFaceFW/fineweb",
+      "gated": false,
+      "license_card": "odc-by",
+      "license_spdx": "ODC-By-1.0",
+      "repo_file_count": 28147,
+      "repo_size_bytes": 54812538723397,
+      "downloads": 496681,
+      "likes": 3934,
+      "torrents_found": 39,
+      "category": "pretraining-web",
+      "why_alternate": "Full FineWeb, ~54.8 TB across 28,147 files. OpenFace lists 39 part packs (part-NNN-of-221), all 0 seeders at check. Too large for the beta starter."
+    },
+    {
+      "repo_id": "allenai/dolma",
+      "hf_url": "https://huggingface.co/datasets/allenai/dolma",
+      "gated": false,
+      "license_card": "odc-by",
+      "license_spdx": "ODC-By-1.0",
+      "repo_file_count": 11,
+      "repo_size_bytes": 1386159,
+      "downloads": 3694,
+      "likes": 1065,
+      "torrents_found": 1,
+      "category": "pretraining-web",
+      "why_alternate": "HF repo holds only URL lists + loader script (11 files, 1.4 MB), not the corpus. The hub torrent mirrors those 11 files; OpenFace security.status = caution_python_code (dolma.py)."
+    },
+    {
+      "repo_id": "wikimedia/wikipedia",
+      "hf_url": "https://huggingface.co/datasets/wikimedia/wikipedia",
+      "gated": false,
+      "license_card": [
+        "cc-by-sa-3.0",
+        "gfdl"
+      ],
+      "license_spdx": "CC-BY-SA-3.0 AND GFDL-1.3-or-later",
+      "repo_file_count": 557,
+      "repo_size_bytes": 71792022791,
+      "downloads": 657218,
+      "likes": 1995,
+      "torrents_found": 2,
+      "category": "pretraining-web",
+      "why_alternate": "Ungated, 71.8 GB, CC-BY-SA-3.0 AND GFDL. Two NostrFace packs (721b55b6 also on OpenFace) with the same size and file count but different infohashes. Academic Torrents carries raw enwiki XML dumps, a different format from this HF repo."
+    },
+    {
+      "repo_id": "livecodebench/code_generation_lite",
+      "hf_url": "https://huggingface.co/datasets/livecodebench/code_generation_lite",
+      "gated": false,
+      "license_card": "cc",
+      "license_spdx": "cc (card value; not a specific SPDX id)",
+      "repo_file_count": 10,
+      "repo_size_bytes": 4486788102,
+      "downloads": 175405,
+      "likes": 110,
+      "torrents_found": 1,
+      "category": "eval-benchmark",
+      "why_alternate": "Ungated, 4.49 GB JSONL, card license value \"cc\". Existing NostrFace/OpenFace magnet 8a6dd638."
+    },
+    {
+      "repo_id": "lmms-lab/LLaVA-OneVision-Data",
+      "hf_url": "https://huggingface.co/datasets/lmms-lab/LLaVA-OneVision-Data",
+      "gated": false,
+      "license_card": "apache-2.0",
+      "license_spdx": "Apache-2.0",
+      "repo_file_count": 650,
+      "repo_size_bytes": 302777406308,
+      "downloads": 60418,
+      "likes": 239,
+      "torrents_found": 0,
+      "category": "multimodal-vision",
+      "why_alternate": "Ungated, Apache-2.0, ~303 GB. No NostrFace/OpenFace listing found. Good second vision dataset."
+    }
+  ],
+  "excluded_or_flagged": [
+    {
+      "repo_id": "bigcode/the-stack-v2",
+      "hf_url": "https://huggingface.co/datasets/bigcode/the-stack-v2",
+      "gated": "auto",
+      "license_card": [
+        "other"
+      ],
+      "license_spdx": "other (not SPDX)",
+      "repo_file_count": 921,
+      "repo_size_bytes": 724047171015,
+      "downloads": 14823,
+      "likes": 906,
+      "torrents_found": 0,
+      "reason": "Gated (gated=auto): terms must be accepted on HF. Landmark code dataset, flagged not dropped; terms_gated lock pill applies.",
+      "terms_gated": true
+    },
+    {
+      "repo_id": "bigcode/starcoderdata",
+      "hf_url": "https://huggingface.co/datasets/bigcode/starcoderdata",
+      "gated": "auto",
+      "license_card": [
+        "other"
+      ],
+      "license_spdx": "other (not SPDX)",
+      "repo_file_count": 865,
+      "repo_size_bytes": 310802038700,
+      "downloads": 25790,
+      "likes": 633,
+      "torrents_found": 0,
+      "reason": "Gated (gated=auto): terms must be accepted on HF. Flagged not dropped.",
+      "terms_gated": true
+    },
+    {
+      "repo_id": "mozilla-foundation/common_voice_17_0",
+      "hf_url": "https://huggingface.co/datasets/mozilla-foundation/common_voice_17_0",
+      "gated": false,
+      "license_card": null,
+      "license_spdx": null,
+      "repo_file_count": 2,
+      "repo_size_bytes": 2875,
+      "downloads": 3062,
+      "likes": 55,
+      "torrents_found": 0,
+      "reason": "HF repo now contains only README.md and .gitattributes; the card says Common Voice moved exclusively to Mozilla Data Collective in Oct 2025. Not usable as an HF mirror."
+    },
+    {
+      "repo_id": "AI-MO/NuminaMath-CoT",
+      "hf_url": "https://huggingface.co/datasets/AI-MO/NuminaMath-CoT",
+      "gated": false,
+      "license_card": "apache-2.0",
+      "license_spdx": "Apache-2.0",
+      "repo_file_count": null,
+      "repo_size_bytes": null,
+      "downloads": 140846,
+      "likes": 596,
+      "torrents_found": 0,
+      "reason": "Old id; 307-redirects to project-numina/NuminaMath-CoT, which is in the starter list."
+    }
+  ]
+}

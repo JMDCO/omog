@@ -1,4 +1,4 @@
-use crate::engine::{TorrentEngine, TransferSnapshot};
+use crate::engine::{SeedLocalRequest, TorrentEngine, TransferSnapshot};
 use crate::error::{OmogError, Result};
 use async_trait::async_trait;
 use librqbit::api::TorrentIdOrHash;
@@ -21,6 +21,7 @@ impl RqbitEngine {
         state_dir: PathBuf,
         bind_interface: Option<String>,
         enable_dht: bool,
+        vetting_enabled: bool,
     ) -> Result<Self> {
         std::fs::create_dir_all(&staging_dir)?;
         let persist_dir = state_dir.join("rqbit-session");
@@ -42,7 +43,7 @@ impl RqbitEngine {
             persistence: Some(SessionPersistenceConfig::Json {
                 folder: Some(persist_dir),
             }),
-            client_name_and_version: Some(format!("omog {}", env!("CARGO_PKG_VERSION"))),
+            client_name_and_version: Some(crate::vetting::session_client_identity(vetting_enabled)),
             ..Default::default()
         };
 
@@ -162,5 +163,37 @@ impl TorrentEngine for RqbitEngine {
                 .collect::<Vec<_>>()
         });
         Ok(items)
+    }
+
+    async fn seed_local(&self, req: SeedLocalRequest) -> Result<TransferSnapshot> {
+        // librqbit 9.1 API surface for the outgoing identity (verified against the crate source):
+        //   * SessionOptions::client_name_and_version: Option<String>  -> BEP 10 extended handshake "v"
+        //     (peer_connection.rs: my_extended.v = handler.client_name_and_version()) and HTTP tracker User-Agent.
+        //   * SessionOptions::peer_id: Option<Id20>                    -> BitTorrent peer id.
+        // Both are SESSION-scoped, not per-torrent, and there is no public per-torrent override.
+        // The session identity is therefore chosen at startup from cfg.vetting_enabled via
+        // crate::vetting::session_client_identity(). req.client_name records the intended per-item
+        // identity ("Omog <ver> (unvetted)") which is also stamped into the .torrent metadata.
+        let _ = &req.client_name;
+        let output_folder = if req.path.is_dir() {
+            req.path.parent().map(|p| p.to_path_buf()).unwrap_or_else(|| req.path.clone())
+        } else {
+            req.path.parent().map(|p| p.to_path_buf()).unwrap_or_else(|| self.default_output_dir.clone())
+        };
+        let opts = AddTorrentOptions {
+            output_folder: Some(output_folder.to_string_lossy().to_string()),
+            overwrite: true,
+            ..Default::default()
+        };
+        let resp = self
+            .session
+            .add_torrent(AddTorrent::TorrentFileBytes(req.torrent_bytes.into()), Some(opts))
+            .await
+            .map_err(|e| OmogError::Engine(format!("seed_local failed: {e}")))?;
+        let handle = resp
+            .into_handle()
+            .ok_or_else(|| OmogError::Engine("torrent added in list-only mode".into()))?;
+        let id = handle.id();
+        Ok(self.snapshot_from_handle(id, &handle))
     }
 }
