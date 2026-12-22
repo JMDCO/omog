@@ -1472,9 +1472,39 @@
       if (pref) focusNav(pref);
       return;
     }
+    /* News grid: 2D arrow navigation across every row/column (dynamic column count). */
+    const curEl = lv[li][idx];
+    if (curEl.classList.contains("ncard")) {
+      const cards = lv[li];
+      const top0 = cards[0].getBoundingClientRect().top;
+      let cols = 0;
+      for (const c of cards) {
+        if (Math.abs(c.getBoundingClientRect().top - top0) < 4) cols++;
+        else break;
+      }
+      cols = Math.max(1, cols);
+      const last = cards.length - 1;
+      if (key === "ArrowRight") { focusNav(cards[Math.min(idx + 1, last)]); return; }
+      if (key === "ArrowLeft") { focusNav(cards[Math.max(idx - 1, 0)]); return; }
+      if (key === "ArrowDown") {
+        const t = idx + cols;
+        if (t <= last) focusNav(cards[t]);
+        else if (Math.floor(idx / cols) < Math.floor(last / cols)) focusNav(cards[last]);
+        return;
+      }
+      if (key === "ArrowUp") {
+        if (idx >= cols) { focusNav(cards[idx - cols]); return; }
+        /* row 1: fall through to move up to the News controls above */
+      }
+    }
+
     if (key === "ArrowDown" || key === "ArrowUp") {
       const nl = li + (key === "ArrowDown" ? 1 : -1);
       if (nl < 0 || nl >= lv.length) return;
+      if (key === "ArrowDown" && lv[nl][0] && lv[nl][0].classList.contains("ncard")) {
+        focusNav(lv[nl][0]);
+        return;
+      }
       const cur = lv[li][idx].getBoundingClientRect();
       const cx = cur.left + cur.width / 2;
       let best = lv[nl][0], bd = Infinity;
