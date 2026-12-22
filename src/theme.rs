@@ -1,4 +1,4 @@
-use notify::{Event, RecommendedWatcher, RecursiveMode, Watcher};
+use notify::{Event, EventKind, RecommendedWatcher, RecursiveMode, Watcher};
 use ratatui::style::Color;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -386,6 +386,12 @@ pub fn spawn_theme_watcher(
     let tx = events_tx;
     let mut watcher = notify::recommended_watcher(move |res: notify::Result<Event>| {
         if let Ok(ev) = res {
+            // Reading colors.toml (every /v1/theme.css or /v1/themes request) raises
+            // OPEN/ACCESS/CLOSE_NOWRITE events. Those are not theme changes; reacting to
+            // them made the Web UI reload themes -> re-read colors.toml -> loop forever.
+            if matches!(ev.kind, EventKind::Access(_)) {
+                return;
+            }
             let relevant = ev.paths.iter().any(|p| {
                 p.file_name()
                     .and_then(|n| n.to_str())

@@ -38,7 +38,7 @@
 
   <main>
     <!-- ======================= 1 · DASHBOARD ======================= -->
-    <section class="screen" id="screen-dashboard" aria-label="Dashboard">
+    <section class="screen active" id="screen-dashboard" aria-label="Dashboard">
       <div class="vitals-row no-attn" id="vitals-row">
         <section class="vitals" aria-label="Vitals">
           <div class="section-label">
@@ -661,7 +661,6 @@
       <span class="mono muted" id="insp-hint">Esc closes</span>
       <div class="foot-acts">
         <button class="btn" id="insp-copy" type="button">Copy infohash</button>
-        <button class="btn" id="insp-cancel" type="button">Close</button>
         <button class="btn primary" id="insp-pull" type="button">Queue Pull</button>
       </div>
     </footer>
@@ -685,13 +684,11 @@
       <p class="about-mission">Omog discovers, vets, downloads, and seeds open models, tools, and datasets across peer-to-peer and web hubs. Every download and seed passes integrity and safety checks before promotion, stays on your own drives, and requires your approval for agent-requested pulls.</p>
       <div class="about-links">
         <span class="pill ok">■ License: MIT / Apache-2.0</span>
-        <span class="pill plain">■ Zero Tailwind CSS</span>
         <span class="pill plain">■ Omarchy Live Theme</span>
       </div>
     </div>
     <footer class="modal-foot">
       <span class="mono muted">Esc closes</span>
-      <div class="foot-acts"><button class="btn" id="about-cancel" type="button">Close</button></div>
     </footer>
   </div>
 </div>
@@ -714,9 +711,9 @@
     <div class="news-linked mono" id="news-linked" hidden></div>
     <div class="news-pull-status mono" id="news-pull-status" role="status" aria-live="polite" hidden></div>
     <footer class="modal-foot">
+      <span class="mono muted">Esc closes</span>
       <a class="mono news-ext" id="news-ext" href="#" target="_blank" rel="noopener noreferrer">Open source ↗</a>
       <div class="foot-acts">
-        <button class="btn" id="news-cancel" type="button">Close</button>
         <button class="btn" id="news-read" type="button" title="Mark this article as read">Mark read</button>
         <button class="btn" id="news-inspect" type="button" title="Inspect the linked catalog item" hidden>Inspect item</button>
         <button class="btn primary" id="news-pull" type="button" title="Queue the linked item, or search the catalog for this story">Pull</button>
@@ -738,7 +735,6 @@
     <div style="padding:14px 20px;overflow:auto" id="keybinds-modal-body"></div>
     <footer class="modal-foot">
       <span class="mono muted">Esc or ? closes</span>
-      <div class="foot-acts"><button class="btn" id="keybinds-cancel" type="button">Close</button></div>
     </footer>
   </div>
 </div>

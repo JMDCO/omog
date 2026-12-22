@@ -1,5 +1,5 @@
 /* ==========================================================================
-   Omog v2.0 · Live Zero-Tailwind Web UI
+   Omog v2.0 · Live Web UI
    Wired to /v1/* daemon APIs + SSE /v1/events. Zero hardcoded sample data.
    ========================================================================== */
 (function () {
@@ -227,7 +227,10 @@
     state.tab = t;
     document.body.dataset.tab = t;
     $$(".screen").forEach((s) => {
-      s.hidden = s.id !== "screen-" + t;
+      const on = s.id === "screen-" + t;
+      s.hidden = !on;
+      // CSS shows screens via .screen.active (display: grid); keep it in sync with [hidden].
+      s.classList.toggle("active", on);
     });
     $$(".tabbar [data-go]").forEach((a) => {
       const active = a.dataset.go === t;
@@ -1950,7 +1953,7 @@
     });
 
     /* Modal close & actions */
-    ["inspect-close", "insp-close", "insp-cancel", "about-close", "about-cancel", "news-close", "news-cancel", "keybinds-close", "keybinds-cancel"].forEach((id) => {
+    ["inspect-close", "insp-close", "about-close", "news-close", "keybinds-close"].forEach((id) => {
       const el = $("#" + id);
       if (el) el.addEventListener("click", closeAnyModal);
     });

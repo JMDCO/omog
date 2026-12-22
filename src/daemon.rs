@@ -8,7 +8,7 @@ use crate::web::{APP_CSS, APP_JS, ICON_SVG, INDEX_HTML, TOKENS_CSS, WORDMARK_SVG
 use axum::extract::{Path as AxumPath, Query, State};
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::sse::{Event, KeepAlive, Sse};
-use axum::response::{Html, IntoResponse, Response};
+use axum::response::{IntoResponse, Response};
 use axum::routing::{delete, get, post};
 use axum::{Json, Router};
 use futures_util::stream::Stream;
@@ -185,13 +185,20 @@ pub fn build_router(state: AppState) -> Router {
         .with_state(state)
 }
 
-async fn index_handler() -> Html<&'static str> {
-    Html(INDEX_HTML)
+async fn index_handler() -> Response {
+    let mut headers = HeaderMap::new();
+    headers.insert(
+        header::CONTENT_TYPE,
+        HeaderValue::from_static("text/html; charset=utf-8"),
+    );
+    headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-cache"));
+    (headers, INDEX_HTML).into_response()
 }
 
 async fn wordmark_handler() -> Response {
     (
-        [(header::CONTENT_TYPE, HeaderValue::from_static("image/svg+xml"))],
+        [(header::CONTENT_TYPE, HeaderValue::from_static("image/svg+xml")),
+        (header::CACHE_CONTROL, HeaderValue::from_static("no-cache"))],
         WORDMARK_SVG,
     )
         .into_response()
@@ -199,7 +206,8 @@ async fn wordmark_handler() -> Response {
 
 async fn icon_handler() -> Response {
     (
-        [(header::CONTENT_TYPE, HeaderValue::from_static("image/svg+xml"))],
+        [(header::CONTENT_TYPE, HeaderValue::from_static("image/svg+xml")),
+        (header::CACHE_CONTROL, HeaderValue::from_static("no-cache"))],
         ICON_SVG,
     )
         .into_response()
@@ -207,7 +215,8 @@ async fn icon_handler() -> Response {
 
 async fn tokens_css_handler() -> Response {
     (
-        [(header::CONTENT_TYPE, HeaderValue::from_static("text/css; charset=utf-8"))],
+        [(header::CONTENT_TYPE, HeaderValue::from_static("text/css; charset=utf-8")),
+        (header::CACHE_CONTROL, HeaderValue::from_static("no-cache"))],
         TOKENS_CSS,
     )
         .into_response()
@@ -215,7 +224,8 @@ async fn tokens_css_handler() -> Response {
 
 async fn app_css_handler() -> Response {
     (
-        [(header::CONTENT_TYPE, HeaderValue::from_static("text/css; charset=utf-8"))],
+        [(header::CONTENT_TYPE, HeaderValue::from_static("text/css; charset=utf-8")),
+        (header::CACHE_CONTROL, HeaderValue::from_static("no-cache"))],
         APP_CSS,
     )
         .into_response()
@@ -226,7 +236,8 @@ async fn app_js_handler() -> Response {
         [(
             header::CONTENT_TYPE,
             HeaderValue::from_static("application/javascript; charset=utf-8"),
-        )],
+        ),
+        (header::CACHE_CONTROL, HeaderValue::from_static("no-cache"))],
         APP_JS,
     )
         .into_response()

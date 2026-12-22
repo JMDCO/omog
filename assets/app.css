@@ -1,7 +1,7 @@
 
 /* ==========================================================================
    Omog Web UI v2 · reworked 6-tab layout from the Dec 21 wireframes
-   Plain CSS only (zero Tailwind). Colors come from tokens.css --omog-* roles.
+   Plain CSS only. Colors come from tokens.css --omog-* roles.
    ========================================================================== */
 
 /* Extra discovered Omarchy themes shown in the Settings picker (preview palettes) */
@@ -1099,7 +1099,7 @@ button.brand:focus-visible { outline: 2px solid var(--omog-focus); outline-offse
 
 
 /* ==========================================================================
-   Omog v2.0 Live Web UI additions (zero Tailwind, semantic --omog-* tokens)
+   Omog v2.0 Live Web UI additions (semantic --omog-* tokens)
    ========================================================================== */
 
 :root {
