@@ -19,7 +19,7 @@
   /* Single authoritative keybinds table rendered in BOTH ? modal and Settings 08 */
   const KEYBINDS = [
     { keys: ["1", "2", "3", "4", "5"], action: "Switch main tabs (Dashboard, Search, Traffic, Library, News)" },
-    { keys: ["S", "6"], action: "Open Settings" },
+    { keys: ["6", "S"], action: "Open Settings" },
     { keys: ["r"], action: "Context-aware refresh for the active tab" },
     { keys: ["Shift+R"], action: "Global refresh across all tabs (honors cooldowns & single-flight locks)" },
     { keys: ["/"], action: "Focus search input on active tab (or jump to Search)" },
@@ -864,7 +864,7 @@
     tb.innerHTML = rows.map((e) => {
       const ready = parseJsonArr(e.ready_for_json);
       const seeding = !!e.seeding_active;
-      const quarantined = e.vetting_status === "quarantined";
+      const quarantined = e.vetting_status === "quarantined" || e.vetting_status === "held";
       return '<tr data-lib-id="' + esc(e.id) + '">'
         + '<td><span class="name">' + esc(e.id) + "</span></td>"
         + '<td><span class="mono muted">' + esc(e.category || e.item_type) + "</span></td>"
@@ -1132,6 +1132,8 @@
     $("#news-linked").hidden = true;
     $("#news-inspect").hidden = true;
     const pull = $("#news-pull");
+    // Policy stories are general/non-downloadable: no Pull (spec §9.2).
+    pull.hidden = String(item.kind || "").toLowerCase() === "policy";
     pull.disabled = false;
     pull.textContent = "Pull";
     openBackdrop("news-backdrop", trigger, ".modal-x");

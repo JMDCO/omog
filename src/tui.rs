@@ -48,7 +48,7 @@ pub struct Keybind {
 
 pub const KEYBINDS: &[Keybind] = &[
     Keybind { group: "Navigation", keys: "1 2 3 4 5", action: "Switch main tabs (Dashboard, Search, Traffic, Library, News)" },
-    Keybind { group: "Navigation", keys: "S / 6", action: "Open Settings" },
+    Keybind { group: "Navigation", keys: "6 / S", action: "Open Settings" },
     Keybind { group: "Navigation", keys: "[ ] / Tab", action: "Previous / next sub-tab or section (Traffic, Library, Search, Settings)" },
     Keybind { group: "Navigation", keys: "↑ ↓ / j k", action: "Move selection in the active list (or settings rows)" },
     Keybind { group: "Navigation", keys: "← → / h l", action: "Switch sub-tabs / settings sections" },
@@ -78,6 +78,12 @@ pub const KEYBINDS_READONLY_NOTE: &str = "Read-only for beta — custom remappin
 // Tabs
 // ---------------------------------------------------------------------------
 
+/// True when a Library item is held by vetting (`quarantined`; `held` accepted defensively)
+/// and must never be seeded (spec 7.4).
+fn is_held_status(status: &str) -> bool {
+    status == "quarantined" || status == "held"
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Tab {
     Dashboard,
@@ -105,7 +111,7 @@ impl Tab {
             Tab::Traffic => "3 TRAFFIC",
             Tab::Library => "4 LIBRARY",
             Tab::News => "5 NEWS",
-            Tab::Settings => "S SETTINGS",
+            Tab::Settings => "6 SETTINGS",
         }
     }
 
@@ -117,7 +123,7 @@ impl Tab {
             Tab::Traffic => "3 TRAF",
             Tab::Library => "4 LIB",
             Tab::News => "5 NEWS",
-            Tab::Settings => "S SET",
+            Tab::Settings => "6 SET",
         }
     }
 
@@ -1196,7 +1202,7 @@ impl TuiState {
                 Ok(_) => self.set_flash(format!("Stopped seeding {}", entry.id)),
                 Err(e) => self.set_flash(format!("Stop seeding failed: {e}")),
             }
-        } else if entry.vetting_status == "quarantined" {
+        } else if is_held_status(&entry.vetting_status) {
             self.set_flash(format!("Seed disabled: {} is held by vetting (quarantined)", entry.id));
         } else {
             let mut cfg = self.cfg.clone();
@@ -2542,7 +2548,7 @@ fn draw_library(f: &mut Frame, area: Rect, st: &mut TuiState, pal: &Pal) {
         .library
         .iter()
         .map(|e| {
-            let held = e.vetting_status == "quarantined";
+            let held = is_held_status(&e.vetting_status);
             let style = if held || e.vetting_status == "unvetted" {
                 Style::default().fg(pal.warn)
             } else {
@@ -2692,7 +2698,7 @@ fn draw_news(f: &mut Frame, area: Rect, st: &mut TuiState, pal: &Pal) {
     f.render_widget(Paragraph::new(lines).wrap(Wrap { trim: false }).block(b), detail_area);
 }
 
-// ---- S SETTINGS -----------------------------------------------------------
+// ---- 6 SETTINGS -----------------------------------------------------------
 
 fn check(on: bool) -> &'static str {
     if on { "[✓]" } else { "[ ]" }
@@ -3670,7 +3676,7 @@ mod tests {
         let mut st = loaded(&db);
         let mut t = term(160, 40);
         let screen = draw_sized(&mut t, &mut st);
-        for label in ["1 DASHBOARD", "2 SEARCH", "3 TRAFFIC", "4 LIBRARY", "5 NEWS", "S SETTINGS"] {
+        for label in ["1 DASHBOARD", "2 SEARCH", "3 TRAFFIC", "4 LIBRARY", "5 NEWS", "6 SETTINGS"] {
             assert!(screen.contains(label), "{label}\n{screen}");
         }
         assert!(screen.contains("VETTING: ON"), "{screen}");

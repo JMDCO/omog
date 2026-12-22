@@ -28,6 +28,8 @@ use std::time::UNIX_EPOCH;
 pub const STATUS_VETTED: &str = "vetted";
 pub const STATUS_UNVETTED: &str = "unvetted";
 pub const STATUS_QUARANTINED: &str = "quarantined";
+/// Defensive alias: no code path writes `held`, but a held item must never be seeded.
+pub const STATUS_HELD: &str = "held";
 
 /// Outgoing BitTorrent client identity (BEP 10 extended handshake "v" string,
 /// HTTP tracker User-Agent). See librqbit notes on outgoing_client_identity().
@@ -304,7 +306,7 @@ pub async fn seed_library_item(
     let entry = db.get_library_entry(id)?;
     let path = PathBuf::from(&entry.dest_path);
 
-    if entry.vetting_status == STATUS_QUARANTINED {
+    if entry.vetting_status == STATUS_QUARANTINED || entry.vetting_status == STATUS_HELD {
         return Ok(SeedOutcome {
             id: entry.id.clone(),
             status: "quarantined".into(),
