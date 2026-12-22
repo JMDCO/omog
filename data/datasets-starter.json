@@ -1,6 +1,6 @@
 {
   "schema_version": "omog_datasets_starter_v2",
-  "generated_by": "Mimir · Master Researcher",
+  "generated_by": "Omog starter catalog",
   "target": "Omog Dec 25, 2026 beta, aligned to DaVinci Omog v2.0 Design Pack",
   "verified_live": "Mon Dec 21, 2026 evening CT",
   "scope": "Research only. Only HF API JSON, datasets-server JSON, README text, and hub catalog metadata (NostrFace stats JSON, OpenFace catalog snapshot JSONL, Academic Torrents database.xml) were fetched. No dataset files downloaded.",

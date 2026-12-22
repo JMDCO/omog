@@ -1,10 +1,10 @@
 {
   "schema_version": "omog_tools_starter_v2",
-  "generated_by": "Mimir · Master Researcher",
-  "target": "Omog Dec 25, 2026 beta (Daedalus buildout), aligned to DaVinci Omog v2.0 Design Pack (/workspace/omog-design/DESIGN-SPEC.md)",
-  "source_catalog": "/workspace/mimir/research/omog-tools-starter-catalog.json (omog_tools_catalog_v1, live-verified Sun Dec 20, 2026)",
+  "generated_by": "Omog starter catalog",
+  "target": "Omog Dec 25, 2026 beta (Daedalus buildout), aligned to DaVinci Omog v2.0 Design Pack (Omog v2.0 Design Spec)",
+  "source_catalog": "omog-tools-starter-catalog.json (omog_tools_catalog_v1, live-verified Sun Dec 20, 2026)",
   "verified_live": "Tool metadata: Sun Dec 20, 2026 (unchanged). Repo existence/archived flag and releases.atom titles re-checked Mon Dec 21, 2026 evening CT.",
-  "scope": "Research only. No binaries downloaded or installed. /mnt/Expansion not touched.",
+  "scope": "Research only. No binaries downloaded or installed. local drives not touched.",
   "label_alignment": {
     "top_level_categories": [
       "Models",
@@ -23,13 +23,13 @@
       "slug": "oathburn",
       "open_decision": true,
       "blocks_beta": false,
-      "note": "Open for Mick: Oathburn (Oathbreaker-AI/oathburn) is the clearest active continuation found for Heretic, and calls itself a maintained fork, but Heretic's author named no successor. Mick may prefer to list Heretic only, or both. Only prereleases exist (v2.2.0rc1/rc2), so /releases/latest returns 404."
+      "note": "Open decision: Oathburn (Oathbreaker-AI/oathburn) is the clearest active continuation found for Heretic, and calls itself a maintained fork, but Heretic's author named no successor. The maintainer may prefer to list Heretic only, or both. Only prereleases exist (v2.2.0rc1/rc2), so /releases/latest returns 404."
     },
     {
       "slug": "heretic",
       "open_decision": true,
       "blocks_beta": false,
-      "note": "Open for Mick: p-e-w/heretic is archived upstream (read-only since 2026-11-28). Kept as an archived reference (include_in_starter=false). Snapshotting v2.1.0 for preservation is optional and needs Mick's yes; nothing is downloaded."
+      "note": "Open decision: p-e-w/heretic is archived upstream (read-only since 2026-11-28). Kept as an archived reference (include_in_starter=false). Snapshotting v2.1.0 for preservation is optional and needs the maintainer's approval; nothing is downloaded."
     }
   ],
   "release_drift_since_dec20": [
@@ -151,10 +151,10 @@
           "repo": "AUR"
         }
       ],
-      "homelab_fit": "Runs on Linux and macOS; README lists NVIDIA, AMD, Intel GPUs and Vulkan. Strix Halo ROCm training not tested here.",
-      "seeding_strategy": "Mirror Unsloth-Desktop-Ubuntu.deb / .AppImage and the macOS dmg, verify against GitHub digest, build deterministic v1 torrent; store /mnt/Expansion/AI-Tools/training-uncensoring/unsloth/<version>/. GitHub release URL returns 302 to a signed release-assets.githubusercontent.com URL that expires in about 1 hour; CDN supports byte ranges (206). Usable as ws= only if the client follows redirects; omog's own seed is the reliable web seed.",
+      "hardware_fit": "Runs on Linux and macOS; README lists NVIDIA, AMD, Intel GPUs and Vulkan. Strix Halo ROCm training not tested here.",
+      "seeding_strategy": "Mirror Unsloth-Desktop-Ubuntu.deb / .AppImage and the macOS dmg, verify against GitHub digest, build deterministic v1 torrent; store <tools_library_dir>/training-uncensoring/unsloth/<version>/. GitHub release URL returns 302 to a signed release-assets.githubusercontent.com URL that expires in about 1 hour; CDN supports byte ranges (206). Usable as ws= only if the client follows redirects; omog's own seed is the reliable web seed.",
       "include_in_starter": true,
-      "storage_path_template": "/mnt/Expansion/AI-Tools/training-uncensoring/unsloth/<version>/",
+      "storage_path_template": "<tools_library_dir>/training-uncensoring/unsloth/<version>/",
       "item_type": "tool",
       "top_level_category": "Tools",
       "category_label": "Tools · training-uncensoring",
@@ -204,11 +204,11 @@
         "source"
       ],
       "aur_packages": [],
-      "homelab_fit": "Python; GPU backend for Strix Halo not verified.",
+      "hardware_fit": "Python; GPU backend for Strix Halo not verified.",
       "upstream_status": "active fork; predecessor p-e-w/heretic archived 2026-11-28",
-      "seeding_strategy": "Snapshot the source tarball for tag v2.2.0rc2 (codeload) or PyPI sdist, record SHA-256 ourselves, deterministic v1 torrent; /mnt/Expansion/AI-Tools/training-uncensoring/oathburn/<version>/.",
+      "seeding_strategy": "Snapshot the source tarball for tag v2.2.0rc2 (codeload) or PyPI sdist, record SHA-256 ourselves, deterministic v1 torrent; <tools_library_dir>/training-uncensoring/oathburn/<version>/.",
       "include_in_starter": true,
-      "storage_path_template": "/mnt/Expansion/AI-Tools/training-uncensoring/oathburn/<version>/",
+      "storage_path_template": "<tools_library_dir>/training-uncensoring/oathburn/<version>/",
       "item_type": "tool",
       "top_level_category": "Tools",
       "category_label": "Tools · training-uncensoring",
@@ -223,7 +223,7 @@
         "Oathburn 2.2.0rc1"
       ],
       "open_decision": true,
-      "decision_note": "Open for Mick: Oathburn (Oathbreaker-AI/oathburn) is the clearest active continuation found for Heretic, and calls itself a maintained fork, but Heretic's author named no successor. Mick may prefer to list Heretic only, or both. Only prereleases exist (v2.2.0rc1/rc2), so /releases/latest returns 404."
+      "decision_note": "Open decision: Oathburn (Oathbreaker-AI/oathburn) is the clearest active continuation found for Heretic, and calls itself a maintained fork, but Heretic's author named no successor. The maintainer may prefer to list Heretic only, or both. Only prereleases exist (v2.2.0rc1/rc2), so /releases/latest returns 404."
     },
     {
       "slug": "heretic",
@@ -269,11 +269,11 @@
         "source"
       ],
       "aur_packages": [],
-      "homelab_fit": "Archived; use Oathburn for new installs.",
+      "hardware_fit": "Archived; use Oathburn for new installs.",
       "upstream_status": "archived",
       "include_in_starter": false,
       "seeding_strategy": "Optional preservation snapshot of v2.1.0 zip + sigstore bundle only.",
-      "storage_path_template": "/mnt/Expansion/AI-Tools/training-uncensoring/heretic/<version>/",
+      "storage_path_template": "<tools_library_dir>/training-uncensoring/heretic/<version>/",
       "item_type": "tool",
       "top_level_category": "Tools",
       "category_label": "Tools · training-uncensoring",
@@ -283,7 +283,7 @@
         "archived": true
       },
       "open_decision": true,
-      "decision_note": "Open for Mick: p-e-w/heretic is archived upstream (read-only since 2026-11-28). Kept as an archived reference (include_in_starter=false). Snapshotting v2.1.0 for preservation is optional and needs Mick's yes; nothing is downloaded.",
+      "decision_note": "Open decision: p-e-w/heretic is archived upstream (read-only since 2026-11-28). Kept as an archived reference (include_in_starter=false). Snapshotting v2.1.0 for preservation is optional and needs the maintainer's approval; nothing is downloaded.",
       "badges": [
         "archived-upstream"
       ]
@@ -320,10 +320,10 @@
         "source"
       ],
       "aur_packages": [],
-      "homelab_fit": "Python; README lists AMD GPU support. Strix Halo not tested here.",
-      "seeding_strategy": "Snapshot source tarball of tag v0.22.0, hash it, deterministic v1 torrent; /mnt/Expansion/AI-Tools/training-uncensoring/axolotl/<version>/.",
+      "hardware_fit": "Python; README lists AMD GPU support. Strix Halo not tested here.",
+      "seeding_strategy": "Snapshot source tarball of tag v0.22.0, hash it, deterministic v1 torrent; <tools_library_dir>/training-uncensoring/axolotl/<version>/.",
       "include_in_starter": true,
-      "storage_path_template": "/mnt/Expansion/AI-Tools/training-uncensoring/axolotl/<version>/",
+      "storage_path_template": "<tools_library_dir>/training-uncensoring/axolotl/<version>/",
       "item_type": "tool",
       "top_level_category": "Tools",
       "category_label": "Tools · training-uncensoring",
@@ -373,10 +373,10 @@
         "source"
       ],
       "aur_packages": [],
-      "homelab_fit": "Python; README links AMD ROCm docs.",
-      "seeding_strategy": "Snapshot source tarball of tag v0.9.5, hash, deterministic v1 torrent; /mnt/Expansion/AI-Tools/training-uncensoring/llamafactory/<version>/.",
+      "hardware_fit": "Python; README links AMD ROCm docs.",
+      "seeding_strategy": "Snapshot source tarball of tag v0.9.5, hash, deterministic v1 torrent; <tools_library_dir>/training-uncensoring/llamafactory/<version>/.",
       "include_in_starter": true,
-      "storage_path_template": "/mnt/Expansion/AI-Tools/training-uncensoring/llamafactory/<version>/",
+      "storage_path_template": "<tools_library_dir>/training-uncensoring/llamafactory/<version>/",
       "item_type": "tool",
       "top_level_category": "Tools",
       "category_label": "Tools · training-uncensoring",
@@ -486,10 +486,10 @@
           "repo": "AUR"
         }
       ],
-      "homelab_fit": "Strix Halo Vulkan/ROCm (homelab already builds both).",
-      "seeding_strategy": "Mirror selected b-build assets (vulkan-x64, cpu x64, macos-arm64), verify digest + attestation, deterministic v1 torrent; /mnt/Expansion/AI-Tools/inference-engine/llama-cpp/<build>/. Track builds, not just stable tags. GitHub release URL returns 302 to a signed release-assets.githubusercontent.com URL that expires in about 1 hour; CDN supports byte ranges (206). Usable as ws= only if the client follows redirects; omog's own seed is the reliable web seed.",
+      "hardware_fit": "Strix Halo Vulkan/ROCm.",
+      "seeding_strategy": "Mirror selected b-build assets (vulkan-x64, cpu x64, macos-arm64), verify digest + attestation, deterministic v1 torrent; <tools_library_dir>/inference-engine/llama-cpp/<build>/. Track builds, not just stable tags. GitHub release URL returns 302 to a signed release-assets.githubusercontent.com URL that expires in about 1 hour; CDN supports byte ranges (206). Usable as ws= only if the client follows redirects; omog's own seed is the reliable web seed.",
       "include_in_starter": true,
-      "storage_path_template": "/mnt/Expansion/AI-Tools/inference-engine/llama-cpp/<version>/",
+      "storage_path_template": "<tools_library_dir>/inference-engine/llama-cpp/<version>/",
       "item_type": "tool",
       "top_level_category": "Tools",
       "category_label": "Tools · inference-engine",
@@ -602,10 +602,10 @@
           "repo": "AUR"
         }
       ],
-      "homelab_fit": "Strix Halo via ROCm or Vulkan packages.",
-      "seeding_strategy": "Mirror Linux amd64, ROCm and macOS archives + sha256sum.txt; verify; deterministic v1 torrent; /mnt/Expansion/AI-Tools/inference-engine/ollama/<version>/. GitHub release URL returns 302 to a signed release-assets.githubusercontent.com URL that expires in about 1 hour; CDN supports byte ranges (206). Usable as ws= only if the client follows redirects; omog's own seed is the reliable web seed.",
+      "hardware_fit": "Strix Halo via ROCm or Vulkan packages.",
+      "seeding_strategy": "Mirror Linux amd64, ROCm and macOS archives + sha256sum.txt; verify; deterministic v1 torrent; <tools_library_dir>/inference-engine/ollama/<version>/. GitHub release URL returns 302 to a signed release-assets.githubusercontent.com URL that expires in about 1 hour; CDN supports byte ranges (206). Usable as ws= only if the client follows redirects; omog's own seed is the reliable web seed.",
       "include_in_starter": true,
-      "storage_path_template": "/mnt/Expansion/AI-Tools/inference-engine/ollama/<version>/",
+      "storage_path_template": "<tools_library_dir>/inference-engine/ollama/<version>/",
       "item_type": "tool",
       "top_level_category": "Tools",
       "category_label": "Tools · inference-engine",
@@ -685,10 +685,10 @@
         "python"
       ],
       "aur_packages": [],
-      "homelab_fit": "M2 Air only (Apple Silicon, macOS 15+); not for the Linux homelab.",
-      "seeding_strategy": "Mirror dmg + wheels, verify digest, deterministic v1 torrent; /mnt/Expansion/AI-Tools/inference-engine/omlx/<version>/. GitHub release URL returns 302 to a signed release-assets.githubusercontent.com URL that expires in about 1 hour; CDN supports byte ranges (206). Usable as ws= only if the client follows redirects; omog's own seed is the reliable web seed.",
+      "hardware_fit": "M2 Air only (Apple Silicon, macOS 15+); macOS only.",
+      "seeding_strategy": "Mirror dmg + wheels, verify digest, deterministic v1 torrent; <tools_library_dir>/inference-engine/omlx/<version>/. GitHub release URL returns 302 to a signed release-assets.githubusercontent.com URL that expires in about 1 hour; CDN supports byte ranges (206). Usable as ws= only if the client follows redirects; omog's own seed is the reliable web seed.",
       "include_in_starter": true,
-      "storage_path_template": "/mnt/Expansion/AI-Tools/inference-engine/omlx/<version>/",
+      "storage_path_template": "<tools_library_dir>/inference-engine/omlx/<version>/",
       "item_type": "tool",
       "top_level_category": "Tools",
       "category_label": "Tools · inference-engine",
@@ -777,10 +777,10 @@
           "repo": "AUR"
         }
       ],
-      "homelab_fit": "Weak today: AMD guide lists RDNA3/RDNA4 only; roadmap issue #541 has 'Strix Halo UMA support' unchecked. NVIDIA-first.",
-      "seeding_strategy": "Mirror wheels for preservation/other rigs; deterministic v1 torrent; /mnt/Expansion/AI-Tools/inference-engine/freetoken/<version>/. GitHub release URL returns 302 to a signed release-assets.githubusercontent.com URL that expires in about 1 hour; CDN supports byte ranges (206). Usable as ws= only if the client follows redirects; omog's own seed is the reliable web seed.",
+      "hardware_fit": "Weak today: AMD guide lists RDNA3/RDNA4 only; roadmap issue #541 has 'Strix Halo UMA support' unchecked. NVIDIA-first.",
+      "seeding_strategy": "Mirror wheels for preservation/other rigs; deterministic v1 torrent; <tools_library_dir>/inference-engine/freetoken/<version>/. GitHub release URL returns 302 to a signed release-assets.githubusercontent.com URL that expires in about 1 hour; CDN supports byte ranges (206). Usable as ws= only if the client follows redirects; omog's own seed is the reliable web seed.",
       "include_in_starter": true,
-      "storage_path_template": "/mnt/Expansion/AI-Tools/inference-engine/freetoken/<version>/",
+      "storage_path_template": "<tools_library_dir>/inference-engine/freetoken/<version>/",
       "item_type": "tool",
       "top_level_category": "Tools",
       "category_label": "Tools · inference-engine",
@@ -886,10 +886,10 @@
           "repo": "AUR"
         }
       ],
-      "homelab_fit": "Possible via ROCm build; heavier than llama.cpp on Strix Halo.",
-      "seeding_strategy": "Mirror sdist + selected wheels; verify digest; deterministic v1 torrent; /mnt/Expansion/AI-Tools/inference-engine/vllm/<version>/. GitHub release URL returns 302 to a signed release-assets.githubusercontent.com URL that expires in about 1 hour; CDN supports byte ranges (206). Usable as ws= only if the client follows redirects; omog's own seed is the reliable web seed.",
+      "hardware_fit": "Possible via ROCm build; heavier than llama.cpp on Strix Halo.",
+      "seeding_strategy": "Mirror sdist + selected wheels; verify digest; deterministic v1 torrent; <tools_library_dir>/inference-engine/vllm/<version>/. GitHub release URL returns 302 to a signed release-assets.githubusercontent.com URL that expires in about 1 hour; CDN supports byte ranges (206). Usable as ws= only if the client follows redirects; omog's own seed is the reliable web seed.",
       "include_in_starter": true,
-      "storage_path_template": "/mnt/Expansion/AI-Tools/inference-engine/vllm/<version>/",
+      "storage_path_template": "<tools_library_dir>/inference-engine/vllm/<version>/",
       "item_type": "tool",
       "top_level_category": "Tools",
       "category_label": "Tools · inference-engine",
@@ -938,10 +938,10 @@
         "python"
       ],
       "aur_packages": [],
-      "homelab_fit": "M2 Air MLX.",
-      "seeding_strategy": "Snapshot source tarball / PyPI sdist, hash, deterministic v1 torrent; /mnt/Expansion/AI-Tools/inference-engine/mlx-lm/<version>/.",
+      "hardware_fit": "M2 Air MLX.",
+      "seeding_strategy": "Snapshot source tarball / PyPI sdist, hash, deterministic v1 torrent; <tools_library_dir>/inference-engine/mlx-lm/<version>/.",
       "include_in_starter": true,
-      "storage_path_template": "/mnt/Expansion/AI-Tools/inference-engine/mlx-lm/<version>/",
+      "storage_path_template": "<tools_library_dir>/inference-engine/mlx-lm/<version>/",
       "item_type": "tool",
       "top_level_category": "Tools",
       "category_label": "Tools · inference-engine",
@@ -1025,10 +1025,10 @@
           "repo": "AUR"
         }
       ],
-      "homelab_fit": "Mick's Hermes agent on the homelab; Arch CLI.",
-      "seeding_strategy": "Mirror source tarball of v1.0.8 (hash ourselves) and optionally desktop installers; deterministic v1 torrent; /mnt/Expansion/AI-Tools/agent-harness/hermes-agent/<version>/.",
+      "hardware_fit": "Arch CLI.",
+      "seeding_strategy": "Mirror source tarball of v1.0.8 (hash ourselves) and optionally desktop installers; deterministic v1 torrent; <tools_library_dir>/agent-harness/hermes-agent/<version>/.",
       "include_in_starter": true,
-      "storage_path_template": "/mnt/Expansion/AI-Tools/agent-harness/hermes-agent/<version>/",
+      "storage_path_template": "<tools_library_dir>/agent-harness/hermes-agent/<version>/",
       "item_type": "tool",
       "top_level_category": "Tools",
       "category_label": "Tools · agent-harness",
@@ -1122,10 +1122,10 @@
           "repo": "AUR (flagged out-of-date 2026-11-18)"
         }
       ],
-      "homelab_fit": "Arch CLI on the homelab; macOS arm64 build for the Air.",
-      "seeding_strategy": "Mirror linux-x64 and darwin-arm64 archives + SHA256SUMS, verify digest + attestation; deterministic v1 torrent; /mnt/Expansion/AI-Tools/agent-harness/opencode/<version>/. GitHub release URL returns 302 to a signed release-assets.githubusercontent.com URL that expires in about 1 hour; CDN supports byte ranges (206). Usable as ws= only if the client follows redirects; omog's own seed is the reliable web seed.",
+      "hardware_fit": "Arch CLI; macOS arm64 build available.",
+      "seeding_strategy": "Mirror linux-x64 and darwin-arm64 archives + SHA256SUMS, verify digest + attestation; deterministic v1 torrent; <tools_library_dir>/agent-harness/opencode/<version>/. GitHub release URL returns 302 to a signed release-assets.githubusercontent.com URL that expires in about 1 hour; CDN supports byte ranges (206). Usable as ws= only if the client follows redirects; omog's own seed is the reliable web seed.",
       "include_in_starter": true,
-      "storage_path_template": "/mnt/Expansion/AI-Tools/agent-harness/opencode/<version>/",
+      "storage_path_template": "<tools_library_dir>/agent-harness/opencode/<version>/",
       "item_type": "tool",
       "top_level_category": "Tools",
       "category_label": "Tools · agent-harness",
@@ -1215,10 +1215,10 @@
           "repo": "AUR"
         }
       ],
-      "homelab_fit": "Arch CLI; Vulkan local-model builds exist.",
-      "seeding_strategy": "Mirror Linux gnu CLI + macOS arm64 CLI archives; verify digest + attestation; deterministic v1 torrent; /mnt/Expansion/AI-Tools/agent-harness/goose/<version>/. GitHub release URL returns 302 to a signed release-assets.githubusercontent.com URL that expires in about 1 hour; CDN supports byte ranges (206). Usable as ws= only if the client follows redirects; omog's own seed is the reliable web seed.",
+      "hardware_fit": "Arch CLI; Vulkan local-model builds exist.",
+      "seeding_strategy": "Mirror Linux gnu CLI + macOS arm64 CLI archives; verify digest + attestation; deterministic v1 torrent; <tools_library_dir>/agent-harness/goose/<version>/. GitHub release URL returns 302 to a signed release-assets.githubusercontent.com URL that expires in about 1 hour; CDN supports byte ranges (206). Usable as ws= only if the client follows redirects; omog's own seed is the reliable web seed.",
       "include_in_starter": true,
-      "storage_path_template": "/mnt/Expansion/AI-Tools/agent-harness/goose/<version>/",
+      "storage_path_template": "<tools_library_dir>/agent-harness/goose/<version>/",
       "item_type": "tool",
       "top_level_category": "Tools",
       "category_label": "Tools · agent-harness",

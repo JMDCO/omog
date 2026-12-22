@@ -1,6 +1,6 @@
 
 /* ==========================================================================
-   Omog Web UI v2 · reworked 6-tab layout from Mick's Dec 21 wireframes
+   Omog Web UI v2 · reworked 6-tab layout from the Dec 21 wireframes
    Plain CSS only (zero Tailwind). Colors come from tokens.css --omog-* roles.
    ========================================================================== */
 
@@ -776,7 +776,7 @@ main { min-height: 0; position: relative; }
 .trow { grid-template-columns: minmax(0, 1fr); }
 
 /* ==========================================================================
-   Mick's 8 tweaks (Dec 21, 9:21 PM)
+   Design pass: 8 tweaks (Dec 21, 9:21 PM)
    ========================================================================== */
 :root { --omog-surface-2: var(--omog-surface-raised); }
 
@@ -1007,7 +1007,7 @@ main { min-height: 0; position: relative; }
 button:focus-visible, a:focus-visible, input:focus-visible { outline: 2px solid var(--omog-focus); outline-offset: 2px; }
 
 /* ==========================================================================
-   Pass 3 (Dec 21, 10 PM) · Mick's 8 final tweaks
+   Pass 3 (Dec 21, 10 PM) · Design pass: 8 final tweaks
    ========================================================================== */
 .sr-only { position: absolute !important; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 
@@ -1443,9 +1443,14 @@ html, body, .app {
   .vitals-row {
     grid-template-columns: minmax(0, 1fr);
   }
-  .vital-boxes {
-    grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)) !important;
+  /* Phase 4 · DaVinci 960px polish: min 240px per cell so the 5-cell strip wraps 3+2
+     at a 960px half-screen split; sub-lines wrap instead of being trimmed. */
+  .vital-boxes, .vital-boxes[data-count] {
+    grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)) !important;
   }
+  .vital-boxes .vbox { border-bottom: var(--omog-border-w) solid var(--omog-border); }
+  .vital-boxes .vbox .lbl, .vital-boxes .vbox .sub { white-space: normal; overflow-wrap: anywhere; }
+  .vital-boxes .vbox.throughput .val { white-space: normal; }
   .combined-grid,
   .traffic-grid,
   #screen-search,

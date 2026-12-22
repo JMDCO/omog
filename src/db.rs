@@ -1775,7 +1775,7 @@ mod tests {
         }
     }
 
-    /// Mirrors Mick's live catalog: tag-only "unsloth" models are newer than the real
+    /// Mirrors the live catalog: tag-only "unsloth" models are newer than the real
     /// unsloth repos, so plain release_ts ordering used to put them on top.
     fn unsloth_fixture() -> Database {
         let db = Database::open_in_memory().unwrap();

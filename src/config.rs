@@ -90,20 +90,34 @@ pub struct OmogConfig {
     pub dashboard_vitals: Vec<String>,
 }
 
+fn home_dir() -> PathBuf {
+    std::env::var_os("HOME")
+        .filter(|h| !h.is_empty())
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from("/tmp"))
+}
+
+/// XDG base directory: `$VAR` when set to an absolute path, otherwise `$HOME/<fallback>`.
+fn xdg_dir(var: &str, home: &Path, fallback: &str) -> PathBuf {
+    match std::env::var_os(var).map(PathBuf::from) {
+        Some(p) if p.is_absolute() => p,
+        _ => home.join(fallback),
+    }
+}
+
 impl Default for OmogConfig {
     fn default() -> Self {
-        let home = std::env::var_os("HOME")
-            .map(PathBuf::from)
-            .unwrap_or_else(|| PathBuf::from("/tmp"));
+        let home = home_dir();
+        let data = xdg_dir("XDG_DATA_HOME", &home, ".local/share").join("omog");
         Self {
-            storage_layout: "two_tier".to_string(),
-            staging_dir: PathBuf::from("/mnt/Vault/torrents/incomplete"),
-            quarantine_dir: PathBuf::from("/mnt/Vault/torrents/quarantine"),
-            state_dir: PathBuf::from("/mnt/Vault/torrents/state"),
+            storage_layout: "single_drive".to_string(),
+            staging_dir: data.join("torrents/incomplete"),
+            quarantine_dir: data.join("torrents/quarantine"),
+            state_dir: xdg_dir("XDG_STATE_HOME", &home, ".local/state").join("omog"),
             archive_enabled: true,
-            weights_library_dir: PathBuf::from("/mnt/Expansion/Models"),
+            weights_library_dir: data.join("library/models"),
             separate_tools_dir: true,
-            tools_library_dir: PathBuf::from("/mnt/Expansion/AI-Tools"),
+            tools_library_dir: data.join("library/tools"),
             bind_addrs: vec!["127.0.0.1:7879".to_string()],
             bind_interface: None,
             omarchy_theme_dir: home.join(".local/state/omarchy/current"),
@@ -175,11 +189,11 @@ impl OmogConfig {
     }
 
     pub fn detect_environment(&self) -> DetectedEnvironment {
-        let vault_exists = Path::new("/mnt/Vault/torrents").exists() || self.staging_dir.exists();
+        let vault_exists = self.staging_dir.exists();
         let expansion_models_exists =
-            Path::new("/mnt/Expansion/Models").exists() || self.weights_library_dir.exists();
+            self.weights_library_dir.exists();
         let expansion_tools_exists =
-            Path::new("/mnt/Expansion/AI-Tools").exists() || self.tools_library_dir.exists();
+            self.effective_tools_dir().exists();
         let omarchy_theme_present = self.omarchy_theme_dir.join("theme/colors.toml").exists();
         let detected_layout = if vault_exists && expansion_models_exists {
             "two_tier"
@@ -321,7 +335,7 @@ mod tests {
 
     #[test]
     fn accepts_loopback_and_tailscale() {
-        let cfg = OmogConfig { bind_addrs: vec!["127.0.0.1:7879".into(), "100.92.177.57:7879".into()], ..Default::default() };
+        let cfg = OmogConfig { bind_addrs: vec!["127.0.0.1:7879".into(), "100.64.0.10:7879".into()], ..Default::default() };
         assert!(cfg.validate().is_ok());
     }
 

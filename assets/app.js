@@ -704,8 +704,8 @@
     const wantType = state.libSub === "tools" ? "tool" : (state.libSub === "datasets" ? "dataset" : "model");
     const cfg = (state.settings && state.settings.config) || {};
     $("#library-root").textContent = wantType === "tool"
-      ? (cfg.tools_library_dir || "/mnt/Expansion/AI-Tools")
-      : (cfg.weights_library_dir || "/mnt/Expansion/Models");
+      ? (cfg.tools_library_dir || "")
+      : (cfg.weights_library_dir || "");
 
     $$("#library-subtabs .subtab").forEach((b) => {
       b.setAttribute("aria-selected", String(b.dataset.sub === state.libSub));

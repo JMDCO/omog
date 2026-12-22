@@ -1,6 +1,6 @@
 {
   "schema_version": "omog_news_feeds_v2",
-  "generated_by": "Mimir · Master Researcher",
+  "generated_by": "Omog starter catalog",
   "target": "Omog Dec 25, 2026 beta, aligned to the v2.0 4-checkbox News UI (DESIGN-SPEC §7.5; mockup data-cat model/tool/dataset/policy)",
   "verified_live": "Every listed feed URL returned HTTP 200 and parsed as RSS/Atom on Mon Dec 21, 2026, 10:19 PM CT. supports_etag is true only when a conditional GET with the server's validator returned 304.",
   "scope": "Research only. Feed XML and headers only.",

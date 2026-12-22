@@ -1,22 +1,74 @@
 # Omog (`omog`)
 
-Clean-room, single-binary Rust P2P client and hub for open-source AI weights and curated AI tools.
+Omog is a clean-room, single-binary Rust peer-to-peer client and hub for open-source AI **Models**, **Datasets**, and curated AI **Tools**.
 
-- **License:** Dual-licensed under `MIT OR Apache-2.0` (`LICENSE-MIT`, `LICENSE-APACHE`).
-- **Stack:** Pure Rust (edition 2024), `librqbit` 9.1 (`rust-tls`) behind a `TorrentEngine` trait, bundled `rusqlite`, `axum` 0.8 REST + SSE daemon, plain semantic HTML + custom CSS Web UI (**zero Tailwind**), `ratatui` 0.29 keyboard-first TUI, `clap` JSON/NDJSON CLI, and JSON-RPC 2.0 MCP server (stdio + localhost HTTP `/mcp`).
-- **Omarchy-first, Linux-portable:** Dynamically reads `~/.local/state/omarchy/current/theme/colors.toml` (plus `theme.name`) for both TUI and Web UI (`/v1/theme.css`), with built-in Dark, Light, and High-Contrast fallbacks.
-- **Two-tier NVMe → HDD safety pipeline:** Staging & state stay strictly on NVMe (`/mnt/Vault/torrents/{incomplete,quarantine,state}`); verification enforces NTFS path safety, `O_NOFOLLOW`, SHA-256, and GGUF/SafeTensors/tool header checks before atomic intra-FS promotion into `/mnt/Expansion/Models` or `/mnt/Expansion/AI-Tools`.
+**Status:** v2.0 Beta (version `0.2.0`). See [Beta limitations](#beta-limitations) and [CHANGELOG.md](CHANGELOG.md).
 
-## Quick Commands
+- **License:** Dual-licensed under `MIT OR Apache-2.0` ([LICENSE-MIT](LICENSE-MIT), [LICENSE-APACHE](LICENSE-APACHE)).
+- **Stack:** Rust (edition 2024), `librqbit` 9.1 (`rust-tls`) behind a `TorrentEngine` trait, bundled `rusqlite`, `axum` 0.8 REST + SSE daemon, plain semantic HTML and custom CSS Web UI (**zero Tailwind**), `ratatui` 0.29 keyboard-first TUI, `clap` CLI with JSON/NDJSON output, and a JSON-RPC 2.0 MCP server (stdio + localhost HTTP `/mcp`).
+- **Omarchy-first, Linux-portable:** Reads the active Omarchy theme from `~/.local/state/omarchy/current/theme/colors.toml` and discovers installed Omarchy themes for the Web UI theme picker. Built-in Dark, Light, and High-Contrast fallbacks are used on non-Omarchy systems.
+
+## Features in the v2.0 Beta
+
+- **Web UI** served by the daemon on `http://127.0.0.1:7879`: six tabs, `DASHBOARD`, `SEARCH`, `TRAFFIC`, `LIBRARY`, `NEWS`, and `SETTINGS` (cog). Responsive layout for desktops, laptops, and tiling-WM half-screen splits.
+- **TUI** (`omog tui`): stripped-down six-tab `ratatui` interface using the active Omarchy terminal palette, with a 70/30 Dashboard (Vitals / Needs Attention), combined transfers, and a rotating news ticker.
+- **Themes:** live Omarchy `colors.toml` discovery, dynamic theme picker listing installed Omarchy themes, and Dark / Light / High-Contrast fallbacks.
+- **Categories:** Models, Tools, and Datasets, with an `A / V / NV` (all / vetted / non-vetted) filter that defaults to `V`.
+- **Malicious-code vetting:** 5-check gate, ON by default. Turning it off requires the confirmation phrase `DISABLE VETTING`. Items handled while vetting is off are flagged `(unvetted)` in the outgoing BEP 10 handshake identity and stamped into `.torrent` metadata and `omog-meta.json`. Library items outside the library can be vetted before seeding.
+- **Quarantine:** failed items stay in quarantine for inspection instead of being promoted.
+- **News:** 28 curated RSS/Atom feeds (Models 7, Tools 8, Datasets 5, Policy & Access 8). `Policy & Access` is opt-in and OFF by default; while it is off, no policy feeds are fetched.
+- **Give-Back Seeding:** community seeding of rare swarms, opt-in and OFF by default.
+- **Agent Queue:** agent-requested pulls wait for approval in the Search sidebar.
+- **MCP server:** stdio (`omog mcp`) and localhost HTTP (`omog mcp --http 127.0.0.1:7879`).
+- **Setup Wizard:** 4-step first-run wizard (`omog setup`, alias `omog init`).
+- **Context-aware refresh:** `r` refreshes the active tab; `Shift+R` runs a global refresh.
+- **Keybinds:** `?` opens the Keybinds modal from any tab; the same table is listed read-only in Settings → 08 Keybinds.
+- **Storage pipeline:** staging, quarantine, and state are kept separate from the library; verification checks NTFS path safety, `O_NOFOLLOW`, SHA-256, and GGUF / SafeTensors / tool headers before promotion.
+
+## Default locations
+
+Defaults follow the XDG base directory specification. Every path can be changed in `config.toml` or with `OMOG_*` environment variables.
+
+| Purpose | Default |
+|---|---|
+| Config | `$XDG_CONFIG_HOME/omog/config.toml` (~`/.config/omog/config.toml`) |
+| State (SQLite DB) | `$XDG_STATE_HOME/omog/` (~`/.local/state/omog/`) |
+| Staging / quarantine | `$XDG_DATA_HOME/omog/torrents/{incomplete,quarantine}/` (~`/.local/share/omog/...`) |
+| Models / Tools library | `$XDG_DATA_HOME/omog/library/{models,tools}/` (~`/.local/share/omog/library/...`) |
+
+For a two-tier NVMe → HDD layout, set the staging paths to the fast drive and the library paths to the archive drive in `config.toml`.
+
+## Quick Start
 
 ```bash
-omog doctor --json
+cargo build --release
+./target/release/omog init          # 4-step Setup Wizard (alias of "setup")
+./target/release/omog daemon        # REST + SSE + Web UI on http://127.0.0.1:7879
+./target/release/omog tui           # keyboard-first terminal UI
+./target/release/omog doctor --json # read-only environment and storage checks
+./target/release/omog status --bar  # single-line JSON for Waybar / Omarchy shell bar
+```
+
+Other commands:
+
+```bash
 omog drops --json
 omog search qwen --json
 omog inspect unsloth/qwen3-32b-gguf --json
 omog verify /path/to/quarantine --asset-type weight --json
-omog daemon
-omog tui
 omog mcp                 # stdio
 omog mcp --http 127.0.0.1:7879
 ```
+
+Run `omog --help` for the full list.
+
+## Beta limitations
+
+- Library **Seed / Stop seeding** in the daemon currently uses the offline `MockEngine`; it records seeding state but does not start a live BitTorrent session.
+- In `librqbit` 9.1 the BEP 10 client identity is set per session, not per torrent. The `(unvetted)` handshake identity therefore reflects the session-wide vetting setting; per-item `(unvetted)` status is stamped into `.torrent` metadata and `omog-meta.json`.
+- **Pull** in the News article modal is disabled and planned for after the beta.
+- The starter catalogs (tools, datasets, news feeds) are snapshots; live metadata sync updates them.
+
+## License
+
+Licensed under either of MIT or Apache-2.0, at your option.
