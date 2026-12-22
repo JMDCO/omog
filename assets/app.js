@@ -1,0 +1,1737 @@
+/* ==========================================================================
+   Omog v2.0 · Live Zero-Tailwind Web UI
+   Wired to /v1/* daemon APIs + SSE /v1/events. Zero hardcoded sample data.
+   ========================================================================== */
+(function () {
+  "use strict";
+
+  const TABS = ["dashboard", "search", "traffic", "library", "news", "settings"];
+  const REFRESH_LABELS = {
+    dashboard: "Refresh Dashboard vitals & traffic (r · Shift+R all)",
+    search: "Refresh Search catalog & Agent Queue (r · Shift+R all)",
+    traffic: "Refresh Traffic, Quarantine & Give-Back (r · Shift+R all)",
+    library: "Rescan Library archive & seeding state (r · Shift+R all)",
+    news: "Refresh News feeds (r · Shift+R all)",
+    settings: "Rescan Themes & Settings (r · Shift+R all)",
+    onboarding: "Refresh Setup Wizard (r · Shift+R all)",
+  };
+
+  /* Single authoritative keybinds table rendered in BOTH ? modal and Settings 08 */
+  const KEYBINDS = [
+    { keys: ["1", "2", "3", "4", "5"], action: "Switch main tabs (Dashboard, Search, Traffic, Library, News)" },
+    { keys: ["S", "6"], action: "Open Settings" },
+    { keys: ["r"], action: "Context-aware refresh for the active tab" },
+    { keys: ["Shift+R"], action: "Global refresh across all tabs (honors cooldowns & single-flight locks)" },
+    { keys: ["/"], action: "Focus search input on active tab (or jump to Search)" },
+    { keys: ["↑", "↓"], action: "Move between spatial hierarchy levels" },
+    { keys: ["←", "→"], action: "Move across controls, tabs, or cards in the current strip" },
+    { keys: ["Enter"], action: "Inspect focused item or open focused News article" },
+    { keys: ["Esc"], action: "Close open modal, or clear/blur active search input" },
+    { keys: ["?"], action: "Open or close this Keyboard Shortcuts modal" },
+  ];
+
+  const $ = (sel, root) => (root || document).querySelector(sel);
+  const $$ = (sel, root) => Array.from((root || document).querySelectorAll(sel));
+
+  const state = {
+    tab: "dashboard",
+    health: null,
+    settings: null,
+    themes: null,
+    drops: [],
+    queue: [],
+    transfers: [],
+    seedRules: [],
+    library: [],
+    news: [],
+    tickerItems: [],
+    feeds: [],
+    avnv: { "dash-dl": "V", "dash-ul": "V", search: "V", traffic: "V", library: "V" },
+    searchCat: "all",
+    searchFits: false,
+    searchEndangered: false,
+    searchHub: "all",
+    searchSort: "relevance",
+    trafficSub: "models",
+    trafficStage: "all",
+    libSub: "models",
+    tickIdx: 0,
+    tickTimer: null,
+    tickPaused: false,
+    sse: null,
+    modalReturn: null,
+    inspectData: null,
+    selectedVariantId: null,
+    wizardStep: 1,
+    refreshInFlight: false,
+  };
+
+  function esc(s) {
+    return String(s == null ? "" : s)
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;");
+  }
+
+  function fmtBytes(b) {
+    const n = Number(b || 0);
+    if (n <= 0) return "0 B";
+    const u = ["B", "KB", "MB", "GB", "TB"];
+    let i = 0, v = n;
+    while (v >= 1024 && i < u.length - 1) { v /= 1024; i++; }
+    return (v >= 100 ? v.toFixed(0) : v >= 10 ? v.toFixed(1) : v.toFixed(2)) + " " + u[i];
+  }
+
+  function fmtAge(ts) {
+    if (!ts) return "";
+    const d = new Date(ts);
+    if (isNaN(d.getTime())) return ts;
+    const sec = Math.max(0, Math.floor((Date.now() - d.getTime()) / 1000));
+    if (sec < 60) return sec + "s ago";
+    if (sec < 3600) return Math.floor(sec / 60) + "m ago";
+    if (sec < 86400) return Math.floor(sec / 3600) + "h ago";
+    return Math.floor(sec / 86400) + "d ago";
+  }
+
+  function parseJsonArr(raw) {
+    if (Array.isArray(raw)) return raw;
+    try { const v = JSON.parse(raw || "[]"); return Array.isArray(v) ? v : []; } catch (_) { return []; }
+  }
+
+  function avnvToQuery(mode) {
+    if (mode === "A") return "all";
+    if (mode === "NV") return "unvetted";
+    return "vetted";
+  }
+
+  function vetBadge(status) {
+    if (status === "quarantined") return '<span class="vet nv" title="Quarantined">■ Q</span>';
+    if (status === "unvetted") return '<span class="vet nv" title="Not Vetted">□ NV</span>';
+    return '<span class="vet v" title="Vetted">■ V</span>';
+  }
+
+  function kindTag(kind) {
+    const k = String(kind || "model").toLowerCase();
+    if (k === "tool" || k === "tools") return '<span class="tag tool">◆ Tool</span>';
+    if (k === "dataset" || k === "datasets") return '<span class="tag dataset">□ Dataset</span>';
+    if (k === "policy") return '<span class="tag policy">□ Policy</span>';
+    return '<span class="tag model">■ Model</span>';
+  }
+
+  async function api(url, opts) {
+    const res = await fetch(url, Object.assign({ headers: { "Content-Type": "application/json" } }, opts || {}));
+    const text = await res.text();
+    let data = null;
+    try { data = text ? JSON.parse(text) : null; } catch (_) { data = { raw: text }; }
+    if (!res.ok) {
+      const msg = (data && data.error) || text || ("HTTP " + res.status);
+      throw new Error(msg);
+    }
+    return data;
+  }
+
+  let toastTimer = null;
+  function toast(msg) {
+    const el = $("#toast");
+    if (!el) return;
+    el.textContent = msg;
+    el.hidden = false;
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => { el.hidden = true; }, 3200);
+  }
+
+  function setFootStatus(msg) {
+    const el = $("#foot-status-msg");
+    if (el) el.textContent = msg ? "· " + msg : "";
+  }
+
+  /* ---------- Shared Keybinds Table ---------- */
+  function renderKeybindsHtml() {
+    const rows = KEYBINDS.map((kb) => {
+      const ks = kb.keys.map((k) => "<kbd>" + esc(k) + "</kbd>").join(" ");
+      return "<tr><td>" + ks + "</td><td>" + esc(kb.action) + "</td></tr>";
+    }).join("");
+    return '<table class="keybinds-table" aria-label="Keyboard shortcuts"><thead><tr><th>Key</th><th>Action</th></tr></thead><tbody>' + rows + "</tbody></table>";
+  }
+
+  function initKeybindsTables() {
+    const html = renderKeybindsHtml();
+    const sBody = $("#settings-keybinds-body");
+    const mBody = $("#keybinds-modal-body");
+    if (sBody) sBody.innerHTML = html;
+    if (mBody) mBody.innerHTML = html;
+  }
+
+  /* ---------- Theme Hot-Swap ---------- */
+  function hotSwapThemeCss(modeHint, idHint) {
+    const link = $("#omog-theme-css");
+    if (link) {
+      link.href = "/v1/theme.css?t=" + Date.now();
+    }
+    const root = document.documentElement;
+    if (idHint === "high-contrast" || modeHint === "high-contrast") {
+      root.setAttribute("data-theme", "high-contrast");
+      root.setAttribute("data-mode", "dark");
+    } else {
+      root.setAttribute("data-theme", "omarchy");
+      root.setAttribute("data-mode", modeHint === "light" ? "light" : "dark");
+    }
+  }
+
+  /* ---------- Hash & Tab Navigation ---------- */
+  function parseHash() {
+    const out = {};
+    const h = (location.hash || "").replace(/^#/, "");
+    h.split("&").forEach((part) => {
+      const [k, v] = part.split("=");
+      if (k) out[decodeURIComponent(k)] = decodeURIComponent(v || "");
+    });
+    return out;
+  }
+
+  function updateRefreshTooltip() {
+    const btn = $("#btn-refresh");
+    if (!btn) return;
+    const lbl = REFRESH_LABELS[state.tab] || "Refresh (r · Shift+R all)";
+    btn.title = lbl;
+    btn.setAttribute("aria-label", lbl);
+  }
+
+  function showTab(tabName) {
+    const isOnboarding = tabName === "onboarding";
+    const t = isOnboarding ? "onboarding" : (TABS.includes(tabName) ? tabName : "dashboard");
+    state.tab = t;
+    document.body.dataset.tab = t;
+    $$(".screen").forEach((s) => {
+      s.hidden = s.id !== "screen-" + t;
+    });
+    $$(".tabbar [data-go]").forEach((a) => {
+      const active = a.dataset.go === t;
+      a.classList.toggle("active", active);
+      a.setAttribute("aria-current", active ? "page" : "false");
+    });
+    updateRefreshTooltip();
+    if (t === "onboarding") {
+      loadSetupWizard();
+    }
+  }
+
+  function go(tabName, extraHash) {
+    if (tabName === "onboarding") {
+      location.hash = "#view=onboarding";
+    } else {
+      location.hash = "#tab=" + tabName + (extraHash ? "&" + extraHash : "");
+    }
+    showTab(tabName);
+  }
+
+  /* ---------- Modals ---------- */
+  function anyModalOpen() {
+    return $$(".modal-backdrop").some((m) => !m.hidden);
+  }
+
+  function closeAnyModal() {
+    let closed = false;
+    $$(".modal-backdrop").forEach((m) => {
+      if (!m.hidden) { m.hidden = true; closed = true; }
+    });
+    if (closed && state.modalReturn && document.contains(state.modalReturn)) {
+      state.modalReturn.focus();
+    }
+    if (closed) state.modalReturn = null;
+    return closed;
+  }
+
+  function openBackdrop(id, trigger, focusSel) {
+    closeAnyModal();
+    state.modalReturn = trigger || document.activeElement || null;
+    const el = $("#" + id);
+    if (!el) return;
+    el.hidden = false;
+    const f = $(focusSel || ".modal-x", el);
+    if (f) f.focus();
+  }
+
+  function openAbout(trigger) {
+    if (state.health && state.health.version) {
+      $("#about-version").textContent = "Omog v" + state.health.version + " · MIT / Apache-2.0 · clean-room Rust";
+    }
+    openBackdrop("about-backdrop", trigger, ".modal-x");
+  }
+
+  function toggleKeybindsModal(trigger) {
+    const bd = $("#keybinds-backdrop");
+    if (bd && !bd.hidden) {
+      closeAnyModal();
+      return;
+    }
+    openBackdrop("keybinds-backdrop", trigger, ".modal-x");
+  }
+
+  /* ---------- Data Loaders ---------- */
+  async function loadHealth() {
+    const h = await api("/v1/health");
+    state.health = h;
+    $("#foot-daemon").textContent = h.ok ? "running" : "degraded";
+    $("#foot-vetting").textContent = h.vetting_enabled ? "ON" : "OFF";
+    $("#foot-giveback").textContent = h.give_back_enabled ? "ON" : "OFF";
+    return h;
+  }
+
+  async function loadSettings() {
+    const s = await api("/v1/settings");
+    state.settings = s;
+    renderSettingsState();
+    applyVitalsConfig();
+    return s;
+  }
+
+  async function loadThemes() {
+    const th = await api("/v1/themes");
+    state.themes = th;
+    if (th && th.resolved) {
+      hotSwapThemeCss(th.resolved.mode, th.resolved.id);
+    }
+    renderThemesSettings();
+    return th;
+  }
+
+  async function loadSwarm() {
+    const vDashDl = avnvToQuery(state.avnv["dash-dl"]);
+    const vDashUl = avnvToQuery(state.avnv["dash-ul"]);
+    const vTraffic = avnvToQuery(state.avnv.traffic);
+    const [allData, dlData, ulData, trData] = await Promise.all([
+      api("/v1/swarm?vetting=all"),
+      vDashDl === "all" ? null : api("/v1/swarm?vetting=" + vDashDl),
+      vDashUl === "all" ? null : api("/v1/swarm?vetting=" + vDashUl),
+      vTraffic === "all" ? null : api("/v1/swarm?vetting=" + vTraffic),
+    ]);
+    state.transfers = allData.transfers || [];
+    state.seedRules = allData.seed_rules || [];
+    renderDashboardTransfers((dlData || allData).transfers || [], (ulData || allData).transfers || []);
+    renderTraffic((trData || allData).transfers || [], allData.transfers || []);
+    renderVitals();
+    renderNeedAttn();
+    renderGiveBackState(allData.give_back_enabled);
+    return allData;
+  }
+
+  async function loadQueue() {
+    const q = await api("/v1/queue");
+    state.queue = q.queue || [];
+    renderQueue();
+    renderNeedAttn();
+    return q;
+  }
+
+  async function loadDrops() {
+    const qVal = ($("#search-input") ? $("#search-input").value : "").trim();
+    const params = new URLSearchParams();
+    params.set("item_type", state.searchCat);
+    params.set("vetting", avnvToQuery(state.avnv.search));
+    if (qVal) params.set("q", qVal);
+    const data = await api("/v1/drops?" + params.toString());
+    state.drops = data.items || [];
+    updateHubDropdown();
+    renderSearchResults();
+    return data;
+  }
+
+  async function loadLibrary() {
+    const params = new URLSearchParams();
+    params.set("vetting", avnvToQuery(state.avnv.library));
+    const data = await api("/v1/library?" + params.toString());
+    state.library = data.library || [];
+    renderLibrary();
+    renderVitals();
+    return data;
+  }
+
+  async function loadNews() {
+    const qVal = ($("#news-search") ? $("#news-search").value : "").trim();
+    const checked = $$('.check input[data-cat]:checked').map((i) => i.dataset.cat);
+    const policyEnabled = !!(state.settings && state.settings.news_policy_enabled);
+    const allowed = checked.filter((k) => k !== "policy" || policyEnabled);
+    const hint = $("#news-policy-hint");
+    if (hint) {
+      hint.hidden = !(checked.includes("policy") && !policyEnabled);
+    }
+    if (!allowed.length) {
+      state.news = [];
+      renderNews();
+      return { items: [] };
+    }
+    const params = new URLSearchParams();
+    params.set("kinds", allowed.join(","));
+    if (qVal) params.set("q", qVal);
+    const data = await api("/v1/news?" + params.toString());
+    state.news = data.items || [];
+    renderNews();
+    return data;
+  }
+
+  async function loadNewsTicker() {
+    const data = await api("/v1/news/ticker");
+    state.tickerItems = (data && data.enabled && Array.isArray(data.items)) ? data.items : [];
+    const tk = $("#ticker");
+    if (tk) {
+      tk.hidden = !(data && data.enabled && state.tickerItems.length > 0);
+    }
+    state.tickIdx = 0;
+    renderTicker();
+    return data;
+  }
+
+  async function loadNewsFeeds() {
+    const data = await api("/v1/news/feeds");
+    state.feeds = data.feeds || [];
+    renderNewsFeedsSettings(data);
+    return data;
+  }
+
+  /* ---------- Renderers ---------- */
+  function applyVitalsConfig() {
+    const enabled = (state.settings && Array.isArray(state.settings.dashboard_vitals))
+      ? state.settings.dashboard_vitals
+      : ["live_throughput", "active_swarms", "nvme_staging", "archive_space", "vetting_gate"];
+    const set = new Set(enabled);
+    $$('#settings-vitals-picks input[data-vital]').forEach((inp) => {
+      inp.checked = set.has(inp.dataset.vital);
+    });
+    const boxes = $$("#vital-boxes .vbox");
+    boxes.forEach((b) => { b.hidden = !set.has(b.dataset.vital); });
+    const vis = boxes.filter((b) => !b.hidden);
+    vis.forEach((b, i) => { b.style.borderRight = i === vis.length - 1 ? "0" : ""; });
+    const wrap = $("#vital-boxes");
+    if (wrap) {
+      wrap.dataset.count = String(vis.length);
+      wrap.style.gridTemplateColumns = vis.length ? "repeat(" + vis.length + ", minmax(0, 1fr))" : "";
+    }
+  }
+
+  function renderVitals() {
+    const cfg = (state.settings && state.settings.config) || {};
+    const dl = state.transfers.filter((t) => t.stage === "downloading" || t.stage === "vetting");
+    const ul = state.transfers.filter((t) => t.stage === "seeding");
+    const stagingBytes = dl.reduce((acc, t) => acc + Number(t.progress_bytes || 0), 0);
+    const quotaGb = Number(cfg.nvme_seeding_quota_gb || 500);
+    const pct = quotaGb > 0 ? Math.min(100, (stagingBytes / (quotaGb * 1024 * 1024 * 1024)) * 100) : 0;
+    const vettedLib = state.library.filter((e) => e.vetting_status === "vetted").length;
+    const unvettedLib = state.library.filter((e) => e.vetting_status !== "vetted").length;
+    const vettingOn = state.settings ? !!state.settings.vetting_enabled : true;
+    const gbOn = state.settings ? !!state.settings.give_back_enabled : false;
+
+    $("#vitals-updated").textContent = "live · updated " + new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" });
+    $("#vital-throughput-sub").textContent = (dl.length + ul.length) > 0
+      ? dl.length + " down · " + ul.length + " up"
+      : "daemon idle";
+    $("#vital-swarms-val").innerHTML = (dl.length + ul.length) + " <small>active</small>";
+    $("#vital-swarms-sub").textContent = dl.length + " downloading · " + ul.length + " seeding";
+    $("#vital-staging-val").innerHTML = esc(fmtBytes(stagingBytes)) + " <small>/ " + quotaGb + " GB</small>";
+    $("#vital-staging-bar").style.width = pct.toFixed(1) + "%";
+    $("#vital-staging-sub").textContent = cfg.staging_dir || "staging dir";
+    $("#vital-archive-val").innerHTML = state.library.length + " <small>items</small>";
+    $("#vital-archive-sub").textContent = cfg.weights_library_dir || "archive dir";
+
+    const vetVal = $("#vital-vetting-val");
+    vetVal.style.color = vettingOn ? "var(--omog-ok)" : "var(--omog-danger)";
+    vetVal.innerHTML = (vettingOn ? "ON" : "OFF") + " <small>· " + vettedLib + " vetted</small>";
+    $("#vital-vetting-sub").textContent = (vettingOn ? "scan gate ON" : "UNVETTED MODE") + " · " + unvettedLib + " unvetted";
+
+    $("#vital-gpu-val").innerHTML = (cfg.rig_vram_gb || 110) + " <small>GB rig</small>";
+    const gbVal = $("#vital-giveback-val");
+    gbVal.classList.toggle("off", !gbOn);
+    gbVal.textContent = gbOn ? "ON" : "OFF";
+    $("#vital-giveback-sub").textContent = gbOn
+      ? "max ratio " + (cfg.give_back_max_ratio || 3.0) + " · cap " + (cfg.give_back_disk_cap_gb || 500) + " GB"
+      : "opt-in · not seeding back";
+  }
+
+  function renderNeedAttn() {
+    const pendingQueue = state.queue.filter((q) => q.status === "pending").length;
+    const quarantined = state.transfers.filter((t) => t.stage === "quarantined").length;
+    const attn = $("#attn");
+    const row = $("#vitals-row");
+    const body = $("#attn-body");
+    if (!attn || !row || !body) return;
+    if (pendingQueue === 0 && quarantined === 0) {
+      attn.hidden = true;
+      row.classList.add("no-attn");
+      body.innerHTML = "";
+      return;
+    }
+    attn.hidden = false;
+    row.classList.remove("no-attn");
+    const lines = [];
+    if (pendingQueue > 0) {
+      lines.push('<div class="line"><a href="#tab=search" data-jump="search"><b>' + pendingQueue + "</b> Agent Queue</a><span>→</span></div>");
+    }
+    if (quarantined > 0) {
+      lines.push('<div class="line"><a href="#tab=traffic&amp;sub=quarantine" data-jump="quarantine"><b>' + quarantined + "</b> Quarantined</a><span>→</span></div>");
+    }
+    body.innerHTML = lines.join("");
+  }
+
+  function transferPct(t) {
+    if (!t.total_bytes || t.total_bytes <= 0) return t.stage === "seeding" ? 100 : 0;
+    return Math.min(100, Math.round((Number(t.progress_bytes || 0) / Number(t.total_bytes)) * 100));
+  }
+
+  function renderDashboardTransfers(dlList, ulList) {
+    const dls = dlList.filter((t) => t.stage !== "seeding" && t.stage !== "quarantined");
+    const uls = ulList.filter((t) => t.stage === "seeding");
+    $("#dash-dl-count").textContent = String(dls.length);
+    $("#dash-ul-count").textContent = String(uls.length);
+
+    $("#dash-dl-rows").innerHTML = dls.length
+      ? dls.map((t) => {
+          const pct = transferPct(t);
+          return '<div class="trow" data-inspect-id="' + esc(t.variant_id) + '">'
+            + '<div class="top"><span class="tag model">■ ' + esc(t.stage) + '</span><span class="name">' + esc(t.variant_id) + "</span>" + vetBadge(t.vetting_status) + "</div>"
+            + '<div class="barwrap"><div class="meter' + (t.vetting_status === "unvetted" ? " warn" : "") + '"><i style="width:' + pct + '%"></i></div><span class="pct">' + pct + "%</span></div>"
+            + '<div class="meta"><span>' + esc(fmtBytes(t.progress_bytes)) + " / " + esc(fmtBytes(t.total_bytes)) + "</span><span>tier: " + esc(t.target_tier) + "</span><span>" + esc(fmtAge(t.updated_ts)) + "</span></div>"
+            + "</div>";
+        }).join("")
+      : '<div class="empty-state">No active downloads for this filter.</div>';
+
+    $("#dash-ul-rows").innerHTML = uls.length
+      ? uls.map((t) => {
+          return '<div class="trow" data-inspect-id="' + esc(t.variant_id) + '">'
+            + '<div class="top"><span class="tag tool">◆ seeding</span><span class="name">' + esc(t.variant_id) + "</span>" + vetBadge(t.vetting_status) + "</div>"
+            + '<div class="meta"><span>↑ ' + esc(fmtBytes(t.uploaded_bytes_total)) + "</span><span>ratio " + Number(t.ratio || 0).toFixed(2) + "</span><span>" + esc(fmtAge(t.updated_ts)) + "</span></div>"
+            + "</div>";
+        }).join("")
+      : '<div class="empty-state">No active uploads/seeding transfers for this filter.</div>';
+  }
+
+  function updateHubDropdown() {
+    const sel = $("#filter-hub");
+    if (!sel) return;
+    const prev = sel.value || "all";
+    const hubs = Array.from(new Set(state.drops.map((d) => d.source_adapter).filter(Boolean))).sort();
+    sel.innerHTML = '<option value="all">Hub: All</option>' + hubs.map((h) => '<option value="' + esc(h) + '">Hub: ' + esc(h) + "</option>").join("");
+    sel.value = hubs.includes(prev) ? prev : "all";
+  }
+
+  function renderSearchResults() {
+    const rigVram = Number((state.settings && state.settings.config && state.settings.config.rig_vram_gb) || 110);
+    let list = state.drops.slice();
+    if (state.searchFits) {
+      list = list.filter((it) => Number(it.min_vram_gb || 0) <= rigVram);
+    }
+    if (state.searchEndangered) {
+      list = list.filter((it) => {
+        const badges = parseJsonArr(it.badges_json);
+        return badges.some((b) => String(b).toLowerCase().includes("endangered"));
+      });
+    }
+    if (state.searchHub !== "all") {
+      list = list.filter((it) => it.source_adapter === state.searchHub);
+    }
+    if (state.searchSort === "recent") {
+      list.sort((a, b) => String(b.release_ts || "").localeCompare(String(a.release_ts || "")));
+    } else if (state.searchSort === "vram") {
+      list.sort((a, b) => Number(a.min_vram_gb || 0) - Number(b.min_vram_gb || 0));
+    } else if (state.searchSort === "name") {
+      list.sort((a, b) => String(a.name || "").localeCompare(String(b.name || "")));
+    }
+
+    $("#search-count").textContent = list.length + " items";
+    const wrap = $("#search-results");
+    if (!list.length) {
+      wrap.innerHTML = '<div class="empty-state">No catalog matches for current search and vetting filter.</div>';
+      return;
+    }
+
+    wrap.innerHTML = list.map((it) => {
+      const badges = parseJsonArr(it.badges_json);
+      const fits = Number(it.min_vram_gb || 0) <= rigVram;
+      const termsGated = badges.some((b) => String(b).toLowerCase().includes("terms"));
+      const matchHint = it.match_reason
+        ? '<div class="match-hint">◆ ' + esc(it.match_reason) + "</div>"
+        : "";
+      return '<article class="rrow" data-item-id="' + esc(it.id) + '">'
+        + "<div>"
+        + '<div class="title">' + kindTag(it.item_type)
+        + '<span class="name">' + esc(it.repo_id || (it.org + "/" + it.name)) + "</span>"
+        + '<span class="mono muted" style="font-size:var(--omog-fs-xs)">' + esc(it.family || it.category) + " · " + esc(it.source_adapter) + " · " + esc(fmtAge(it.release_ts)) + "</span>"
+        + vetBadge(it.vetting_status)
+        + "</div>"
+        + (it.summary ? '<div class="mono muted" style="font-size:var(--omog-fs-xs);margin-top:3px">' + esc(it.summary.slice(0, 160)) + "</div>" : "")
+        + matchHint
+        + '<div class="badges">'
+        + (it.min_vram_gb > 0 ? '<span class="pill ' + (fits ? "ok" : "warn") + '">' + (fits ? "■ fits " + rigVram + " GB" : "□ needs " + it.min_vram_gb + " GB") + "</span>" : "")
+        + '<span class="pill indexer">□ ' + esc(it.trust_source || "unverified") + "</span>"
+        + (termsGated ? '<span class="pill warn">□ terms gated</span>' : "")
+        + badges.slice(0, 3).map((b) => '<span class="pill plain">' + esc(b) + "</span>").join("")
+        + "</div>"
+        + "</div>"
+        + '<div class="acts">'
+        + '<button class="btn sm" type="button" data-inspect="' + esc(it.id) + '">Inspect</button>'
+        + '<button class="btn sm primary" type="button" data-pull-item="' + esc(it.id) + '"' + (termsGated ? ' disabled title="Terms-gated: inspect and accept terms first"' : "") + ">Pull</button>"
+        + "</div>"
+        + "</article>";
+    }).join("");
+  }
+
+  function renderQueue() {
+    const pending = state.queue.filter((q) => q.status === "pending");
+    $("#queue-badge").textContent = String(pending.length);
+    const wrap = $("#queue-list");
+    if (!state.queue.length) {
+      wrap.innerHTML = '<div class="empty-state">No agent pull requests.</div>';
+      return;
+    }
+    wrap.innerHTML = state.queue.map((q) => {
+      const isPending = q.status === "pending";
+      const approveDisabled = !isPending || !!q.terms_gated;
+      return '<div class="qcard' + (isPending ? "" : " done") + '" data-req-id="' + esc(q.req_id) + '">'
+        + '<div class="qhead"><span class="mono" style="font-weight:600">' + esc(q.agent_id) + '</span><span class="mono muted">' + esc(fmtAge(q.created_ts)) + "</span></div>"
+        + '<div class="name">' + esc(q.variant_id) + "</div>"
+        + (q.reason ? '<div class="reason">' + esc(q.reason) + "</div>" : "")
+        + '<div class="badges">'
+        + '<span class="pill ' + (q.fits_rig ? "ok" : "warn") + '">' + (q.fits_rig ? "■ fits rig" : "□ exceeds VRAM") + "</span>"
+        + '<span class="pill plain">' + esc(q.peer_health) + "</span>"
+        + (q.terms_gated ? '<span class="pill warn">□ terms gated</span>' : "")
+        + (q.has_pickle ? '<span class="pill danger">■ pickle</span>' : "")
+        + "</div>"
+        + (q.terms_gated ? '<div class="terms-note">Approve disabled until upstream terms are accepted.</div>' : "")
+        + '<div class="acts">'
+        + (isPending
+          ? '<button class="btn sm primary" type="button" data-queue-act="approve" data-req="' + esc(q.req_id) + '"' + (approveDisabled ? ' disabled title="Terms-gated items cannot be approved directly"' : "") + '>Approve</button>'
+            + '<button class="btn sm danger" type="button" data-queue-act="reject" data-req="' + esc(q.req_id) + '">Reject</button>'
+          : '<span class="pill ' + (q.status === "rejected" ? "danger" : "ok") + '">■ ' + esc(q.status) + "</span>")
+        + "</div>"
+        + "</div>";
+    }).join("");
+  }
+
+  function inferTransferKind(t) {
+    const id = String(t.variant_id || "").toLowerCase();
+    if (id.startsWith("tool:")) return "tools";
+    if (id.startsWith("dataset:")) return "datasets";
+    return "models";
+  }
+
+  function renderTraffic(filteredTransfers, allTransfers) {
+    const quarantined = allTransfers.filter((t) => t.stage === "quarantined");
+    $("#traffic-quarantine-badge").textContent = String(quarantined.length);
+    $("#quarantine-panel-badge").textContent = String(quarantined.length);
+
+    const sub = state.trafficSub;
+    $$("#traffic-subtabs .subtab").forEach((b) => {
+      b.setAttribute("aria-selected", String(b.dataset.sub === sub));
+    });
+    const isAlt = sub === "quarantine" || sub === "giveback";
+    $("#traffic-filters").hidden = isAlt;
+    $("#traffic-grid").hidden = isAlt;
+    $("#traffic-quarantine").hidden = sub !== "quarantine";
+    $("#traffic-giveback").hidden = sub !== "giveback";
+
+    if (sub === "quarantine") {
+      const qWrap = $("#quarantine-list");
+      qWrap.innerHTML = quarantined.length
+        ? quarantined.map((t) => {
+            const rep = t.quarantine_report || {};
+            const reasons = Array.isArray(rep.reasons) ? rep.reasons.join("; ") : (rep.summary || "Failed integrity/safety gate");
+            return '<div class="xrow">'
+              + '<div class="top"><span class="tag" style="color:var(--omog-danger)">■ Quarantined</span><span class="name">' + esc(t.variant_id) + '</span></div>'
+              + '<div class="meta"><span>' + esc(reasons) + '</span><button class="btn sm danger" type="button" data-del-quarantine="' + esc(t.id) + '">Delete quarantined files</button></div>'
+              + "</div>";
+          }).join("")
+        : '<div class="empty-state">No quarantined transfers. All verified items passed the vetting gate.</div>';
+      return;
+    }
+
+    if (sub === "giveback") {
+      const gbOn = state.settings ? !!state.settings.give_back_enabled : false;
+      const cfg = (state.settings && state.settings.config) || {};
+      $("#giveback-panel-body").innerHTML = '<p style="margin-top:0">Give-Back Seeding is currently <strong>' + (gbOn ? "ON" : "OFF (opt-in)") + "</strong>. "
+        + "When enabled, Omog helps seed endangered vetted swarms (&lt; " + (cfg.give_back_rare_threshold || 5) + " seeds) up to ratio " + (cfg.give_back_max_ratio || 3.0) + " and " + (cfg.give_back_disk_cap_gb || 500) + " GB disk cap.</p>"
+        + '<div style="display:flex;gap:8px;flex-wrap:wrap">'
+        + '<button class="btn primary" type="button" id="btn-gb-toggle-traffic">' + (gbOn ? "Disable Give-Back" : "Enable Give-Back") + "</button>"
+        + '<button class="btn" type="button" id="btn-gb-open-settings">Configure Caps in Settings</button>'
+        + "</div>";
+      return;
+    }
+
+    const byKind = filteredTransfers.filter((t) => t.stage !== "quarantined" && inferTransferKind(t) === sub);
+    const byStage = state.trafficStage === "all" ? byKind : byKind.filter((t) => t.stage === state.trafficStage);
+    const dls = byStage.filter((t) => t.stage !== "seeding");
+    const uls = byStage.filter((t) => t.stage === "seeding");
+
+    $("#traffic-dl-count").textContent = String(dls.length);
+    $("#traffic-ul-count").textContent = String(uls.length);
+
+    $("#traffic-dl-rows").innerHTML = dls.length
+      ? dls.map((t) => {
+          const pct = transferPct(t);
+          return '<div class="xrow">'
+            + '<div class="top">' + kindTag(sub) + '<span class="name">' + esc(t.variant_id) + '</span>' + vetBadge(t.vetting_status) + "</div>"
+            + '<div class="bar"><div class="meter"><i style="width:' + pct + '%"></i></div><span class="pct">' + pct + "%</span></div>"
+            + '<div class="meta"><span class="stage-pill">' + esc(t.stage) + "</span><span>" + esc(fmtBytes(t.progress_bytes)) + " / " + esc(fmtBytes(t.total_bytes)) + "</span><span>" + esc(fmtAge(t.updated_ts)) + "</span></div>"
+            + "</div>";
+        }).join("")
+      : '<div class="empty-state">No ' + esc(sub) + " downloads for this filter.</div>";
+
+    $("#traffic-ul-rows").innerHTML = uls.length
+      ? uls.map((t) => {
+          return '<div class="xrow">'
+            + '<div class="top">' + kindTag(sub) + '<span class="name">' + esc(t.variant_id) + '</span>' + vetBadge(t.vetting_status) + "</div>"
+            + '<div class="meta"><span class="stage-pill">seeding</span><span>↑ ' + esc(fmtBytes(t.uploaded_bytes_total)) + "</span><span>ratio " + Number(t.ratio || 0).toFixed(2) + "</span><span>" + esc(fmtAge(t.updated_ts)) + "</span></div>"
+            + "</div>";
+        }).join("")
+      : '<div class="empty-state">No ' + esc(sub) + " uploads for this filter.</div>";
+  }
+
+  function renderGiveBackState(on) {
+    $$(".gb-state").forEach((el) => {
+      el.textContent = on ? "ON" : "OFF";
+      el.classList.toggle("ok", !!on);
+      el.classList.toggle("off", !on);
+    });
+    const sw = $("#sw-giveback");
+    if (sw) {
+      sw.setAttribute("aria-checked", String(!!on));
+      $(".st", sw).textContent = on ? "ON" : "OFF";
+    }
+    $("#foot-giveback").textContent = on ? "ON" : "OFF";
+  }
+
+  function renderLibrary() {
+    const q = ($("#library-search") ? $("#library-search").value : "").trim().toLowerCase();
+    const wantType = state.libSub === "tools" ? "tool" : (state.libSub === "datasets" ? "dataset" : "model");
+    const cfg = (state.settings && state.settings.config) || {};
+    $("#library-root").textContent = wantType === "tool"
+      ? (cfg.tools_library_dir || "/mnt/Expansion/AI-Tools")
+      : (cfg.weights_library_dir || "/mnt/Expansion/Models");
+
+    $$("#library-subtabs .subtab").forEach((b) => {
+      b.setAttribute("aria-selected", String(b.dataset.sub === state.libSub));
+    });
+
+    let rows = state.library.filter((e) => String(e.item_type || "model").toLowerCase() === wantType);
+    if (q) {
+      rows = rows.filter((e) => {
+        const hay = [e.id, e.category, e.dest_path, e.header_check, e.ready_for_json].join(" ").toLowerCase();
+        return hay.includes(q);
+      });
+    }
+
+    $("#library-count").textContent = rows.length + " items";
+    const tb = $("#library-tbody");
+    if (!rows.length) {
+      tb.innerHTML = '<tr><td colspan="7"><div class="empty-state">No local ' + esc(state.libSub) + " items matching this filter.</div></td></tr>";
+      return;
+    }
+
+    tb.innerHTML = rows.map((e) => {
+      const ready = parseJsonArr(e.ready_for_json);
+      const seeding = !!e.seeding_active;
+      const quarantined = e.vetting_status === "quarantined";
+      return '<tr data-lib-id="' + esc(e.id) + '">'
+        + '<td><span class="name">' + esc(e.id) + "</span></td>"
+        + '<td><span class="mono muted">' + esc(e.category || e.item_type) + "</span></td>"
+        + '<td><span class="mono muted" style="font-size:var(--omog-fs-xs)">' + esc(e.dest_path) + "</span></td>"
+        + '<td><div class="badges">' + (ready.length ? ready.map((r) => '<span class="pill plain">' + esc(r) + "</span>").join("") : '<span class="mono muted">—</span>') + "</div></td>"
+        + '<td><span class="pill ' + (seeding ? "ok" : "plain") + '">' + (seeding ? "■ seeding" : "□ not seeding") + "</span></td>"
+        + "<td>" + vetBadge(e.vetting_status) + "</td>"
+        + '<td class="acts">'
+        + '<button class="btn sm seedbtn' + (seeding ? " on" : "") + '" type="button" data-seed-id="' + esc(e.id) + '" data-seeding="' + (seeding ? "1" : "0") + '"' + (quarantined ? ' disabled title="Quarantined items cannot be seeded"' : "") + ">" + (seeding ? "Stop seeding" : "Seed") + "</button>"
+        + "</td>"
+        + "</tr>";
+    }).join("");
+  }
+
+  function renderNews() {
+    const grid = $("#news-grid");
+    if (!grid) return;
+    if (!state.news.length) {
+      grid.innerHTML = '<div class="empty-state" style="grid-column:1/-1">No news articles yet. Press <strong>Refresh feeds</strong> or <kbd>r</kbd> to poll configured RSS/Atom feeds.</div>';
+      return;
+    }
+    grid.innerHTML = state.news.map((item) => {
+      return '<article class="ncard' + (item.read_at ? " read" : "") + '" tabindex="0" role="button" data-news-id="' + esc(item.id) + '">'
+        + '<div class="ntop">' + kindTag(item.kind) + '<span class="mono muted">' + esc(item.source) + '</span><span class="mono muted" style="margin-left:auto">' + esc(fmtAge(item.published_ts)) + "</span></div>"
+        + "<h3>" + esc(item.title) + "</h3>"
+        + "<p>" + esc((item.summary || "").slice(0, 180)) + "</p>"
+        + '<div class="nfoot"><span class="mono muted">' + (item.is_breaking ? "■ breaking" : (item.read_at ? "read" : "unread")) + '</span><span class="act">Read →</span></div>'
+        + "</article>";
+    }).join("");
+  }
+
+  function renderTicker() {
+    const items = state.tickerItems;
+    const tk = $("#ticker");
+    if (!tk || !items.length) return;
+    const idx = ((state.tickIdx % items.length) + items.length) % items.length;
+    state.tickIdx = idx;
+    const it = items[idx];
+    $("#tick-idx").textContent = "[" + (idx + 1) + "/" + items.length + "]";
+    const cat = $("#tick-cat");
+    cat.className = "tag " + (it.kind === "tools" ? "tool" : it.kind === "datasets" ? "dataset" : it.kind === "policy" ? "policy" : "model");
+    cat.textContent = "[" + String(it.kind || "model").toUpperCase() + "]";
+    $("#tick-text").textContent = it.title + (it.source ? " — " + it.source : "");
+    const bars = $("#tick-bars");
+    if (bars) {
+      bars.innerHTML = items.map((_, i) => '<i class="' + (i === idx ? "on" : "") + '"></i>').join("");
+    }
+  }
+
+  function startTicker() {
+    clearInterval(state.tickTimer);
+    state.tickTimer = setInterval(() => {
+      if (!state.tickPaused && state.tickerItems.length > 1) {
+        state.tickIdx = (state.tickIdx + 1) % state.tickerItems.length;
+        renderTicker();
+      }
+    }, 6500);
+  }
+
+  function renderThemesSettings() {
+    const wrap = $("#settings-themes-body");
+    if (!wrap || !state.themes) return;
+    const current = state.themes.web_theme || "auto";
+    const all = state.themes.themes || [];
+    const pinned = all.filter((t) => t.id === "auto");
+    const omarchy = all.filter((t) => t.id !== "auto" && t.source !== "builtin");
+    const builtins = all.filter((t) => t.source === "builtin" && t.id !== "auto");
+
+    function renderOpt(t, isPinned) {
+      const checked = current === t.id;
+      const dots = (t.swatch || []).map((c) => '<i style="background:' + esc(c) + '"></i>').join("");
+      const desc = isPinned
+        ? (t.follows ? "Following " + t.follows + " · live Omarchy colors.toml hot-swap" : "Omarchy not detected · falls back to Dark preset")
+        : (t.source + " · " + t.mode);
+      return '<button class="theme-opt' + (isPinned ? " pinned follow" : "") + '" type="button" role="radio" data-theme-pick="' + esc(t.id) + '" aria-checked="' + String(checked) + '">'
+        + '<span class="radio"></span>'
+        + '<span><span class="tname">' + esc(t.name) + '</span><span class="tdesc">' + esc(desc) + "</span></span>"
+        + (isPinned ? '<span class="pin">pinned</span>' : '<span class="pill plain">' + esc(t.mode) + "</span>")
+        + '<span class="swatches" aria-hidden="true">' + dots + "</span>"
+        + "</button>";
+    }
+
+    wrap.innerHTML = '<div class="set-group"><h3>Pinned</h3><div class="theme-list" role="radiogroup" aria-label="Pinned theme">'
+      + pinned.map((t) => renderOpt(t, true)).join("")
+      + "</div></div>"
+      + '<div class="set-group"><h3>Discovered Omarchy &amp; User Themes · ' + omarchy.length + ' found</h3><div class="theme-grid" role="radiogroup" aria-label="Discovered themes">'
+      + (omarchy.length ? omarchy.map((t) => renderOpt(t, false)).join("") : '<div class="empty-state">No Omarchy themes discovered on this host. Built-in presets below are always available.</div>')
+      + "</div></div>"
+      + '<div class="set-group"><h3>Built-in Fallbacks</h3><div class="theme-grid" role="radiogroup" aria-label="Built-in themes">'
+      + builtins.map((t) => renderOpt(t, false)).join("")
+      + "</div></div>";
+  }
+
+  function renderSettingsState() {
+    if (!state.settings) return;
+    const s = state.settings;
+    const cfg = s.config || {};
+
+    const swTick = $("#sw-show-ticker");
+    if (swTick) {
+      swTick.setAttribute("aria-checked", String(!!s.show_news_ticker));
+      $(".st", swTick).textContent = s.show_news_ticker ? "ON" : "OFF";
+    }
+    const swPol = $("#sw-news-policy");
+    if (swPol) {
+      swPol.setAttribute("aria-checked", String(!!s.news_policy_enabled));
+      $(".st", swPol).textContent = s.news_policy_enabled ? "ON" : "OFF";
+    }
+
+    const vetPill = $("#vetting-status-pill");
+    if (vetPill) {
+      vetPill.className = "pill " + (s.vetting_enabled ? "ok" : "danger");
+      vetPill.textContent = s.vetting_enabled ? "■ ON" : "■ OFF (unvetted)";
+    }
+    $("#btn-vetting-enable").hidden = !!s.vetting_enabled;
+    $("#btn-vetting-disable-start").hidden = !s.vetting_enabled;
+    if (s.vetting_enabled) $("#vetting-confirm-box").hidden = true;
+    $("#foot-vetting").textContent = s.vetting_enabled ? "ON" : "OFF";
+
+    renderGiveBackState(!!s.give_back_enabled);
+    if ($("#gb-max-ratio")) $("#gb-max-ratio").value = cfg.give_back_max_ratio || 3.0;
+    if ($("#gb-disk-cap")) $("#gb-disk-cap").value = cfg.give_back_disk_cap_gb || 500;
+    if ($("#gb-rare-thresh")) $("#gb-rare-thresh").value = cfg.give_back_rare_threshold || 5;
+
+    const skv = $("#settings-storage-kv");
+    if (skv) {
+      skv.innerHTML = ""
+        + "<div>Layout</div><div>" + esc(cfg.storage_layout || "two_tier") + "</div>"
+        + "<div>Staging Dir</div><div class=\"mono\">" + esc(cfg.staging_dir || "") + "</div>"
+        + "<div>Models Archive</div><div class=\"mono\">" + esc(cfg.weights_library_dir || "") + "</div>"
+        + "<div>Tools Archive</div><div class=\"mono\">" + esc(cfg.tools_library_dir || "") + "</div>"
+        + "<div>Quarantine Dir</div><div class=\"mono\">" + esc(cfg.quarantine_dir || "") + "</div>";
+    }
+    const dkv = $("#settings-daemon-kv");
+    if (dkv) {
+      dkv.innerHTML = ""
+        + "<div>Bind Addresses</div><div class=\"mono\">" + esc((cfg.bind_addrs || []).join(", ")) + "</div>"
+        + "<div>Rig VRAM</div><div class=\"mono\">" + esc(cfg.rig_vram_gb || 110) + " GB</div>"
+        + "<div>Setup Completed</div><div>" + (cfg.setup_completed ? "Yes" : "Not yet") + "</div>";
+    }
+  }
+
+  function renderNewsFeedsSettings(data) {
+    const feeds = data.feeds || [];
+    const polled = new Set(data.polled_feed_ids || []);
+    $("#settings-feeds-summary").textContent = polled.size + " active / " + feeds.length + " total";
+    $("#settings-feeds-list").innerHTML = feeds.map((f) => {
+      const active = polled.has(f.id);
+      return '<div class="feed-row">'
+        + kindTag(f.kind)
+        + '<span class="fname">' + esc(f.name) + "</span>"
+        + '<span class="furl">' + esc(f.url) + "</span>"
+        + '<span class="pill ' + (active ? "ok" : "off") + '">' + (active ? "■ active" : "□ off") + "</span>"
+        + "</div>";
+    }).join("");
+  }
+
+  /* ---------- Inspect & News Modals ---------- */
+  async function openInspect(itemId, trigger) {
+    try {
+      const view = await api("/v1/inspect/" + itemId);
+      state.inspectData = view;
+      const it = view.item || {};
+      const variants = view.variants || [];
+      state.selectedVariantId = variants.length ? variants[0].id : null;
+
+      const cat = $("#insp-cat");
+      cat.className = "tag " + (it.item_type === "tool" ? "tool" : it.item_type === "dataset" ? "dataset" : "model");
+      cat.textContent = it.item_type || "model";
+      const vet = $("#insp-vet");
+      vet.className = "vetpill " + (it.vetting_status === "vetted" ? "v" : "nv");
+      vet.textContent = it.vetting_status === "vetted" ? "■ V · Vetted" : "□ NV · " + (it.vetting_status || "Unvetted");
+      $("#insp-meta").textContent = (it.license || "") + (it.release_ts ? " · " + fmtAge(it.release_ts) : "");
+      $("#insp-title").textContent = it.repo_id || it.name || itemId;
+      $("#insp-sub").textContent = it.summary || "";
+
+      const badges = parseJsonArr(it.badges_json);
+      $("#insp-trust").innerHTML = '<span class="pill indexer">□ ' + esc(it.trust_source || "unverified") + "</span>"
+        + '<span class="pill plain">adapter: ' + esc(it.source_adapter || "") + "</span>"
+        + badges.map((b) => '<span class="pill ok">■ ' + esc(b) + "</span>").join("");
+
+      $("#insp-files-count").textContent = variants.length + " variant(s)";
+      const tbl = $("#insp-files");
+      tbl.innerHTML = variants.length
+        ? "<thead><tr><th></th><th>Quant / Variant</th><th>Size</th><th>VRAM</th><th>Seeds</th><th>Flags</th></tr></thead><tbody>"
+          + variants.map((v, i) => {
+              return '<tr><td><input type="radio" name="insp-var" value="' + esc(v.id) + '"' + (i === 0 ? " checked" : "") + "></td>"
+                + '<td class="mono">' + esc(v.quant_label || v.id) + "</td>"
+                + '<td class="mono">' + esc(fmtBytes(v.size_bytes)) + "</td>"
+                + '<td class="mono">' + Number(v.est_vram_gb || 0).toFixed(1) + " GB</td>"
+                + '<td class="mono">' + Number(v.seeds || 0) + "</td>"
+                + "<td>" + (v.terms_gated ? '<span class="pill warn">□ terms</span> ' : "") + (v.has_pickle ? '<span class="pill danger">■ pickle</span>' : '<span class="pill ok">■ clean</span>') + "</td></tr>";
+            }).join("")
+          + "</tbody>"
+        : '<tbody><tr><td colspan="6" class="mono muted">No variants indexed yet.</td></tr></tbody>';
+
+      const first = variants[0];
+      $("#insp-ledger").innerHTML = ""
+        + "<dt>Item ID</dt><dd class=\"mono\">" + esc(it.id || itemId) + "</dd>"
+        + "<dt>Infohash v1</dt><dd class=\"mono\">" + esc((first && first.infohash_v1) || "—") + "</dd>"
+        + "<dt>Infohash v2</dt><dd class=\"mono\">" + esc((first && first.infohash_v2) || "—") + "</dd>"
+        + "<dt>Upstream</dt><dd>" + esc(it.upstream_status || "active") + "</dd>";
+
+      const pullBtn = $("#insp-pull");
+      pullBtn.disabled = !variants.length || !!(first && first.terms_gated);
+      openBackdrop("inspect-backdrop", trigger, ".modal-x");
+    } catch (err) {
+      toast("Inspect failed: " + err.message);
+    }
+  }
+
+  async function openNewsModal(item, trigger) {
+    if (!item) return;
+    const cat = $("#news-cat");
+    cat.className = "tag " + (item.kind === "tools" ? "tool" : item.kind === "datasets" ? "dataset" : item.kind === "policy" ? "policy" : "model");
+    cat.textContent = item.kind || "models";
+    $("#news-src").textContent = item.source || "";
+    $("#news-age").textContent = item.published_ts ? "· " + fmtAge(item.published_ts) : "";
+    $("#news-title").textContent = item.title || "Article";
+    $("#news-article").innerHTML = "<p>" + esc(item.summary || "No summary provided by upstream feed.") + "</p>";
+    const ext = $("#news-ext");
+    ext.href = item.url || "#";
+    ext.hidden = !item.url;
+    openBackdrop("news-backdrop", trigger, ".modal-x");
+    try {
+      await api("/v1/news/" + encodeURIComponent(item.id) + "/read", { method: "POST" });
+      item.read_at = new Date().toISOString();
+      renderNews();
+    } catch (_) { /* ignore read mark errors */ }
+  }
+
+  /* ---------- Setup Wizard (#view=onboarding) ---------- */
+  async function loadSetupWizard() {
+    try {
+      const data = await api("/v1/setup");
+      const cfg = data.config || {};
+      $("#wiz-layout").value = cfg.storage_layout || "two_tier";
+      $("#wiz-staging").value = cfg.staging_dir || "";
+      $("#wiz-weights").value = cfg.weights_library_dir || "";
+      $("#wiz-tools").value = cfg.tools_library_dir || "";
+      $("#wiz-vram").value = cfg.rig_vram_gb || 110;
+      $("#wiz-nvme-quota").value = cfg.nvme_seeding_quota_gb || 500;
+      $("#wiz-free-floor").value = cfg.archive_free_floor_gb || 200;
+      $("#wiz-vetting").checked = cfg.vetting_enabled !== false;
+      $("#wiz-giveback").checked = !!cfg.give_back_enabled;
+      $("#wiz-vetting-phrase-wrap").hidden = $("#wiz-vetting").checked;
+      setWizardStep(1);
+    } catch (err) {
+      toast("Failed to load setup: " + err.message);
+    }
+  }
+
+  function setWizardStep(n) {
+    state.wizardStep = Math.max(1, Math.min(4, n));
+    $("#wiz-step-label").textContent = "Step " + state.wizardStep + " of 4";
+    $$("[data-wiz-ind]").forEach((el) => el.classList.toggle("active", Number(el.dataset.wizInd) === state.wizardStep));
+    $$("[data-wiz-step]").forEach((el) => { el.hidden = Number(el.dataset.wizStep) !== state.wizardStep; });
+    $("#wiz-prev").disabled = state.wizardStep === 1;
+    $("#wiz-next").hidden = state.wizardStep === 4;
+    $("#wiz-save").hidden = state.wizardStep !== 4;
+    if (state.wizardStep === 4) {
+      $("#wiz-review-kv").innerHTML = ""
+        + "<div>Layout</div><div>" + esc($("#wiz-layout").value) + "</div>"
+        + "<div>Staging</div><div class=\"mono\">" + esc($("#wiz-staging").value) + "</div>"
+        + "<div>Models Archive</div><div class=\"mono\">" + esc($("#wiz-weights").value) + "</div>"
+        + "<div>Tools Archive</div><div class=\"mono\">" + esc($("#wiz-tools").value) + "</div>"
+        + "<div>Rig VRAM</div><div class=\"mono\">" + esc($("#wiz-vram").value) + " GB</div>"
+        + "<div>Vetting</div><div>" + ($("#wiz-vetting").checked ? "ON" : "OFF") + "</div>"
+        + "<div>Give-Back</div><div>" + ($("#wiz-giveback").checked ? "ON" : "OFF") + "</div>";
+    }
+  }
+
+  /* ---------- Context-Aware & Global Refresh ---------- */
+  function setRefreshSpinning(on) {
+    state.refreshInFlight = on;
+    const btn = $("#btn-refresh");
+    if (btn) btn.classList.toggle("spinning", on);
+  }
+
+  async function refreshActiveTab() {
+    if (state.refreshInFlight) return;
+    setRefreshSpinning(true);
+    try {
+      const t = state.tab;
+      if (t === "dashboard") {
+        ensureSse();
+        await Promise.all([loadHealth(), loadSettings(), loadSwarm(), loadQueue(), loadLibrary(), loadNewsTicker()]);
+        setFootStatus("Dashboard synced");
+        toast("Dashboard refreshed");
+      } else if (t === "search") {
+        await Promise.all([loadDrops(), loadQueue()]);
+        setFootStatus("Search synced · " + state.drops.length + " items");
+        toast("Catalog & Agent Queue refreshed");
+      } else if (t === "traffic") {
+        ensureSse();
+        await Promise.all([loadSwarm(), loadSettings()]);
+        setFootStatus("Traffic synced · " + state.transfers.length + " transfers");
+        toast("Traffic refreshed");
+      } else if (t === "library") {
+        const res = await api("/v1/library/rescan", { method: "POST" });
+        await loadLibrary();
+        const msg = res.deduped
+          ? "Library rescan already in flight"
+          : "Library rescan complete · " + (res.scanned || 0) + " checked";
+        setFootStatus(msg);
+        toast(msg);
+      } else if (t === "news") {
+        const res = await api("/v1/news/refresh", { method: "POST" });
+        await Promise.all([loadNews(), loadNewsTicker()]);
+        const msg = res.cached
+          ? "News up to date (cached · " + (res.cooldown_remaining_secs || 0) + "s cooldown)"
+          : "News refreshed · " + (res.items_added || 0) + " new";
+        setFootStatus(msg);
+        toast(msg);
+      } else if (t === "settings") {
+        const [th] = await Promise.all([loadThemes(), loadSettings(), loadNewsFeeds()]);
+        const count = (th && th.themes) ? th.themes.length : 0;
+        const msg = "Themes rescanned · " + count + " found";
+        setFootStatus(msg);
+        toast(msg);
+      } else {
+        await loadSetupWizard();
+        setFootStatus("Setup refreshed");
+      }
+    } catch (err) {
+      setFootStatus("Refresh error");
+      toast("Refresh failed: " + err.message);
+    } finally {
+      setRefreshSpinning(false);
+    }
+  }
+
+  async function refreshGlobal() {
+    if (state.refreshInFlight) return;
+    setRefreshSpinning(true);
+    try {
+      ensureSse();
+      const [libRes, newsRes] = await Promise.all([
+        api("/v1/library/rescan", { method: "POST" }).catch(() => ({ deduped: false, scanned: 0 })),
+        api("/v1/news/refresh", { method: "POST" }).catch(() => ({ cached: true })),
+      ]);
+      await Promise.all([
+        loadHealth(),
+        loadSettings(),
+        loadThemes(),
+        loadSwarm(),
+        loadQueue(),
+        loadDrops(),
+        loadLibrary(),
+        loadNews(),
+        loadNewsTicker(),
+        loadNewsFeeds(),
+      ]);
+      const parts = ["Global refresh complete"];
+      if (newsRes && newsRes.cached) parts.push("news cached");
+      if (libRes && libRes.deduped) parts.push("library deduped");
+      const msg = parts.join(" · ");
+      setFootStatus(msg);
+      toast(msg);
+    } catch (err) {
+      setFootStatus("Global refresh error");
+      toast("Global refresh failed: " + err.message);
+    } finally {
+      setRefreshSpinning(false);
+    }
+  }
+
+  /* ---------- SSE Live Events ---------- */
+  function ensureSse() {
+    if (state.sse && state.sse.readyState !== EventSource.CLOSED) return;
+    try {
+      const es = new EventSource("/v1/events");
+      state.sse = es;
+      es.onmessage = (ev) => {
+        const raw = ev.data || "";
+        if (raw.includes("theme.changed") || raw === "theme:changed") {
+          loadThemes().catch(() => {});
+          return;
+        }
+        if (raw.includes("settings.changed") || raw.startsWith("vetting:") || raw === "seed_rules:updated") {
+          loadSettings().then(() => { loadNewsTicker().catch(() => {}); loadNewsFeeds().catch(() => {}); }).catch(() => {});
+          return;
+        }
+        if (raw.startsWith("queue:")) { loadQueue().catch(() => {}); return; }
+        if (raw.startsWith("library:")) { loadLibrary().catch(() => {}); return; }
+        if (raw.startsWith("quarantine:")) { loadSwarm().catch(() => {}); return; }
+        if (raw === "news:refreshed") { loadNews().catch(() => {}); loadNewsTicker().catch(() => {}); return; }
+        if (raw === "catalog:synced") { loadDrops().catch(() => {}); return; }
+      };
+    } catch (_) { /* EventSource unsupported */ }
+  }
+
+  /* ---------- Spatial Arrow-Key Navigation (DaVinci spec) ---------- */
+  const LEVELS = {
+    dashboard: [
+      [".attn a", "#tick-prev", "#tick-next", "#tick-open"],
+      ["#screen-dashboard .panel-head .avnv button"],
+      ["#screen-dashboard .trow"],
+    ],
+    search: [
+      ["#search-input", "#search-run-btn"],
+      ["#screen-search .filters button, #screen-search .filters select"],
+      ["#screen-search .rrow", "#screen-search .qcard .btn"],
+    ],
+    traffic: [
+      ["#traffic-subtabs .subtab"],
+      ["#traffic-filters button"],
+      ["#screen-traffic .xrow", "#traffic-quarantine button", "#traffic-giveback button"],
+    ],
+    library: [
+      ["#library-search", "#library-search-btn"],
+      ["#library-subtabs .subtab"],
+      ["#screen-library .filters button"],
+      ["#screen-library .ltable tbody tr"],
+    ],
+    news: [
+      ["#news-search", "#news-search-btn", "#screen-news .check input", "#news-refresh-btn"],
+      ["#news-grid .ncard"],
+    ],
+    settings: [
+      [".set-tab"],
+      [".set-section .theme-opt", ".set-section .switch", ".set-section button", ".set-section input"],
+    ],
+  };
+  const TOP = ".tabbar .ftab, .tabbar .util.rd, .tabbar .util.s";
+
+  function visible(el) {
+    if (!el || el.disabled || el.hidden) return false;
+    if (el.closest("[hidden]")) return false;
+    const r = el.getBoundingClientRect();
+    return r.width > 0 && r.height > 0;
+  }
+
+  function levels() {
+    const out = [$$(TOP).filter(visible)];
+    (LEVELS[state.tab] || []).forEach((sels) => {
+      const items = [];
+      sels.forEach((sel) => $$(sel).forEach((el) => {
+        if (el.matches(".trow, .xrow, .rrow, .ltable tbody tr")) {
+          el.setAttribute("tabindex", "0");
+          el.setAttribute("data-nav-card", "");
+        }
+        if (visible(el) && !items.includes(el)) items.push(el);
+      }));
+      items.sort((a, b) => {
+        const ra = a.getBoundingClientRect(), rb = b.getBoundingClientRect();
+        return Math.abs(ra.top - rb.top) > 12 ? ra.top - rb.top : ra.left - rb.left;
+      });
+      if (items.length) out.push(items);
+    });
+    return out;
+  }
+
+  function focusNav(el) {
+    el.focus({ preventScroll: false });
+    if (typeof el.scrollIntoView === "function") el.scrollIntoView({ block: "nearest", inline: "nearest" });
+  }
+
+  function spatialNav(e) {
+    const key = e.key;
+    const lv = levels();
+    let li = -1, idx = -1;
+    const active = document.activeElement;
+    for (let i = 0; i < lv.length; i++) {
+      const j = lv[i].findIndex((el) => el === active || el.contains(active));
+      if (j >= 0) { li = i; idx = j; break; }
+    }
+    e.preventDefault();
+    if (li < 0) {
+      const target = key === "ArrowUp" ? lv[0] : (lv[1] || lv[0]);
+      const pref = target && (target.find((el) => el.getAttribute("aria-current") === "page" || el.getAttribute("aria-selected") === "true") || target[0]);
+      if (pref) focusNav(pref);
+      return;
+    }
+    if (key === "ArrowDown" || key === "ArrowUp") {
+      const nl = li + (key === "ArrowDown" ? 1 : -1);
+      if (nl < 0 || nl >= lv.length) return;
+      const cur = lv[li][idx].getBoundingClientRect();
+      const cx = cur.left + cur.width / 2;
+      let best = lv[nl][0], bd = Infinity;
+      lv[nl].forEach((el) => {
+        const r = el.getBoundingClientRect();
+        const d = Math.abs(r.left + r.width / 2 - cx);
+        if (d < bd) { bd = d; best = el; }
+      });
+      if (best) focusNav(best);
+      return;
+    }
+    const dir = key === "ArrowRight" ? 1 : -1;
+    const row = lv[li];
+    const next = row[(idx + dir + row.length) % row.length];
+    if (li === 0 && next.dataset.go) {
+      go(next.dataset.go);
+      const again = levels()[0].find((el) => el.dataset.go === next.dataset.go);
+      focusNav(again || next);
+      return;
+    }
+    if (next.classList.contains("subtab") || next.classList.contains("set-tab")) {
+      next.click();
+      focusNav(next);
+      return;
+    }
+    focusNav(next);
+  }
+
+  /* ---------- Event Wiring ---------- */
+  function bindEvents() {
+    $$("[data-go]").forEach((a) => a.addEventListener("click", (e) => {
+      e.preventDefault();
+      go(a.dataset.go);
+    }));
+
+    $("#brand-about").addEventListener("click", (e) => openAbout(e.currentTarget));
+
+    $("#btn-refresh").addEventListener("click", (e) => {
+      if (e.shiftKey) refreshGlobal();
+      else refreshActiveTab();
+    });
+
+    /* Need Attention jumps */
+    $("#attn-body").addEventListener("click", (e) => {
+      const a = e.target.closest("a[data-jump]");
+      if (!a) return;
+      e.preventDefault();
+      if (a.dataset.jump === "quarantine") {
+        state.trafficSub = "quarantine";
+        go("traffic", "sub=quarantine");
+        loadSwarm().catch(() => {});
+      } else {
+        go("search");
+      }
+    });
+
+    /* A / V / NV toggles */
+    $$(".avnv").forEach((seg) => {
+      $$("button", seg).forEach((b) => b.addEventListener("click", () => {
+        const g = seg.dataset.group;
+        state.avnv[g] = b.dataset.mode;
+        $$("button", seg).forEach((x) => x.setAttribute("aria-pressed", String(x === b)));
+        if (g === "search") loadDrops().catch(() => {});
+        else if (g === "library") loadLibrary().catch(() => {});
+        else loadSwarm().catch(() => {});
+      }));
+    });
+
+    /* Search filters */
+    let searchTimer = null;
+    $("#search-input").addEventListener("input", () => {
+      clearTimeout(searchTimer);
+      searchTimer = setTimeout(() => loadDrops().catch(() => {}), 150);
+    });
+    $("#search-run-btn").addEventListener("click", () => loadDrops().catch(() => {}));
+    $$("[data-search-cat]").forEach((b) => b.addEventListener("click", () => {
+      state.searchCat = b.dataset.searchCat;
+      $$("[data-search-cat]").forEach((x) => x.setAttribute("aria-pressed", String(x === b)));
+      loadDrops().catch(() => {});
+    }));
+    $("#filter-fits").addEventListener("click", (e) => {
+      state.searchFits = !state.searchFits;
+      e.currentTarget.setAttribute("aria-pressed", String(state.searchFits));
+      renderSearchResults();
+    });
+    $("#filter-endangered").addEventListener("click", (e) => {
+      state.searchEndangered = !state.searchEndangered;
+      e.currentTarget.setAttribute("aria-pressed", String(state.searchEndangered));
+      renderSearchResults();
+    });
+    $("#filter-hub").addEventListener("change", (e) => { state.searchHub = e.target.value; renderSearchResults(); });
+    $("#filter-sort").addEventListener("change", (e) => { state.searchSort = e.target.value; renderSearchResults(); });
+
+    /* Search results actions (Inspect & Pull) */
+    $("#search-results").addEventListener("click", async (e) => {
+      const insp = e.target.closest("[data-inspect]");
+      if (insp) { openInspect(insp.dataset.inspect, insp); return; }
+      const pull = e.target.closest("[data-pull-item]");
+      if (pull && !pull.disabled) {
+        try {
+          await api("/v1/queue", {
+            method: "POST",
+            body: JSON.stringify({ item_id: pull.dataset.pullItem, agent_id: "web-ui", reason: "Queued from Search" }),
+          });
+          toast("Queued pull for " + pull.dataset.pullItem);
+          loadQueue().catch(() => {});
+        } catch (err) {
+          toast("Pull failed: " + err.message);
+        }
+      }
+    });
+
+    /* Agent Queue approve / reject */
+    $("#queue-list").addEventListener("click", async (e) => {
+      const btn = e.target.closest("[data-queue-act]");
+      if (!btn || btn.disabled) return;
+      const act = btn.dataset.queueAct;
+      const id = btn.dataset.req;
+      try {
+        await api("/v1/queue/" + encodeURIComponent(id) + "/" + act, { method: "POST" });
+        toast((act === "approve" ? "Approved " : "Rejected ") + id);
+        await loadQueue();
+      } catch (err) {
+        toast("Queue action failed: " + err.message);
+      }
+    });
+
+    /* Traffic subtabs, stage filters, quarantine delete, give-back toggle */
+    $$("#traffic-subtabs .subtab").forEach((b) => b.addEventListener("click", () => {
+      state.trafficSub = b.dataset.sub;
+      loadSwarm().catch(() => {});
+    }));
+    $$("[data-traffic-stage]").forEach((b) => b.addEventListener("click", () => {
+      state.trafficStage = b.dataset.trafficStage;
+      $$("[data-traffic-stage]").forEach((x) => x.setAttribute("aria-pressed", String(x === b)));
+      loadSwarm().catch(() => {});
+    }));
+    $("#quarantine-list").addEventListener("click", async (e) => {
+      const btn = e.target.closest("[data-del-quarantine]");
+      if (!btn) return;
+      try {
+        await api("/v1/quarantine/" + encodeURIComponent(btn.dataset.delQuarantine), { method: "DELETE" });
+        toast("Deleted quarantined transfer");
+        await loadSwarm();
+      } catch (err) {
+        toast("Delete failed: " + err.message);
+      }
+    });
+    $("#giveback-panel-body").addEventListener("click", async (e) => {
+      if (e.target.id === "btn-gb-toggle-traffic") {
+        const next = !(state.settings && state.settings.give_back_enabled);
+        await saveGiveBack(next);
+      } else if (e.target.id === "btn-gb-open-settings") {
+        go("settings");
+        openSettingsSection("giveback");
+      }
+    });
+
+    /* Library search, subtabs, direct Seed / Stop seeding (JSON body for /-containing IDs!) */
+    $("#library-search").addEventListener("input", () => renderLibrary());
+    $("#library-search-btn").addEventListener("click", () => renderLibrary());
+    $$("#library-subtabs .subtab").forEach((b) => b.addEventListener("click", () => {
+      state.libSub = b.dataset.sub;
+      renderLibrary();
+    }));
+    $("#library-tbody").addEventListener("click", async (e) => {
+      const btn = e.target.closest("[data-seed-id]");
+      if (!btn || btn.disabled) return;
+      const id = btn.dataset.seedId;
+      const currentlySeeding = btn.dataset.seeding === "1";
+      const endpoint = currentlySeeding ? "/v1/library/stop-seeding" : "/v1/library/seed";
+      btn.disabled = true;
+      try {
+        const res = await api(endpoint, { method: "POST", body: JSON.stringify({ id }) });
+        toast(currentlySeeding ? "Stopped seeding " + id : "Seeding " + id + " (" + (res.status || "ok") + ")");
+        await loadLibrary();
+      } catch (err) {
+        toast("Seeding action failed: " + err.message);
+        await loadLibrary();
+      } finally {
+        btn.disabled = false;
+      }
+    });
+
+    /* News controls, checkboxes, refresh, article modal */
+    let newsTimer = null;
+    $("#news-search").addEventListener("input", () => {
+      clearTimeout(newsTimer);
+      newsTimer = setTimeout(() => loadNews().catch(() => {}), 150);
+    });
+    $("#news-search-btn").addEventListener("click", () => loadNews().catch(() => {}));
+    $$('#screen-news .check input[data-cat]').forEach((i) => i.addEventListener("change", () => loadNews().catch(() => {})));
+    $("#news-refresh-btn").addEventListener("click", () => refreshActiveTab());
+    $("#btn-enable-policy-inline").addEventListener("click", async () => {
+      try {
+        await api("/v1/settings", { method: "POST", body: JSON.stringify({ news_policy_enabled: true }) });
+        await Promise.all([loadSettings(), loadNewsFeeds(), loadNews()]);
+        toast("Policy & Access news opt-in enabled");
+      } catch (err) {
+        toast("Failed to enable Policy feeds: " + err.message);
+      }
+    });
+    $("#btn-open-news-settings").addEventListener("click", () => {
+      go("settings");
+      openSettingsSection("news");
+    });
+    $("#news-grid").addEventListener("click", (e) => {
+      const card = e.target.closest(".ncard");
+      if (!card) return;
+      const item = state.news.find((n) => n.id === card.dataset.newsId);
+      if (item) openNewsModal(item, card);
+    });
+    $("#news-grid").addEventListener("keydown", (e) => {
+      const card = e.target.closest(".ncard");
+      if (card && (e.key === "Enter" || e.key === " ")) {
+        e.preventDefault();
+        const item = state.news.find((n) => n.id === card.dataset.newsId);
+        if (item) openNewsModal(item, card);
+      }
+    });
+
+    /* Ticker controls */
+    $("#tick-prev").addEventListener("click", () => { state.tickIdx--; renderTicker(); });
+    $("#tick-next").addEventListener("click", () => { state.tickIdx++; renderTicker(); });
+    $("#tick-open").addEventListener("click", (e) => {
+      const item = state.tickerItems[state.tickIdx];
+      if (item) openNewsModal(item, e.currentTarget);
+    });
+    const tk = $("#ticker");
+    tk.addEventListener("mouseenter", () => { state.tickPaused = true; });
+    tk.addEventListener("mouseleave", () => { state.tickPaused = false; });
+    tk.addEventListener("focusin", () => { state.tickPaused = true; });
+    tk.addEventListener("focusout", () => { state.tickPaused = false; });
+
+    /* Settings nav & controls */
+    function openSettingsSection(sec) {
+      $$(".set-tab").forEach((x) => x.setAttribute("aria-selected", String(x.dataset.set === sec)));
+      $$(".set-section").forEach((s) => { s.hidden = s.dataset.set !== sec; });
+    }
+    $$(".set-tab").forEach((b) => b.addEventListener("click", () => openSettingsSection(b.dataset.set)));
+
+    $("#settings-themes-body").addEventListener("click", async (e) => {
+      const opt = e.target.closest("[data-theme-pick]");
+      if (!opt) return;
+      const pick = opt.dataset.themePick;
+      try {
+        await api("/v1/settings", { method: "POST", body: JSON.stringify({ web_theme: pick }) });
+        await loadThemes();
+        toast("Theme switched to " + pick);
+      } catch (err) {
+        toast("Theme update failed: " + err.message);
+      }
+    });
+
+    $("#settings-vitals-picks").addEventListener("change", async () => {
+      const selected = $$('#settings-vitals-picks input[data-vital]:checked').map((i) => i.dataset.vital);
+      try {
+        const res = await api("/v1/settings", { method: "POST", body: JSON.stringify({ dashboard_vitals: selected }) });
+        state.settings = res;
+        applyVitalsConfig();
+        toast("Dashboard Vitals updated");
+      } catch (err) {
+        toast("Failed to save vitals: " + err.message);
+      }
+    });
+
+    $("#sw-show-ticker").addEventListener("click", async () => {
+      const next = !(state.settings && state.settings.show_news_ticker);
+      try {
+        const res = await api("/v1/settings", { method: "POST", body: JSON.stringify({ show_news_ticker: next }) });
+        state.settings = res;
+        renderSettingsState();
+        await loadNewsTicker();
+        toast("Dashboard News Ticker " + (next ? "ON" : "OFF"));
+      } catch (err) {
+        toast("Failed: " + err.message);
+      }
+    });
+
+    $("#sw-news-policy").addEventListener("click", async () => {
+      const next = !(state.settings && state.settings.news_policy_enabled);
+      try {
+        const res = await api("/v1/settings", { method: "POST", body: JSON.stringify({ news_policy_enabled: next }) });
+        state.settings = res;
+        renderSettingsState();
+        await Promise.all([loadNewsFeeds(), loadNews(), loadNewsTicker()]);
+        toast("Policy & Access news " + (next ? "enabled" : "disabled"));
+      } catch (err) {
+        toast("Failed: " + err.message);
+      }
+    });
+
+    $("#btn-vetting-disable-start").addEventListener("click", () => {
+      $("#vetting-confirm-box").hidden = false;
+      $("#vetting-confirm-input").value = "";
+      $("#vetting-confirm-input").focus();
+    });
+    $("#btn-vetting-disable-cancel").addEventListener("click", () => {
+      $("#vetting-confirm-box").hidden = true;
+    });
+    $("#btn-vetting-disable-confirm").addEventListener("click", async () => {
+      const phrase = ($("#vetting-confirm-input").value || "").trim();
+      try {
+        await api("/v1/settings/vetting", {
+          method: "POST",
+          body: JSON.stringify({ vetting_enabled: false, confirm_disable_vetting: phrase }),
+        });
+        $("#vetting-confirm-box").hidden = true;
+        await loadSettings();
+        renderVitals();
+        toast("Vetting disabled (unvetted BEP 10 tag updates on restart)");
+      } catch (err) {
+        toast("Vetting override rejected: " + err.message);
+      }
+    });
+    $("#btn-vetting-enable").addEventListener("click", async () => {
+      try {
+        await api("/v1/settings/vetting", { method: "POST", body: JSON.stringify({ vetting_enabled: true }) });
+        await loadSettings();
+        renderVitals();
+        toast("Vetting Gate re-enabled");
+      } catch (err) {
+        toast("Failed: " + err.message);
+      }
+    });
+
+    async function saveGiveBack(enabled) {
+      try {
+        await api("/v1/seed-rules", {
+          method: "POST",
+          body: JSON.stringify({
+            enabled: !!enabled,
+            max_ratio: Number($("#gb-max-ratio").value || 3.0),
+            nvme_quota_gb: Number($("#gb-disk-cap").value || 500),
+            rare_seed_threshold: Number($("#gb-rare-thresh").value || 5),
+          }),
+        });
+        await Promise.all([loadSettings(), loadSwarm()]);
+        toast("Give-Back Seeding " + (enabled ? "ON" : "OFF"));
+      } catch (err) {
+        toast("Failed to save Give-Back: " + err.message);
+      }
+    }
+    $("#sw-giveback").addEventListener("click", () => {
+      const next = !(state.settings && state.settings.give_back_enabled);
+      saveGiveBack(next);
+    });
+    $("#btn-save-giveback").addEventListener("click", () => {
+      const on = !!(state.settings && state.settings.give_back_enabled);
+      saveGiveBack(on);
+    });
+
+    $("#btn-open-wizard").addEventListener("click", () => go("onboarding"));
+    $("#btn-storage-wizard").addEventListener("click", () => go("onboarding"));
+
+    /* Setup Wizard controls */
+    $("#wiz-exit").addEventListener("click", () => go("dashboard"));
+    $("#wiz-prev").addEventListener("click", () => setWizardStep(state.wizardStep - 1));
+    $("#wiz-next").addEventListener("click", () => setWizardStep(state.wizardStep + 1));
+    $("#wiz-vetting").addEventListener("change", (e) => {
+      $("#wiz-vetting-phrase-wrap").hidden = e.target.checked;
+    });
+    $("#wiz-save").addEventListener("click", async () => {
+      try {
+        await api("/v1/setup", {
+          method: "POST",
+          body: JSON.stringify({
+            storage_layout: $("#wiz-layout").value,
+            staging_dir: $("#wiz-staging").value,
+            weights_library_dir: $("#wiz-weights").value,
+            tools_library_dir: $("#wiz-tools").value,
+            rig_vram_gb: Number($("#wiz-vram").value || 110),
+            nvme_seeding_quota_gb: Number($("#wiz-nvme-quota").value || 500),
+            archive_free_floor_gb: Number($("#wiz-free-floor").value || 200),
+            vetting_enabled: $("#wiz-vetting").checked,
+            confirm_disable_vetting: $("#wiz-vetting").checked ? null : $("#wiz-vetting-phrase").value,
+            give_back_enabled: $("#wiz-giveback").checked,
+          }),
+        });
+        await Promise.all([loadHealth(), loadSettings()]);
+        toast("Setup configuration saved");
+        go("dashboard");
+      } catch (err) {
+        toast("Setup save failed: " + err.message);
+      }
+    });
+
+    /* Modal close & actions */
+    ["inspect-close", "insp-close", "insp-cancel", "about-close", "about-cancel", "news-close", "news-cancel", "keybinds-close", "keybinds-cancel"].forEach((id) => {
+      const el = $("#" + id);
+      if (el) el.addEventListener("click", closeAnyModal);
+    });
+    ["inspect-backdrop", "about-backdrop", "news-backdrop", "keybinds-backdrop"].forEach((id) => {
+      const el = $("#" + id);
+      if (el) el.addEventListener("mousedown", (e) => { if (e.target === e.currentTarget) closeAnyModal(); });
+    });
+    $("#insp-files").addEventListener("change", (e) => {
+      if (e.target.name === "insp-var") {
+        state.selectedVariantId = e.target.value;
+        const v = (state.inspectData && state.inspectData.variants || []).find((x) => x.id === e.target.value);
+        $("#insp-pull").disabled = !v || !!v.terms_gated;
+      }
+    });
+    $("#insp-copy").addEventListener("click", () => {
+      const v = (state.inspectData && state.inspectData.variants || []).find((x) => x.id === state.selectedVariantId);
+      const hash = (v && (v.infohash_v2 || v.infohash_v1)) || (state.inspectData && state.inspectData.item && state.inspectData.item.id) || "";
+      if (hash && navigator.clipboard) navigator.clipboard.writeText(hash).catch(() => {});
+      toast(hash ? "Copied " + hash : "No infohash available");
+    });
+    $("#insp-pull").addEventListener("click", async () => {
+      if (!state.selectedVariantId) return;
+      try {
+        await api("/v1/queue", {
+          method: "POST",
+          body: JSON.stringify({ variant_id: state.selectedVariantId, agent_id: "web-ui", reason: "Queued from Inspect modal" }),
+        });
+        toast("Queued pull for " + state.selectedVariantId);
+        closeAnyModal();
+        loadQueue().catch(() => {});
+      } catch (err) {
+        toast("Pull failed: " + err.message);
+      }
+    });
+
+    /* Global keyboard shortcuts */
+    document.addEventListener("keydown", (e) => {
+      const active = document.activeElement;
+      const typing = !!(active && (/^(INPUT|TEXTAREA|SELECT)$/.test(active.tagName) || active.isContentEditable));
+
+      if (e.key === "Escape") {
+        if (closeAnyModal()) { e.preventDefault(); return; }
+        if (typing) {
+          if (active.type === "search" && active.value) {
+            active.value = "";
+            active.dispatchEvent(new Event("input"));
+          } else {
+            active.blur();
+          }
+          e.preventDefault();
+        }
+        return;
+      }
+
+      if (typing) {
+        if ((e.key === "ArrowDown" || e.key === "ArrowUp") && !anyModalOpen()) {
+          spatialNav(e);
+        }
+        return;
+      }
+
+      if (e.key === "?" && !e.ctrlKey && !e.metaKey && !e.altKey) {
+        e.preventDefault();
+        toggleKeybindsModal(active);
+        return;
+      }
+
+      if (anyModalOpen()) return;
+
+      if (e.key === "/") {
+        e.preventDefault();
+        if (state.tab === "library") { $("#library-search").focus(); return; }
+        if (state.tab === "news") { $("#news-search").focus(); return; }
+        if (state.tab !== "search") go("search");
+        setTimeout(() => { const inp = $("#search-input"); if (inp) inp.focus(); }, 0);
+        return;
+      }
+
+      if (["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"].includes(e.key) && !e.altKey && !e.ctrlKey && !e.metaKey) {
+        spatialNav(e);
+        return;
+      }
+
+      if (e.key === "Enter" && active && active.hasAttribute("data-nav-card")) {
+        const insp = $("[data-inspect]", active);
+        if (insp) { e.preventDefault(); openInspect(insp.dataset.inspect, insp); return; }
+      }
+
+      if (!e.ctrlKey && !e.metaKey && !e.altKey) {
+        if (/^[1-5]$/.test(e.key)) { e.preventDefault(); go(TABS[Number(e.key) - 1]); return; }
+        if (e.key === "6" || e.key === "s" || e.key === "S") { e.preventDefault(); go("settings"); return; }
+        if (e.key === "R" && e.shiftKey) { e.preventDefault(); refreshGlobal(); return; }
+        if (e.key === "r" && !e.shiftKey) { e.preventDefault(); refreshActiveTab(); return; }
+      }
+    });
+
+    window.addEventListener("hashchange", applyHashRoute);
+  }
+
+  function applyHashRoute() {
+    const h = parseHash();
+    if (h.view === "onboarding") {
+      showTab("onboarding");
+      return;
+    }
+    if (h.sub && ["models", "tools", "datasets", "quarantine", "giveback"].includes(h.sub)) {
+      state.trafficSub = h.sub;
+    }
+    showTab(h.tab || "dashboard");
+  }
+
+  async function init() {
+    initKeybindsTables();
+    bindEvents();
+    applyHashRoute();
+    ensureSse();
+    startTicker();
+    try {
+      await Promise.all([
+        loadHealth(),
+        loadSettings(),
+        loadThemes(),
+        loadSwarm(),
+        loadQueue(),
+        loadDrops(),
+        loadLibrary(),
+        loadNews(),
+        loadNewsTicker(),
+        loadNewsFeeds(),
+      ]);
+      setFootStatus("ready");
+    } catch (err) {
+      setFootStatus("init warning");
+      toast("Initial sync warning: " + err.message);
+    }
+  }
+
+  document.addEventListener("DOMContentLoaded", init);
+})();

@@ -1,406 +1,700 @@
-<!DOCTYPE html>
+<!doctype html>
 <html lang="en" data-theme="omarchy">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Omog — Open AI Weights, Datasets &amp; Curated Tools</title>
-  <link rel="icon" type="image/svg+xml" href="/assets/icon.svg">
+  <title>Omog · P2P Open AI Models, Tools &amp; Datasets</title>
+  <link rel="icon" href="/assets/icon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="/assets/tokens.css">
-  <link id="omog-theme-link" rel="stylesheet" href="/theme/omarchy-live.css">
-  <style>
-    *, *::before, *::after { box-sizing: border-box; }
-    body {
-      margin: 0;
-      font-family: var(--font-sans, "IBM Plex Sans", ui-sans-serif, system-ui, sans-serif);
-      background: var(--omog-bg, #1a1b26);
-      color: var(--omog-fg, #c0caf5);
-      line-height: 1.5;
-      font-variant-numeric: tabular-nums;
-    }
-    .mono { font-family: var(--font-mono, "JetBrains Mono", "DejaVu Sans Mono", ui-monospace, monospace); }
-    header.topbar {
-      display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
-      gap: 0.75rem; padding: 0.75rem 1.25rem;
-      background: var(--omog-bg-deep, #16161e); border-bottom: 1px solid var(--omog-border, #2e3348);
-    }
-    .brand { display: flex; align-items: center; gap: 0.75rem; color: var(--omog-fg-bright, #fff); }
-    .brand img.wordmark { height: 26px; width: auto; display: block; }
-    .topbar-group { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; }
-    nav.tabs {
-      display: flex; gap: 0.35rem; padding: 0.5rem 1.25rem;
-      background: var(--omog-bg-deep, #16161e); border-bottom: 1px solid var(--omog-border, #2e3348);
-    }
-    button, select, input[type="text"], input[type="number"] {
-      font: inherit; font-size: 0.875rem; padding: 0.35rem 0.7rem; border-radius: 2px;
-      border: 1px solid var(--omog-border, #2e3348); background: var(--omog-surface, #24283b); color: var(--omog-fg, #c0caf5);
-    }
-    button { cursor: pointer; }
-    button:hover:not(:disabled) { border-color: var(--omog-accent, #7aa2f7); }
-    button:disabled { opacity: 0.45; cursor: not-allowed; }
-    button.active { background: var(--omog-accent, #7aa2f7); color: var(--omog-bg-deep, #16161e); border-color: var(--omog-accent, #7aa2f7); font-weight: 600; }
-    button.danger { border-color: var(--omog-danger, #f7768e); color: var(--omog-danger, #f7768e); }
-    button.danger.solid { background: var(--omog-danger, #f7768e); color: #111; font-weight: 600; }
-    main { max-width: 1360px; margin: 0 auto; padding: 1.15rem 1.25rem 3rem; }
-    .toolbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.65rem; margin-bottom: 1rem; }
-    .chip-row { display: flex; flex-wrap: wrap; gap: 0.35rem; align-items: center; }
-    .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(360px, 1fr)); gap: 0.85rem; }
-    .card {
-      background: var(--omog-surface, #24283b); border: 1px solid var(--omog-border, #2e3348);
-      border-top: 2px solid var(--omog-accent, #7aa2f7); border-radius: 2px; padding: 0.9rem 1rem;
-      display: flex; flex-direction: column; gap: 0.5rem;
-    }
-    .card.tool-card { border-top-color: var(--omog-tool, #bb9af7); }
-    .card.dataset-card { border-top-color: var(--omog-info, #7dcfff); }
-    .card.endangered { border-color: var(--omog-endangered, #ff9e64); }
-    .card.quarantined { border-color: var(--omog-danger, #f7768e); border-top-color: var(--omog-danger, #f7768e); }
-    .eyebrow { font-size: 0.72rem; text-transform: uppercase; letter-spacing: 0.08em; color: var(--omog-muted, #7f87a8); display: flex; justify-content: space-between; gap: 0.5rem; }
-    .card h3 { margin: 0; font-size: 1rem; color: var(--omog-fg-bright, #fff); }
-    .muted { color: var(--omog-muted, #7f87a8); font-size: 0.84rem; }
-    .pill-row { display: flex; flex-wrap: wrap; gap: 0.35rem; align-items: center; }
-    .pill { display: inline-flex; align-items: center; gap: 0.25rem; font-size: 0.72rem; padding: 0.12rem 0.45rem; border-radius: 2px; border: 1px solid var(--omog-border, #3b4261); font-family: var(--font-mono, monospace); }
-    .pill.accent { border-color: var(--omog-accent, #7aa2f7); color: var(--omog-accent, #7aa2f7); }
-    .pill[data-badge="sha256-verified"], .pill[data-badge="safetensors-only"], .pill[data-badge="swarm-seeded"], .pill[data-badge="upstream-signed"] { border-color: var(--omog-ok, #9ece6a); color: var(--omog-ok, #9ece6a); }
-    .pill[data-badge="pickle-warning"], .pill[data-badge="v2-only-unsupported"], .pill[data-badge="unvetted"], .pill.warn { border-color: var(--omog-warn, #e0af68); color: var(--omog-warn, #e0af68); }
-    .pill[data-badge="upstream-release-only"] { border-color: var(--omog-tool, #bb9af7); color: var(--omog-tool, #bb9af7); }
-    .pill[data-badge="webseed-backed"] { border-color: var(--omog-info, #7dcfff); color: var(--omog-info, #7dcfff); }
-    .pill[data-badge="archived-upstream"] { border-style: dotted; color: var(--omog-muted, #8891b0); }
-    .pill.danger { border-color: var(--omog-danger, #f7768e); color: var(--omog-danger, #f7768e); }
-    .pill.gate-on { border: 1px solid var(--omog-fg-bright, #fff); color: var(--omog-fg-bright, #fff); font-weight: 600; }
-    table { width: 100%; border-collapse: collapse; font-size: 0.85rem; }
-    th, td { text-align: left; padding: 0.55rem 0.65rem; border-bottom: 1px solid var(--omog-border, #2e3348); vertical-align: top; }
-    th { font-size: 0.74rem; text-transform: uppercase; letter-spacing: 0.06em; color: var(--omog-muted, #7f87a8); }
-    .panel { background: var(--omog-surface, #24283b); border: 1px solid var(--omog-border, #2e3348); padding: 1rem 1.15rem; margin-bottom: 1rem; border-radius: 2px; }
-    .panel-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(360px, 1fr)); gap: 1rem; margin-bottom: 1rem; }
-    .dimmed { opacity: 0.5; }
-    details.quarantine-details { margin-top: 0.45rem; border: 1px solid var(--omog-danger, #f7768e); background: rgba(247,118,142,0.08); padding: 0.5rem 0.7rem; border-radius: 2px; }
-    details.quarantine-details summary { cursor: pointer; font-weight: 600; color: var(--omog-danger, #f7768e); list-style: none; display: flex; align-items: center; gap: 0.4rem; }
-    .info-tip { border-radius: 999px; padding: 0.05rem 0.4rem; font-size: 0.72rem; border: 1px solid var(--omog-danger, #f7768e); color: var(--omog-danger, #f7768e); background: transparent; }
-    .modal-backdrop { position: fixed; inset: 0; background: rgba(0,0,0,0.72); display: none; align-items: center; justify-content: center; z-index: 50; padding: 1rem; }
-    .modal-backdrop.open { display: flex; }
-    .modal { background: var(--omog-bg-deep, #16161e); border: 1px solid var(--omog-accent, #7aa2f7); max-width: 720px; width: 100%; max-height: 90vh; overflow-y: auto; padding: 1.25rem; border-radius: 2px; }
-    .modal.danger-modal { border-color: var(--omog-danger, #f7768e); max-width: 560px; }
-    .wizard-steps { display: flex; gap: 0.5rem; margin-bottom: 1rem; flex-wrap: wrap; }
-    .wizard-step-pill { padding: 0.25rem 0.6rem; border: 1px solid var(--omog-border, #3b4261); font-size: 0.78rem; }
-    .wizard-step-pill.current { border-color: var(--omog-accent, #7aa2f7); color: var(--omog-accent, #7aa2f7); font-weight: 600; }
-    footer { max-width: 1360px; margin: 0 auto; padding: 0.75rem 1.25rem 2rem; border-top: 1px solid var(--omog-border, #2e3348); display: flex; justify-content: space-between; flex-wrap: wrap; gap: 0.5rem; font-size: 0.8rem; color: var(--omog-muted, #7f87a8); }
-    .match-hint {
-      align-self: flex-start; display: inline-flex; align-items: center; gap: 0.3rem;
-      font-size: 0.78rem; font-weight: 700; padding: 0.15rem 0.5rem; border-radius: 2px;
-      background: var(--omog-warn, #e0af68); color: var(--omog-bg-deep, #16161e);
-      border: 1px solid var(--omog-warn, #e0af68);
-    }
-    .hidden { display: none !important; }
-  </style>
+  <link id="omog-theme-css" rel="stylesheet" href="/v1/theme.css">
+  <link rel="stylesheet" href="/assets/app.css">
+  <script src="/assets/app.js" defer></script>
 </head>
-<body>
-  <header class="topbar">
-    <div class="brand">
-      <img class="wordmark" src="/assets/wordmark.svg" alt="Omog wordmark">
-      <span class="pill mono gate-on" id="vetting-top-pill">■ Vetting ON (default)</span>
-    </div>
-    <div class="topbar-group">
-      <div class="chip-row" id="scope-switch" aria-label="Catalog scope">
-        <button data-scope="all" class="active">All</button>
-        <button data-scope="model">Models</button>
-        <button data-scope="dataset">Datasets</button>
-        <button data-scope="tool">AI Tools</button>
-      </div>
-      <select id="theme-select" aria-label="Theme">
-        <option value="omarchy">Omarchy (live)</option>
-        <option value="omarchy-tokyo-night">Tokyo Night</option>
-        <option value="omarchy-gruvbox">Gruvbox</option>
-        <option value="omarchy-catppuccin">Catppuccin</option>
-        <option value="dark">Dark</option>
-        <option value="light">Light</option>
-        <option value="high-contrast">High Contrast</option>
-      </select>
-      <button id="open-wizard-btn">Setup Wizard</button>
-      <button id="sync-btn" title="Read-only metadata poll (zero downloads)">Sync Metadata</button>
-    </div>
+<body data-tab="dashboard">
+<div class="app">
+  <!-- ============ Shared top folder-tab bar ============ -->
+  <header class="tabbar">
+    <button class="brand" type="button" id="brand-about" title="About Omog" aria-label="About Omog" aria-haspopup="dialog">
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 557 190" role="img" aria-label="Omog">
+  <title>Omog wordmark V3-A</title>
+  <g fill="currentColor"><path fill-rule="evenodd" d="M 8.00 80.00 A 56.00 56.00 0 1 0 120.00 80.00 A 56.00 56.00 0 1 0 8.00 80.00 Z M 30.00 80.00 A 34.00 34.00 0 1 1 98.00 80.00 A 34.00 34.00 0 1 1 30.00 80.00 Z"/><path d="M 96.60 112.60 v 14.00 h 14.00 v -14.00 Z"/><path d="M 17.40 112.60 v 14.00 h 14.00 v -14.00 Z"/><path d="M 17.40 33.40 v 14.00 h 14.00 v -14.00 Z"/><path d="M 96.60 33.40 v 14.00 h 14.00 v -14.00 Z"/><path d="M 137.00 24.00 h 154.00 v 22.00 h -154.00 Z"/><path d="M 137.00 46.00 h 22.00 v 90.00 h -22.00 Z"/><path d="M 203.00 46.00 h 22.00 v 90.00 h -22.00 Z"/><path d="M 269.00 46.00 h 22.00 v 90.00 h -22.00 Z"/><path fill-rule="evenodd" d="M 308.00 80.00 A 56.00 56.00 0 1 0 420.00 80.00 A 56.00 56.00 0 1 0 308.00 80.00 Z M 330.00 80.00 A 34.00 34.00 0 1 1 398.00 80.00 A 34.00 34.00 0 1 1 330.00 80.00 Z"/><path d="M 396.60 112.60 v 14.00 h 14.00 v -14.00 Z"/><path d="M 317.40 112.60 v 14.00 h 14.00 v -14.00 Z"/><path d="M 317.40 33.40 v 14.00 h 14.00 v -14.00 Z"/><path d="M 396.60 33.40 v 14.00 h 14.00 v -14.00 Z"/><path fill-rule="evenodd" d="M 437.00 80.00 A 56.00 56.00 0 1 0 549.00 80.00 A 56.00 56.00 0 1 0 437.00 80.00 Z M 459.00 80.00 A 34.00 34.00 0 1 1 527.00 80.00 A 34.00 34.00 0 1 1 459.00 80.00 Z"/><path d="M 527.00 24.00 h 22.00 v 148.00 h -22.00 Z"/><path d="M 446.40 112.60 v 14.00 h 14.00 v -14.00 Z"/><path d="M 446.40 33.40 v 14.00 h 14.00 v -14.00 Z"/><path d="M 8.00 150.00 h 541.00 v 22.00 h -541.00 Z"/></g>
+</svg>
+    </button>
+    <nav class="tabs" aria-label="Main">
+      <a class="ftab" href="#tab=dashboard" data-tab="dashboard" data-go="dashboard"><span class="k">1</span>Dashboard</a>
+      <a class="ftab" href="#tab=search" data-tab="search" data-go="search"><span class="k">2</span>Search</a>
+      <a class="ftab" href="#tab=traffic" data-tab="traffic" data-go="traffic"><span class="k">3</span>Traffic</a>
+      <a class="ftab" href="#tab=library" data-tab="library" data-go="library"><span class="k">4</span>Library</a>
+      <a class="ftab" href="#tab=news" data-tab="news" data-go="news"><span class="k">5</span>News</a>
+    </nav>
+    <div class="spacer"></div>
+    <button class="util rd" type="button" id="btn-refresh" title="Refresh data (r)" aria-label="Refresh data">
+      <svg class="ico" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20.5 12a8.5 8.5 0 0 1-14.8 5.7"/><path d="M3.5 12A8.5 8.5 0 0 1 18.3 6.3"/><path d="M18.6 2.6v4h-4"/><path d="M5.4 21.4v-4h4"/></svg>
+    </button>
+    <a class="ftab util s" href="#tab=settings" data-tab="settings" data-go="settings" title="Settings (S / 6)" aria-label="Settings">
+      <svg class="ico" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3.2"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>
+    </a>
   </header>
-  <nav class="tabs" aria-label="Main views">
-    <button data-tab="drops" class="active">1 Drops</button>
-    <button data-tab="inspect">2 Inspect</button>
-    <button data-tab="swarm">3 Swarm</button>
-    <button data-tab="library">4 Library &amp; Agent Queue</button>
-  </nav>
+
   <main>
-    <section id="view-drops">
-      <div class="toolbar">
-        <div class="chip-row">
-          <input id="search-input" type="text" placeholder="/ Search models, datasets, tools..." size="34">
-          <span class="muted mono">Vetting filter:</span>
-          <button class="vet-chip active" data-vet="all">All</button>
-          <button class="vet-chip" data-vet="vetted">Vetted</button>
-          <button class="vet-chip" data-vet="unvetted">Unvetted</button>
-        </div>
-        <span class="muted mono" id="drops-count">Loading catalog...</span>
+    <!-- ======================= 1 · DASHBOARD ======================= -->
+    <section class="screen" id="screen-dashboard" aria-label="Dashboard">
+      <div class="vitals-row no-attn" id="vitals-row">
+        <section class="vitals" aria-label="Vitals">
+          <div class="section-label">
+            <span class="eyebrow">Vitals</span>
+            <span class="live" id="vitals-updated">live · connecting…</span>
+          </div>
+          <div class="vital-boxes" id="vital-boxes">
+            <div class="vbox throughput" data-vital="live_throughput">
+              <div class="lbl">↑ ↓ Live Throughput</div>
+              <div class="val" id="vital-throughput-val"><span class="down">↓ 0.0</span> <span class="muted">/</span> <span class="up">↑ 0.0</span> <small>MB/s</small></div>
+              <div class="sub" id="vital-throughput-sub">daemon idle</div>
+            </div>
+            <div class="vbox" data-vital="active_swarms">
+              <div class="lbl">Active Swarms</div>
+              <div class="val" id="vital-swarms-val">0 <small>active</small></div>
+              <div class="sub" id="vital-swarms-sub">0 downloading · 0 seeding</div>
+            </div>
+            <div class="vbox" data-vital="nvme_staging">
+              <div class="lbl">NVMe Staging</div>
+              <div class="val" id="vital-staging-val">0 <small>/ 500 GB</small></div>
+              <div class="meter"><i id="vital-staging-bar" style="width:0%"></i></div>
+              <div class="sub" id="vital-staging-sub">staging dir</div>
+            </div>
+            <div class="vbox" data-vital="archive_space">
+              <div class="lbl">Archive Space</div>
+              <div class="val" id="vital-archive-val">0 <small>items</small></div>
+              <div class="sub" id="vital-archive-sub">archive dir</div>
+            </div>
+            <div class="vbox" data-vital="vetting_gate">
+              <div class="lbl">Vetting Gate</div>
+              <div class="val" id="vital-vetting-val" style="color:var(--omog-ok)">ON</div>
+              <div class="sub" id="vital-vetting-sub">scan gate ON</div>
+            </div>
+            <div class="vbox" data-vital="gpu_vram" hidden>
+              <div class="lbl">GPU / VRAM</div>
+              <div class="val" id="vital-gpu-val">110 <small>GB rig</small></div>
+              <div class="sub" id="vital-gpu-sub">configured rig ceiling</div>
+            </div>
+            <div class="vbox" data-vital="give_back_ratio" hidden>
+              <div class="lbl">Give-Back Ratio</div>
+              <div class="val off" id="vital-giveback-val">OFF</div>
+              <div class="sub" id="vital-giveback-sub">opt-in · not seeding back</div>
+            </div>
+          </div>
+        </section>
+        <aside class="attn" id="attn" aria-label="Need attention" hidden>
+          <div class="head"><span class="bang" aria-hidden="true">!</span><span class="eyebrow">NEED ATTN.</span></div>
+          <div class="body" id="attn-body"></div>
+        </aside>
       </div>
-      <div id="drops-grid" class="grid"></div>
-    </section>
-    <section id="view-inspect" class="hidden">
-      <div id="inspect-content" class="panel">Select an item from Drops to inspect its Quant Matrix, trust ledger, and packages.</div>
-    </section>
-    <section id="view-swarm" class="hidden">
-      <div class="panel-grid">
-        <div class="panel">
-          <div class="eyebrow"><span>STAGE 02 · VETTING GATE</span><span id="swarm-vet-pill" class="pill gate-on">■ Vetting ON (default)</span></div>
-          <p class="muted">Malicious-code scanning runs before promotion or seeding: per-file SHA-256, pickle &amp; PyTorch zip code-exec scan, GGUF/SafeTensors header &amp; payload bounds, suspicious script checks, and automatic quarantine on failure.</p>
-          <div class="chip-row"><button id="toggle-vetting-btn">Turn Vetting OFF (requires confirmation)…</button></div>
+
+      <div class="combined">
+        <div class="combined-head">
+          <span class="eyebrow">Combined</span>
+          <span class="rule"></span>
+          <span class="mono muted cats" style="font-size:var(--omog-fs-xs)">Models · Tools · Datasets</span>
         </div>
-        <div class="panel" id="give-back-panel">
-          <div class="eyebrow"><span>GIVE-BACK SEEDING</span><span id="giveback-pill" class="pill">OFF · opt-in</span></div>
-          <p class="muted">Over 2,300 open-weight swarms are endangered, with fewer than 5 seeds each. If you opt in, Omog shares spare upload with the thinnest swarms, up to a ratio and disk cap you choose. Even a small cap helps keep them from vanishing.</p>
-          <label class="chip-row"><input type="checkbox" id="gb-toggle"><strong>Opt in to Give-Back Seeding</strong></label>
-          <div id="gb-controls" class="chip-row dimmed" style="margin-top:0.5rem;">
-            <label class="mono">Max ratio <input type="number" id="gb-ratio" value="3.0" step="0.5" min="1.0" max="10.0" disabled style="width:72px"></label>
-            <label class="mono">Disk cap (GB) <input type="number" id="gb-cap" value="500" step="50" min="50" max="4000" disabled style="width:90px"></label>
-            <button id="gb-save" disabled>Save Rules</button>
+        <div class="combined-grid">
+          <section class="panel" aria-label="Downloads">
+            <header class="panel-head">
+              <span class="eyebrow"><span class="down">↓</span> Downloads</span>
+              <span class="count" id="dash-dl-count">0</span>
+              <div class="right">
+                <div class="avnv" data-group="dash-dl" role="group" aria-label="Vetting filter">
+                  <button type="button" data-mode="A" aria-pressed="false" title="All">A</button>
+                  <button type="button" data-mode="V" aria-pressed="true" title="Vetted">V</button>
+                  <button type="button" data-mode="NV" aria-pressed="false" title="Not Vetted">NV</button>
+                </div>
+              </div>
+            </header>
+            <div class="trows" id="dash-dl-rows"></div>
+          </section>
+
+          <section class="panel" aria-label="Uploads">
+            <header class="panel-head">
+              <span class="eyebrow"><span class="up">↑</span> Uploads</span>
+              <span class="count" id="dash-ul-count">0</span>
+              <div class="right">
+                <div class="avnv" data-group="dash-ul" role="group" aria-label="Vetting filter">
+                  <button type="button" data-mode="A" aria-pressed="false" title="All">A</button>
+                  <button type="button" data-mode="V" aria-pressed="true" title="Vetted">V</button>
+                  <button type="button" data-mode="NV" aria-pressed="false" title="Not Vetted">NV</button>
+                </div>
+              </div>
+            </header>
+            <div class="trows" id="dash-ul-rows"></div>
+          </section>
+        </div>
+      </div>
+
+      <div class="ticker" id="ticker" role="status" aria-label="News ticker" hidden>
+        <span class="eyebrow">News</span>
+        <span class="idx" id="tick-idx">[1/5]</span>
+        <span class="tag model" id="tick-cat">[MODEL]</span>
+        <span class="headline"><button type="button" class="open" id="tick-open" style="background:none;border:0;padding:0;color:inherit;font:inherit;cursor:pointer;text-align:left;width:100%"><span id="tick-text"></span></button></span>
+        <span class="nav" role="group" aria-label="Ticker controls">
+          <button type="button" id="tick-prev" aria-label="Previous headline">&lt;</button>
+          <span class="bars" id="tick-bars" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span>
+          <button type="button" id="tick-next" aria-label="Next headline">&gt;</button>
+        </span>
+      </div>
+    </section>
+
+    <!-- ======================= 2 · SEARCH ======================= -->
+    <section class="screen" id="screen-search" aria-label="Search">
+      <div class="search-main">
+        <div class="search-top">
+          <div class="searchbox">
+            <input id="search-input" type="search" placeholder="Search models, tools, datasets, orgs, infohash…   ( / )" aria-label="Search">
+            <button type="button" id="search-run-btn" aria-label="Run search"><svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2"><circle cx="8.5" cy="8.5" r="5.5"/><path d="M12.8 12.8 18 18"/></svg></button>
+          </div>
+        </div>
+        <div class="filters">
+          <span class="eyebrow">Filters</span>
+          <button class="chip" type="button" data-search-cat="all" data-radio aria-pressed="true">All</button>
+          <button class="chip" type="button" data-search-cat="model" data-radio aria-pressed="false">Models</button>
+          <button class="chip" type="button" data-search-cat="tool" data-radio aria-pressed="false">Tools</button>
+          <button class="chip" type="button" data-search-cat="dataset" data-radio aria-pressed="false">Datasets</button>
+          <span class="fdiv" aria-hidden="true"></span>
+          <button class="chip" type="button" id="filter-fits" aria-pressed="false">Fits my rig</button>
+          <button class="chip" type="button" id="filter-endangered" aria-pressed="false">Endangered &lt; 5 seeds</button>
+          <span class="fdiv" aria-hidden="true"></span>
+          <select class="chip-select" id="filter-hub" aria-label="Filter by Hub">
+            <option value="all">Hub: All</option>
+          </select>
+          <select class="chip-select" id="filter-sort" aria-label="Sort results">
+            <option value="relevance">Sort: Relevance</option>
+            <option value="recent">Sort: Recent</option>
+            <option value="vram">Sort: VRAM</option>
+            <option value="name">Sort: Name</option>
+          </select>
+          <div class="right">
+            <span class="fdiv" aria-hidden="true"></span>
+            <span class="avnv-label">VETTING</span>
+            <div class="avnv" data-group="search" role="group" aria-label="Vetting filter">
+              <button type="button" data-mode="A" aria-pressed="false" title="All">A</button>
+              <button type="button" data-mode="V" aria-pressed="true" title="Vetted">V</button>
+              <button type="button" data-mode="NV" aria-pressed="false" title="Not Vetted">NV</button>
+            </div>
+          </div>
+        </div>
+        <section class="panel results" aria-label="Results">
+          <header class="panel-head">
+            <span class="eyebrow">Results</span>
+            <span class="count" id="search-count">0</span>
+            <span class="count" style="margin-left:auto">merged across NostrFace · OpenFace · HF · GitHub</span>
+          </header>
+          <div id="search-results"></div>
+        </section>
+      </div>
+
+      <aside class="panel queue" aria-label="Agent Queue">
+        <header class="panel-head">
+          <span class="eyebrow">AGENT QUEUE</span>
+          <span class="badge" id="queue-badge">0</span>
+          <span class="count" style="margin-left:auto">pending</span>
+        </header>
+        <div class="qlist" id="queue-list"></div>
+      </aside>
+    </section>
+
+    <!-- ======================= 3 · TRAFFIC ======================= -->
+    <section class="screen" id="screen-traffic" aria-label="Traffic">
+      <div class="subtabs btnbar" id="traffic-subtabs" role="tablist" aria-label="Traffic sections">
+        <button class="subtab" type="button" role="tab" data-sub="models" aria-selected="true">MODELS</button>
+        <button class="subtab" type="button" role="tab" data-sub="tools" aria-selected="false">TOOLS</button>
+        <button class="subtab" type="button" role="tab" data-sub="datasets" aria-selected="false">DATASETS</button>
+        <button class="subtab" type="button" role="tab" data-sub="quarantine" aria-selected="false">QUARANTINE <span class="badge" id="traffic-quarantine-badge">0</span></button>
+        <button class="subtab" type="button" role="tab" data-sub="giveback" aria-selected="false">GIVE-BACK <span class="pill off gb-state" id="traffic-gb-pill">OFF</span></button>
+      </div>
+
+      <div class="filters" id="traffic-filters">
+        <span class="eyebrow">Filter</span>
+        <button class="chip" type="button" data-traffic-stage="all" data-radio aria-pressed="true">All stages</button>
+        <button class="chip" type="button" data-traffic-stage="downloading" data-radio aria-pressed="false">Downloading</button>
+        <button class="chip" type="button" data-traffic-stage="vetting" data-radio aria-pressed="false">Vetting</button>
+        <button class="chip" type="button" data-traffic-stage="seeding" data-radio aria-pressed="false">Seeding</button>
+        <span class="fdiv" aria-hidden="true"></span>
+        <div class="right">
+          <span class="fdiv" aria-hidden="true"></span>
+          <span class="avnv-label">VETTING</span>
+          <div class="avnv" data-group="traffic" role="group" aria-label="Vetting filter">
+            <button type="button" data-mode="A" aria-pressed="false" title="All">A</button>
+            <button type="button" data-mode="V" aria-pressed="true" title="Vetted">V</button>
+            <button type="button" data-mode="NV" aria-pressed="false" title="Not Vetted">NV</button>
           </div>
         </div>
       </div>
-      <div class="toolbar"><div class="chip-row"><span class="muted mono">Swarm vetting filter:</span><button class="vet-chip active" data-vet="all">All</button><button class="vet-chip" data-vet="vetted">Vetted</button><button class="vet-chip" data-vet="unvetted">Unvetted</button></div></div>
-      <div class="panel"><table><thead><tr><th>Transfer</th><th>Stage</th><th>Tier</th><th>Vetting</th><th>Progress</th><th>Ratio</th></tr></thead><tbody id="swarm-tbody"></tbody></table></div>
+
+      <div class="traffic-grid" id="traffic-grid">
+        <section class="panel" aria-label="Downloads">
+          <header class="panel-head">
+            <span class="eyebrow"><span class="down">↓</span> Downloads</span>
+            <span class="count" id="traffic-dl-count">0</span>
+          </header>
+          <div class="xrows" id="traffic-dl-rows"></div>
+        </section>
+
+        <section class="panel" aria-label="Uploads">
+          <header class="panel-head">
+            <span class="eyebrow"><span class="up">↑</span> Uploads</span>
+            <span class="count" id="traffic-ul-count">0</span>
+          </header>
+          <div class="xrows" id="traffic-ul-rows"></div>
+        </section>
+      </div>
+
+      <section class="panel traffic-alt" id="traffic-quarantine" aria-label="Quarantine" hidden>
+        <header class="panel-head">
+          <span class="eyebrow" style="color:var(--omog-danger)">Quarantine</span>
+          <span class="badge" id="quarantine-panel-badge">0</span>
+          <span class="count" style="margin-left:auto">held outside library · never promoted or seeded</span>
+        </header>
+        <div id="quarantine-list" style="padding:14px"></div>
+      </section>
+
+      <section class="panel traffic-alt" id="traffic-giveback" aria-label="Give-Back Seeding" hidden>
+        <header class="panel-head">
+          <span class="eyebrow">Give-Back Seeding</span>
+          <span class="pill off gb-state" id="gb-panel-pill">OFF</span>
+          <span class="count" style="margin-left:auto">opt-in · endangered swarms (&lt; 5 seeds)</span>
+        </header>
+        <div style="padding:16px 18px" id="giveback-panel-body"></div>
+      </section>
     </section>
-    <section id="view-library" class="hidden">
-      <div class="panel"><div class="eyebrow"><span>AGENT APPROVAL QUEUE</span><span class="mono">y approve · n reject</span></div><div id="queue-list" style="margin-top:0.6rem;"></div></div>
-      <div class="toolbar"><div class="chip-row"><span class="muted mono">Library vetting filter:</span><button class="vet-chip active" data-vet="all">All</button><button class="vet-chip" data-vet="vetted">Vetted</button><button class="vet-chip" data-vet="unvetted">Unvetted</button></div></div>
-      <div class="panel"><div class="eyebrow"><span>LOCAL ARCHIVE LIBRARY</span><span>Models · Datasets · Curated AI Tools</span></div><table><thead><tr><th>Item</th><th>Type</th><th>Category</th><th>Vetting</th><th>Path</th><th>Verification</th></tr></thead><tbody id="library-tbody"></tbody></table></div>
+
+    <!-- ======================= 4 · LIBRARY ======================= -->
+    <section class="screen" id="screen-library" aria-label="Library">
+      <div class="library-search">
+        <div class="searchbox">
+          <input id="library-search" type="search" placeholder="Search local archive by name, path, format, ready_for…   ( / )" aria-label="Search library">
+          <button type="button" id="library-search-btn" aria-label="Search library"><svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2"><circle cx="8.5" cy="8.5" r="5.5"/><path d="M12.8 12.8 18 18"/></svg></button>
+        </div>
+      </div>
+
+      <div class="subtabs btnbar" id="library-subtabs" role="tablist" aria-label="Library sections">
+        <button class="subtab" type="button" role="tab" data-sub="models" aria-selected="true">Models</button>
+        <button class="subtab" type="button" role="tab" data-sub="tools" aria-selected="false">Tools</button>
+        <button class="subtab" type="button" role="tab" data-sub="datasets" aria-selected="false">Datasets</button>
+      </div>
+
+      <div class="filters">
+        <span class="eyebrow">Archive</span>
+        <span class="mono muted" id="library-root" style="font-size:var(--omog-fs-xs)">/mnt/Expansion/Models</span>
+        <div class="right">
+          <span class="fdiv" aria-hidden="true"></span>
+          <span class="avnv-label">VETTING</span>
+          <div class="avnv" data-group="library" role="group" aria-label="Vetting filter">
+            <button type="button" data-mode="A" aria-pressed="false" title="All">A</button>
+            <button type="button" data-mode="V" aria-pressed="true" title="Vetted">V</button>
+            <button type="button" data-mode="NV" aria-pressed="false" title="Not Vetted">NV</button>
+          </div>
+        </div>
+      </div>
+
+      <section class="panel" aria-label="Local Archive">
+        <header class="panel-head">
+          <span class="eyebrow">Local Archive</span>
+          <span class="count" id="library-count">0</span>
+        </header>
+        <div style="overflow:auto">
+          <table class="ltable" aria-label="Local library items">
+            <thead>
+              <tr>
+                <th>Item</th>
+                <th>Category</th>
+                <th>Path</th>
+                <th>Ready For</th>
+                <th>Seeding</th>
+                <th>Vetting</th>
+                <th>Actions</th>
+              </tr>
+            </thead>
+            <tbody id="library-tbody"></tbody>
+          </table>
+        </div>
+      </section>
+    </section>
+
+    <!-- ======================= 5 · NEWS ======================= -->
+    <section class="screen" id="screen-news" aria-label="News">
+      <div class="news-controls">
+        <div class="searchbox">
+          <input id="news-search" type="search" placeholder="Search news…   ( / )" aria-label="Search news">
+          <button type="button" id="news-search-btn" aria-label="Search news"><svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2"><circle cx="8.5" cy="8.5" r="5.5"/><path d="M12.8 12.8 18 18"/></svg></button>
+        </div>
+        <div class="checks" role="group" aria-label="Feed categories">
+          <label class="check"><input type="checkbox" data-cat="models" checked><span class="box"></span>Models</label>
+          <label class="check"><input type="checkbox" data-cat="tools" checked><span class="box"></span>Tools</label>
+          <label class="check"><input type="checkbox" data-cat="datasets" checked><span class="box"></span>Datasets</label>
+          <label class="check" title="Policy &amp; Access is off by default and makes no network calls while disabled"><input type="checkbox" data-cat="policy"><span class="box"></span>Policy</label>
+        </div>
+        <button class="btn news-refresh-btn" type="button" id="news-refresh-btn">Refresh feeds</button>
+      </div>
+      <div class="policy-hint" id="news-policy-hint" hidden>
+        <span><strong>Policy &amp; Access</strong> feeds are OFF in Settings (zero network calls while off). Enable opt-in to poll regulatory &amp; access feeds.</span>
+        <div style="display:flex;gap:8px">
+          <button class="btn sm primary" type="button" id="btn-enable-policy-inline">Enable Policy opt-in</button>
+          <button class="btn sm" type="button" id="btn-open-news-settings">Open Settings</button>
+        </div>
+      </div>
+      <div class="news-grid" id="news-grid" aria-live="polite"></div>
+    </section>
+
+    <!-- ======================= 6 · SETTINGS ======================= -->
+    <section class="screen" id="screen-settings" aria-label="Settings">
+      <nav class="set-nav" aria-label="Settings categories">
+        <span class="eyebrow">Settings</span>
+        <button class="set-tab" type="button" data-set="appearance" aria-selected="true"><span class="n">01</span>Appearance &amp; Themes</button>
+        <button class="set-tab" type="button" data-set="dashboard" aria-selected="false"><span class="n">02</span>Dashboard &amp; Vitals</button>
+        <button class="set-tab" type="button" data-set="storage" aria-selected="false"><span class="n">03</span>Storage &amp; Paths</button>
+        <button class="set-tab" type="button" data-set="safety" aria-selected="false"><span class="n">04</span>Safety &amp; Vetting</button>
+        <button class="set-tab" type="button" data-set="giveback" aria-selected="false"><span class="n">05</span>Give-Back Seeding</button>
+        <button class="set-tab" type="button" data-set="news" aria-selected="false"><span class="n">06</span>News &amp; Policy Feeds</button>
+        <button class="set-tab" type="button" data-set="daemon" aria-selected="false"><span class="n">07</span>Daemon &amp; Setup Wizard</button>
+        <button class="set-tab" type="button" data-set="keybinds" aria-selected="false"><span class="n">08</span>Keybinds</button>
+      </nav>
+
+      <section class="panel set-pane" aria-label="Settings">
+        <div class="set-section" data-set="appearance">
+          <header class="panel-head"><h2>01 Appearance &amp; Themes</h2><span class="count" style="margin-left:auto">changes apply instantly</span></header>
+          <div class="set-body" id="settings-themes-body">
+            <div class="empty-state">Loading themes…</div>
+          </div>
+        </div>
+
+        <div class="set-section" data-set="dashboard" hidden>
+          <header class="panel-head"><h2>02 Dashboard &amp; Vitals</h2><span class="count" style="margin-left:auto">changes apply instantly</span></header>
+          <div class="set-body">
+            <div class="set-group">
+              <h3>Vitals strip widgets</h3>
+              <div class="vital-picks" id="settings-vitals-picks">
+                <label class="check"><input type="checkbox" data-vital="live_throughput" checked><span class="box"></span>Live Throughput</label>
+                <label class="check"><input type="checkbox" data-vital="active_swarms" checked><span class="box"></span>Active Swarms</label>
+                <label class="check"><input type="checkbox" data-vital="nvme_staging" checked><span class="box"></span>NVMe Staging</label>
+                <label class="check"><input type="checkbox" data-vital="archive_space" checked><span class="box"></span>Archive Space</label>
+                <label class="check"><input type="checkbox" data-vital="vetting_gate" checked><span class="box"></span>Vetting Gate</label>
+                <label class="check"><input type="checkbox" data-vital="gpu_vram"><span class="box"></span>GPU / VRAM <span class="opt">opt</span></label>
+                <label class="check"><input type="checkbox" data-vital="give_back_ratio"><span class="box"></span>Give-Back Ratio <span class="opt">opt</span></label>
+              </div>
+            </div>
+            <div class="toggle-row">
+              <div class="txt">
+                <b>Show Dashboard News Ticker</b>
+                <span>Stepped Top-5 rotating headlines strip on Dashboard.</span>
+              </div>
+              <button class="switch" type="button" role="switch" id="sw-show-ticker" aria-checked="true" aria-label="Show Dashboard News Ticker"><span class="st">ON</span></button>
+            </div>
+          </div>
+        </div>
+
+        <div class="set-section" data-set="storage" hidden>
+          <header class="panel-head"><h2>03 Storage &amp; Paths</h2></header>
+          <div class="set-body">
+            <div class="kv" id="settings-storage-kv"></div>
+            <div><button class="btn" type="button" id="btn-storage-wizard">Change paths in Setup Wizard</button></div>
+          </div>
+        </div>
+
+        <div class="set-section" data-set="safety" hidden>
+          <header class="panel-head"><h2>04 Safety &amp; Vetting</h2></header>
+          <div class="set-body">
+            <div class="toggle-row">
+              <div class="txt">
+                <b>Malicious-Code &amp; Integrity Vetting Gate</b>
+                <span>Automatically scans incoming downloads and unvetted library seeds before promotion or seeding. Default ON.</span>
+              </div>
+              <span class="pill ok" id="vetting-status-pill">■ ON</span>
+            </div>
+            <p class="mono muted" style="font-size:var(--omog-fs-xs);margin:0">
+              Note: When vetting is OFF, Omog stamps BEP 10 client handshakes with <code>(unvetted)</code>; handshake identity updates on daemon restart.
+            </p>
+            <div style="display:flex;gap:8px;flex-wrap:wrap">
+              <button class="btn primary" type="button" id="btn-vetting-enable" hidden>Re-enable Vetting Gate</button>
+              <button class="btn danger" type="button" id="btn-vetting-disable-start">Disable Vetting…</button>
+            </div>
+            <div class="vetting-danger-box" id="vetting-confirm-box" hidden>
+              <p><strong>Confirm disabling Vetting Gate:</strong> Unvetted downloads and seeds will skip pickle/header/checksum gates and carry <code>NV</code> / <code>(unvetted)</code> status. Type <code>DISABLE VETTING</code> below to confirm.</p>
+              <div class="vetting-danger-row">
+                <input type="text" id="vetting-confirm-input" placeholder="Type DISABLE VETTING" autocomplete="off" aria-label="Confirmation phrase">
+                <button class="btn danger" type="button" id="btn-vetting-disable-confirm">Confirm Disable</button>
+                <button class="btn" type="button" id="btn-vetting-disable-cancel">Cancel</button>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="set-section" data-set="giveback" hidden>
+          <header class="panel-head"><h2>05 Give-Back Seeding</h2></header>
+          <div class="set-body">
+            <div class="toggle-row">
+              <div class="txt">
+                <b>Opt-in Give-Back Seeding</b>
+                <span>Automatically helps seed endangered vetted swarms (&lt; 5 seeds) within your ratio and disk caps. Default OFF.</span>
+              </div>
+              <button class="switch" type="button" role="switch" id="sw-giveback" aria-checked="false" aria-label="Give-Back Seeding"><span class="st">OFF</span></button>
+            </div>
+            <div class="gb-form">
+              <label class="gb-field">Max Ratio<input type="number" step="0.5" min="0.5" id="gb-max-ratio" value="3.0"></label>
+              <label class="gb-field">Disk Cap (GB)<input type="number" step="10" min="10" id="gb-disk-cap" value="500"></label>
+              <label class="gb-field">Endangered &lt; Seeds<input type="number" step="1" min="1" id="gb-rare-thresh" value="5"></label>
+              <button class="btn primary" type="button" id="btn-save-giveback">Save Give-Back Caps</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="set-section" data-set="news" hidden>
+          <header class="panel-head"><h2>06 News &amp; Policy Feeds</h2></header>
+          <div class="set-body">
+            <div class="toggle-row">
+              <div class="txt">
+                <b>Policy &amp; Access News Feeds (Opt-in)</b>
+                <span>Regulatory, export-control, and open-weights access news. OFF by default — zero network calls are made to policy feeds while OFF.</span>
+              </div>
+              <button class="switch" type="button" role="switch" id="sw-news-policy" aria-checked="false" aria-label="Policy &amp; Access News Feeds"><span class="st">OFF</span></button>
+            </div>
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;margin-top:6px">
+              <span class="eyebrow">Configured Feeds</span>
+              <span class="mono muted" id="settings-feeds-summary" style="font-size:var(--omog-fs-xs)">0 feeds</span>
+            </div>
+            <div class="feed-list" id="settings-feeds-list"></div>
+          </div>
+        </div>
+
+        <div class="set-section" data-set="daemon" hidden>
+          <header class="panel-head"><h2>07 Daemon &amp; Setup Wizard</h2></header>
+          <div class="set-body">
+            <div class="kv" id="settings-daemon-kv"></div>
+            <div><button class="btn primary" type="button" id="btn-open-wizard">Run Setup Wizard</button></div>
+          </div>
+        </div>
+
+        <div class="set-section" data-set="keybinds" hidden>
+          <header class="panel-head"><h2>08 Keybinds</h2><span class="count" style="margin-left:auto">press ? anywhere</span></header>
+          <div class="set-body" id="settings-keybinds-body"></div>
+        </div>
+      </section>
+    </section>
+
+    <!-- ======================= ONBOARDING WIZARD (#view=onboarding) ======================= -->
+    <section class="screen" id="screen-onboarding" aria-label="Setup Wizard">
+      <div class="panel">
+        <header class="panel-head">
+          <span class="eyebrow">Omog Setup Wizard</span>
+          <span class="count" id="wiz-step-label">Step 1 of 4</span>
+          <button class="btn sm" type="button" id="wiz-exit" style="margin-left:auto">Back to Dashboard</button>
+        </header>
+        <div class="wizard-body">
+          <div class="wizard-steps">
+            <div class="wizard-step active" data-wiz-ind="1">1 · Storage Layout</div>
+            <div class="wizard-step" data-wiz-ind="2">2 · Hardware &amp; Quotas</div>
+            <div class="wizard-step" data-wiz-ind="3">3 · Vetting &amp; Give-Back</div>
+            <div class="wizard-step" data-wiz-ind="4">4 · Review &amp; Save</div>
+          </div>
+
+          <div data-wiz-step="1" class="wizard-grid">
+            <div class="wizard-field">
+              <label for="wiz-layout">Storage Layout</label>
+              <select id="wiz-layout">
+                <option value="two_tier">Two-Tier (NVMe Staging + Archive)</option>
+                <option value="single_drive">Single Drive</option>
+                <option value="custom">Custom Paths</option>
+              </select>
+            </div>
+            <div class="wizard-field">
+              <label for="wiz-staging">Staging Directory</label>
+              <input id="wiz-staging" type="text">
+            </div>
+            <div class="wizard-field">
+              <label for="wiz-weights">Models / Weights Archive Directory</label>
+              <input id="wiz-weights" type="text">
+            </div>
+            <div class="wizard-field">
+              <label for="wiz-tools">AI Tools Directory</label>
+              <input id="wiz-tools" type="text">
+            </div>
+          </div>
+
+          <div data-wiz-step="2" class="wizard-grid" hidden>
+            <div class="wizard-field">
+              <label for="wiz-vram">Rig VRAM / Unified Memory (GB)</label>
+              <input id="wiz-vram" type="number" step="1" min="4">
+            </div>
+            <div class="wizard-field">
+              <label for="wiz-nvme-quota">NVMe Seeding Quota (GB)</label>
+              <input id="wiz-nvme-quota" type="number" step="10" min="10">
+            </div>
+            <div class="wizard-field">
+              <label for="wiz-free-floor">Archive Free Floor (GB)</label>
+              <input id="wiz-free-floor" type="number" step="10" min="10">
+            </div>
+          </div>
+
+          <div data-wiz-step="3" class="wizard-grid" hidden>
+            <div class="wizard-field">
+              <label><input type="checkbox" id="wiz-vetting" checked> Enable Malicious-Code Vetting Gate (Recommended ON)</label>
+            </div>
+            <div class="wizard-field">
+              <label><input type="checkbox" id="wiz-giveback"> Enable Opt-in Give-Back Seeding (Default OFF)</label>
+            </div>
+            <div class="wizard-field" id="wiz-vetting-phrase-wrap" hidden>
+              <label for="wiz-vetting-phrase">Type DISABLE VETTING to confirm disabling vetting</label>
+              <input id="wiz-vetting-phrase" type="text" placeholder="DISABLE VETTING">
+            </div>
+          </div>
+
+          <div data-wiz-step="4" hidden>
+            <div class="kv" id="wiz-review-kv"></div>
+          </div>
+        </div>
+        <footer class="wizard-foot">
+          <button class="btn" type="button" id="wiz-prev" disabled>Previous</button>
+          <div style="display:flex;gap:8px">
+            <button class="btn primary" type="button" id="wiz-next">Next</button>
+            <button class="btn primary" type="button" id="wiz-save" hidden>Save Configuration</button>
+          </div>
+        </footer>
+      </div>
     </section>
   </main>
-  <footer><span>Omog · Peer-to-peer open AI weights, datasets &amp; tools · <em>Mogging the oligarchy.</em></span><span class="mono" id="sse-status">SSE: connecting…</span></footer>
-  <div id="wizard-modal" class="modal-backdrop" role="dialog" aria-modal="true" aria-label="Omog Setup Wizard">
-    <div class="modal">
-      <div class="eyebrow"><span>FIRST-RUN SETUP WIZARD</span><button id="wizard-close">Close · Esc</button></div>
-      <div class="wizard-steps">
-        <span class="wizard-step-pill current" data-wstep="1">1 · Storage Layout</span>
-        <span class="wizard-step-pill" data-wstep="2">2 · Quotas &amp; Rig</span>
-        <span class="wizard-step-pill" data-wstep="3">3 · Safety Gate</span>
-        <span class="wizard-step-pill" data-wstep="4">4 · Give-Back (Opt-In)</span>
-      </div>
-      <div id="wstep-1">
-        <h3>Step 1 · Choose Storage Layout</h3>
-        <p class="muted">Nothing here blocks setup — choose Two-tier (NVMe Staging → Archive), Single-Drive, or Custom/Partial paths.</p>
-        <div class="chip-row" style="margin-bottom:0.75rem;">
-          <label><input type="radio" name="wlayout" value="two_tier" checked> Two-tier (ideal)</label>
-          <label><input type="radio" name="wlayout" value="single_drive"> Single-Drive</label>
-          <label><input type="radio" name="wlayout" value="custom"> Custom / Partial</label>
+
+  <!-- ============ Shared footer ============ -->
+  <footer class="footer">
+    <div class="grp">
+      <span class="lbl">Legend</span>
+      <span class="lg"><span class="mk v">V</span> Vetted</span>
+      <span class="lg"><span class="mk nv">NV</span> Not vetted</span>
+      <span class="lg"><span class="mk att">!</span> Attention</span>
+    </div>
+    <span class="sep"></span>
+    <div class="grp status">
+      <span class="lbl">Status</span>
+      <span><span class="dot"></span>daemon <b id="foot-daemon">running</b></span>
+      <span>vetting <b id="foot-vetting">ON</b></span>
+      <span>give-back <b id="foot-giveback">OFF</b></span>
+      <span class="foot-msg" id="foot-status-msg"></span>
+    </div>
+    <span class="sep"></span>
+    <div class="grp">
+      <span class="lbl">Hints</span>
+      <span><kbd>1-5</kbd> <kbd>S</kbd> tabs · <kbd>↑↓←→</kbd> nav · <kbd>r</kbd> refresh · <kbd>Shift+R</kbd> all · <kbd>/</kbd> search · <kbd>?</kbd> keys</span>
+    </div>
+  </footer>
+</div>
+
+<!-- ============ Inspect Modal ============ -->
+<div class="modal-backdrop" id="inspect-backdrop" hidden>
+  <div class="modal" id="inspect-modal" role="dialog" aria-modal="true" aria-labelledby="insp-title" tabindex="-1">
+    <header class="modal-head">
+      <div class="modal-title">
+        <div class="modal-kicker">
+          <span class="tag model" id="insp-cat">Model</span>
+          <span class="vetpill v" id="insp-vet">■ V · Vetted</span>
+          <span class="mono muted" id="insp-meta"></span>
         </div>
-        <div style="display:grid; gap:0.5rem;">
-          <label class="mono">Staging Dir <input type="text" id="w-staging" value="/mnt/Vault/torrents/incomplete" style="width:100%"></label>
-          <label><input type="checkbox" id="w-archive-enabled" checked> Use separate Archive tier (uncheck to keep verified items in staging)</label>
-          <label class="mono">Archive Models Dir <input type="text" id="w-weights" value="/mnt/Expansion/Models" style="width:100%"></label>
-          <label class="mono">Archive AI-Tools Dir <input type="text" id="w-tools" value="/mnt/Expansion/AI-Tools" style="width:100%"></label>
-        </div>
+        <h2 id="insp-title">Inspect</h2>
+        <div class="modal-sub mono muted" id="insp-sub"></div>
       </div>
-      <div id="wstep-2" class="hidden">
-        <h3>Step 2 · Quotas &amp; Rig Profile</h3>
-        <div style="display:grid; gap:0.6rem;">
-          <label class="mono">NVMe Staging Quota (GB) <input type="number" id="w-nvme-quota" value="500"></label>
-          <label class="mono">Archive Free-Space Floor (GB) <input type="number" id="w-floor" value="200"></label>
-          <label class="mono">Rig GPU VRAM Budget (GB) <input type="number" id="w-vram" value="110"></label>
+      <button class="modal-x" id="insp-close" type="button" aria-label="Close Inspect" title="Close (Esc)">×</button>
+    </header>
+    <div class="modal-trust" id="insp-trust"></div>
+    <div class="modal-body">
+      <div class="modal-sec">
+        <div class="sec-head">
+          <span class="eyebrow" id="insp-files-title">Quant Matrix · Variants</span>
+          <span class="count mono muted" id="insp-files-count">0</span>
         </div>
+        <table class="ftable" id="insp-files"></table>
       </div>
-      <div id="wstep-3" class="hidden">
-        <h3>Step 3 · Malicious-Code Safety Gate</h3>
-        <p class="muted"><strong>Recommended &amp; ON by default.</strong> Protects against malicious pickle/code-execution payloads, spoofed GGUF/SafeTensors headers, tampered SHA-256 files, and unexpected scripts inside weight packs.</p>
-        <p class="muted">If you explicitly override this to OFF, every item promoted or seeded while vetting is disabled is automatically tagged <code>unvetted</code> / potentially insecure.</p>
-        <label class="chip-row"><input type="checkbox" id="w-vetting" checked><strong>Enable Malicious-Code Vetting (ON by default)</strong></label>
-        <p id="w-vetting-note" class="muted mono" style="margin-top:0.5rem;">Status: Vetting ON (default).</p>
+      <aside class="modal-sec ledger">
+        <div class="sec-head"><span class="eyebrow">Ledger &amp; Verification</span></div>
+        <dl class="ledger-list" id="insp-ledger"></dl>
+      </aside>
+    </div>
+    <footer class="modal-foot">
+      <span class="mono muted" id="insp-hint">Esc closes</span>
+      <div class="foot-acts">
+        <button class="btn" id="insp-copy" type="button">Copy infohash</button>
+        <button class="btn" id="insp-cancel" type="button">Close</button>
+        <button class="btn primary" id="insp-pull" type="button">Queue Pull</button>
       </div>
-      <div id="wstep-4" class="hidden">
-        <h3>Step 4 · Community Give-Back Seeding (Opt-In)</h3>
-        <p class="muted">Some open weights only survive because a few people keep sharing them. At the last hub check, over 2,300 open-weight swarms were endangered, with fewer than 5 seeds each. If you opt in, your spare upload and a disk cap you choose help keep those files downloadable. Leave it off and Omog still works the same for you.</p>
-        <label class="chip-row"><input type="checkbox" id="w-giveback"><strong>Opt in to Give-Back Seeding (OFF by default)</strong></label>
-        <div id="w-gb-caps" class="chip-row dimmed" style="margin-top:0.6rem;">
-          <label class="mono">Max Ratio <input type="number" id="w-gb-ratio" value="3.0" step="0.5" disabled style="width:72px"></label>
-          <label class="mono">Disk Cap (GB) <input type="number" id="w-gb-cap" value="500" step="50" disabled style="width:90px"></label>
-        </div>
-      </div>
-      <div class="toolbar" style="margin-top:1.1rem; margin-bottom:0;">
-        <span class="muted mono" id="wizard-footer-note">Step 1 of 4 · nothing here blocks setup</span>
-        <div class="chip-row">
-          <button id="wizard-back" disabled>Back</button>
-          <button id="wizard-next" class="active">Next</button>
-          <button id="wizard-finish" class="active hidden">Save Setup</button>
-        </div>
+    </footer>
+  </div>
+</div>
+
+<!-- ============ About Modal ============ -->
+<div class="modal-backdrop" id="about-backdrop" hidden>
+  <div class="modal about-modal" id="about-modal" role="dialog" aria-modal="true" aria-labelledby="about-title" tabindex="-1">
+    <header class="modal-head about-head">
+      <div class="about-brand" aria-hidden="true"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 557 190" role="img" aria-label="Omog">
+  <title>Omog wordmark V3-A</title>
+  <g fill="currentColor"><path fill-rule="evenodd" d="M 8.00 80.00 A 56.00 56.00 0 1 0 120.00 80.00 A 56.00 56.00 0 1 0 8.00 80.00 Z M 30.00 80.00 A 34.00 34.00 0 1 1 98.00 80.00 A 34.00 34.00 0 1 1 30.00 80.00 Z"/><path d="M 96.60 112.60 v 14.00 h 14.00 v -14.00 Z"/><path d="M 17.40 112.60 v 14.00 h 14.00 v -14.00 Z"/><path d="M 17.40 33.40 v 14.00 h 14.00 v -14.00 Z"/><path d="M 96.60 33.40 v 14.00 h 14.00 v -14.00 Z"/><path d="M 137.00 24.00 h 154.00 v 22.00 h -154.00 Z"/><path d="M 137.00 46.00 h 22.00 v 90.00 h -22.00 Z"/><path d="M 203.00 46.00 h 22.00 v 90.00 h -22.00 Z"/><path d="M 269.00 46.00 h 22.00 v 90.00 h -22.00 Z"/><path fill-rule="evenodd" d="M 308.00 80.00 A 56.00 56.00 0 1 0 420.00 80.00 A 56.00 56.00 0 1 0 308.00 80.00 Z M 330.00 80.00 A 34.00 34.00 0 1 1 398.00 80.00 A 34.00 34.00 0 1 1 330.00 80.00 Z"/><path d="M 396.60 112.60 v 14.00 h 14.00 v -14.00 Z"/><path d="M 317.40 112.60 v 14.00 h 14.00 v -14.00 Z"/><path d="M 317.40 33.40 v 14.00 h 14.00 v -14.00 Z"/><path d="M 396.60 33.40 v 14.00 h 14.00 v -14.00 Z"/><path fill-rule="evenodd" d="M 437.00 80.00 A 56.00 56.00 0 1 0 549.00 80.00 A 56.00 56.00 0 1 0 437.00 80.00 Z M 459.00 80.00 A 34.00 34.00 0 1 1 527.00 80.00 A 34.00 34.00 0 1 1 459.00 80.00 Z"/><path d="M 527.00 24.00 h 22.00 v 148.00 h -22.00 Z"/><path d="M 446.40 112.60 v 14.00 h 14.00 v -14.00 Z"/><path d="M 446.40 33.40 v 14.00 h 14.00 v -14.00 Z"/><path d="M 8.00 150.00 h 541.00 v 22.00 h -541.00 Z"/></g>
+</svg></div>
+      <h2 id="about-title" class="sr-only">About Omog</h2>
+      <button class="modal-x" id="about-close" type="button" aria-label="Close About Omog" title="Close (Esc)">×</button>
+    </header>
+    <div class="about-body">
+      <p class="about-tagline">Peer-to-peer open AI models, tools &amp; datasets · <em>Mogging the oligarchy.</em></p>
+      <p class="about-version mono" id="about-version">Omog v0.1.0 · MIT / Apache-2.0 · clean-room Rust</p>
+      <p class="about-mission">Omog discovers, vets, downloads, and seeds open models, tools, and datasets across peer-to-peer and web hubs. Every download and seed passes integrity and safety checks before promotion, stays on your own drives, and requires your approval for agent-requested pulls.</p>
+      <div class="about-links">
+        <span class="pill ok">■ License: MIT / Apache-2.0</span>
+        <span class="pill plain">■ Zero Tailwind CSS</span>
+        <span class="pill plain">■ Omarchy Live Theme</span>
       </div>
     </div>
+    <footer class="modal-foot">
+      <span class="mono muted">Esc closes</span>
+      <div class="foot-acts"><button class="btn" id="about-cancel" type="button">Close</button></div>
+    </footer>
   </div>
-  <div id="disable-vetting-modal" class="modal-backdrop" role="dialog" aria-modal="true" aria-label="Confirm Disable Vetting">
-    <div class="modal danger-modal">
-      <div class="eyebrow"><span style="color:var(--omog-danger)">⚠ SECURITY OVERRIDE REQUIRED</span><button id="dv-cancel">Cancel</button></div>
-      <h3>Disable Malicious-Code Vetting?</h3>
-      <p class="muted"><strong>Security risks:</strong> Turning vetting OFF disables scanning for malicious Python pickle code-execution payloads, spoofed GGUF/SafeTensors headers, tampered or corrupted SHA-256 files, and unexpected scripts inside model downloads.</p>
-      <p class="muted"><strong>Automatic <code>unvetted</code> tagging &amp; filtering:</strong> Any item promoted or seeded while vetting is turned OFF is automatically flagged as <code>unvetted</code> (potentially insecure) in SQLite, <code>omog-meta.json</code>, API responses, and the UI, and will be excluded when filtering for <em>Vetted</em> items.</p>
-      <label class="chip-row" style="margin:0.75rem 0;"><input type="checkbox" id="dv-ack"><span>I understand the security risks and that promoted/seeded items will be tagged <code>unvetted</code>.</span></label>
-      <label class="mono" style="display:block; margin-bottom:0.85rem;">Type <strong>DISABLE VETTING</strong> to unlock confirmation:<input type="text" id="dv-phrase" placeholder="DISABLE VETTING" style="width:100%; margin-top:0.3rem;"></label>
-      <div class="chip-row" style="justify-content:flex-end;">
-        <button id="dv-cancel-2">Keep Vetting ON</button>
-        <button id="dv-confirm" class="danger solid" disabled>Confirm Disable Vetting</button>
+</div>
+
+<!-- ============ News Article Modal ============ -->
+<div class="modal-backdrop" id="news-backdrop" hidden>
+  <div class="modal news-modal" id="news-modal" role="dialog" aria-modal="true" aria-labelledby="news-title" tabindex="-1">
+    <header class="modal-head">
+      <div class="modal-title">
+        <div class="modal-kicker">
+          <span class="tag model" id="news-cat">Model</span>
+          <span class="mono muted" id="news-src"></span>
+          <span class="mono muted" id="news-age"></span>
+        </div>
+        <h2 id="news-title">Article</h2>
       </div>
-    </div>
+      <button class="modal-x" id="news-close" type="button" aria-label="Close article" title="Close (Esc)">×</button>
+    </header>
+    <div class="news-article" id="news-article"></div>
+    <footer class="modal-foot">
+      <a class="mono news-ext" id="news-ext" href="#" target="_blank" rel="noopener noreferrer">Open source ↗</a>
+      <div class="foot-acts">
+        <button class="btn" id="news-cancel" type="button">Close</button>
+        <button class="btn" id="news-pull" type="button" disabled title="Live Pull from News modal is scheduled post-MVP">Pull (post-MVP)</button>
+      </div>
+    </footer>
   </div>
-  <script>
-    const state = { tab: "drops", scope: "all", vetFilter: "all", query: "", vettingEnabled: true, pendingVettingSource: null, wizardConfirmPhrase: null, wizardStep: 1 };
-    function esc(s) { return String(s == null ? "" : s).replace(/[&<>"]/g, function(c) { return {"&":"&amp;","<":"&lt;",">":"&gt;","\"":"&quot;"}[c]; }); }
-    function parseJson(s, fb) { try { return JSON.parse(s); } catch (e) { return fb; } }
-    function renderQuarantineDetails(qr) {
-      if (!qr) return "";
-      var steps = (qr.remediation_steps || []).map(function(st) { return "<li>" + esc(st) + "</li>"; }).join("");
-      return '<details class="quarantine-details"><summary><span>▸ Why was this quarantined?</span><button type="button" class="info-tip" title="' + esc(qr.check_name + ": " + qr.reason) + '">i</button></summary>' +
-        '<div style="margin-top:0.45rem;font-size:0.82rem;"><div><strong>Failing file:</strong> <code class="mono">' + esc(qr.failing_file) + '</code></div>' +
-        '<div><strong>Check:</strong> <code class="mono">' + esc(qr.check_name) + '</code> (' + esc(qr.severity) + ')</div>' +
-        '<div><strong>Reason:</strong> ' + esc(qr.reason) + '</div><ul style="margin:0.35rem 0 0.5rem 1.2rem;padding:0;">' + steps + '</ul>' +
-        '<div class="chip-row"><button type="button" onclick="deleteQuarantine(\'' + esc(qr.transfer_id) + '\')" class="danger">Delete from Quarantine</button></div></div></details>';
-    }
-    function renderBadges(badges, vs) {
-      var h = (badges || []).map(function(b) { return '<span class="pill" data-badge="' + esc(b) + '">' + esc(b) + '</span>'; }).join("");
-      if (vs === "unvetted") h += '<span class="pill" data-badge="unvetted">⚠ unvetted</span>';
-      else if (vs === "quarantined") h += '<span class="pill danger">✕ quarantined</span>';
-      return h;
-    }
-    function renderPackages(pkgs) {
-      return (pkgs || []).slice(0, 2).map(function(p) {
-        var lbl = p.manager === "arch-extra" ? ("Arch extra · " + p.name + " " + p.version) : ("AUR · " + p.name + " " + p.version + (p.out_of_date ? " · out-of-date" : ""));
-        return '<span class="pill ' + (p.out_of_date ? "warn" : "") + '">' + esc(lbl) + '</span>';
-      }).join("");
-    }
-    function renderPlatforms(plats) {
-      return (plats || []).map(function(pl) {
-        var acc = (pl === "vulkan" || pl === "rocm") ? "accent" : "";
-        var lbl = pl === "macos-arm64" ? "macos-arm64 · MLX" : pl;
-        return '<span class="pill ' + acc + '">' + esc(lbl) + '</span>';
-      }).join("");
-    }
-    async function loadDrops() {
-      var params = new URLSearchParams({ item_type: state.scope, q: state.query, vetting: state.vetFilter });
-      var res = await fetch("/v1/drops?" + params.toString());
-      var data = await res.json();
-      var items = data.items || [];
-      document.getElementById("drops-count").textContent = items.length + " items · scope=" + state.scope + " · vetting=" + state.vetFilter;
-      document.getElementById("drops-grid").innerHTML = items.map(function(it) {
-        var badges = parseJson(it.badges_json, []); var plats = parseJson(it.platforms_json, []); var pkgs = parseJson(it.packages_json, []);
-        var cls = it.item_type === "tool" ? "tool-card" : (it.item_type === "dataset" ? "dataset-card" : "");
-        return '<article class="card ' + cls + '"><div class="eyebrow"><span>' + esc(it.item_type.toUpperCase()) + " · " + esc(it.category) + '</span><span class="mono">' + esc(it.source_adapter) + " · " + esc(it.version) + '</span></div>' +
-          '<h3>' + esc(it.org) + " / " + esc(it.name) + '</h3>' +
-          (it.match_reason ? '<div class="match-hint" title="Why this result matched your search">&#128269; ' + esc(it.match_reason) + '</div>' : "") +
-          '<div class="pill-row">' + renderPlatforms(plats) + " " + renderPackages(pkgs) + '</div>' +
-          '<p class="muted" style="margin:0;">' + esc(it.summary) + '</p><div class="pill-row">' + renderBadges(badges, it.vetting_status) + '</div>' +
-          '<div class="toolbar" style="margin:0.25rem 0 0;"><span class="mono muted">' + esc(it.license) + '</span><button onclick="inspectItem(\'' + esc(it.id) + '\')">Inspect</button></div></article>';
-      }).join("") || '<div class="panel muted">No matching items for the current filter.</div>';
-    }
-    async function inspectItem(id) {
-      switchTab("inspect");
-      var res = await fetch("/v1/inspect/" + encodeURIComponent(id));
-      var data = await res.json(); var it = data.item; var variants = data.variants || []; var badges = parseJson(it.badges_json, []);
-      var rows = variants.map(function(v) {
-        return '<tr><td class="mono">' + esc(v.quant_label || v.id) + '</td><td class="mono">' + (v.size_bytes / 1e9).toFixed(2) + ' GB</td><td class="mono">' + v.est_vram_gb.toFixed(1) + ' GB (+' + v.est_kv_gb_per_8k.toFixed(1) + ' KV)</td><td class="mono">' + v.seeds + " / " + v.leechers + '</td><td>' +
-          (v.terms_gated ? '<span class="pill warn">terms_gated</span>' : "") + (v.has_pickle ? '<span class="pill" data-badge="pickle-warning">pickle-warning</span>' : "") + (v.magnet_v2_only ? '<span class="pill" data-badge="v2-only-unsupported">v2-only-unsupported</span>' : "") + '</td></tr>';
-      }).join("");
-      document.getElementById("inspect-content").innerHTML = '<div class="eyebrow"><span>' + esc(it.item_type.toUpperCase()) + " · " + esc(it.category) + '</span><span class="mono">' + esc(it.trust_source) + '</span></div>' +
-        '<h2 style="margin:0.25rem 0;">' + esc(it.org) + " / " + esc(it.name) + ' <span class="muted mono">' + esc(it.version) + '</span></h2><div class="pill-row" style="margin-bottom:0.75rem;">' + renderBadges(badges, it.vetting_status) + '</div>' +
-        renderQuarantineDetails(data.quarantine_report) + '<p class="muted">' + esc(it.summary) + '</p><table><thead><tr><th>Quant / Asset</th><th>Size</th><th>Est. VRAM</th><th>Seeds / Leech</th><th>Flags</th></tr></thead><tbody>' + rows + '</tbody></table>';
-    }
-    async function loadSwarm() {
-      var res = await fetch("/v1/swarm?vetting=" + encodeURIComponent(state.vetFilter));
-      var data = await res.json(); state.vettingEnabled = !!data.vetting_enabled; syncVettingChrome();
-      var gb = (data.seed_rules || []).find(function(r) { return r.id === "give-back-endangered"; });
-      if (gb) { document.getElementById("gb-toggle").checked = !!gb.enabled; document.getElementById("gb-ratio").value = gb.max_ratio; document.getElementById("gb-cap").value = gb.nvme_quota_gb; updateGiveBackUi(!!gb.enabled); }
-      document.getElementById("swarm-tbody").innerHTML = (data.transfers || []).map(function(t) {
-        var pct = t.total_bytes ? Math.round((t.progress_bytes / t.total_bytes) * 100) : 0;
-        return '<tr><td class="mono">' + esc(t.id) + '<div class="muted">' + esc(t.variant_id) + '</div>' + renderQuarantineDetails(t.quarantine_report) + '</td><td class="mono">' + esc(t.stage) + '</td><td class="mono">' + esc(t.target_tier) + '</td><td>' + renderBadges([], t.vetting_status) + '</td><td class="mono">' + pct + '%</td><td class="mono">' + Number(t.ratio || 0).toFixed(2) + '</td></tr>';
-      }).join("") || '<tr><td colspan="6" class="muted">No active transfers (zero live downloads until you pick one).</td></tr>';
-    }
-    async function loadLibrary() {
-      var res = await Promise.all([fetch("/v1/library?item_type=" + encodeURIComponent(state.scope) + "&vetting=" + encodeURIComponent(state.vetFilter)), fetch("/v1/queue")]);
-      var lib = (await res[0].json()).library || []; var queue = (await res[1].json()).queue || [];
-      document.getElementById("queue-list").innerHTML = queue.map(function(q) {
-        return '<div class="card" style="margin-bottom:0.5rem;"><div class="eyebrow"><span>' + esc(q.agent_id) + '</span><span class="mono">' + esc(q.status) + '</span></div><div><strong class="mono">' + esc(q.variant_id) + '</strong> — ' + esc(q.reason) + '</div><div class="chip-row"><span class="pill">' + esc(q.peer_health) + '</span>' + (q.terms_gated ? '<span class="pill warn">terms_gated</span>' : "") + '<button onclick="queueAction(\'' + esc(q.req_id) + '\',\'approve\')" ' + (q.terms_gated ? "disabled" : "") + '>Approve (y)</button><button onclick="queueAction(\'' + esc(q.req_id) + '\',\'reject\')" class="danger">Reject (n)</button></div></div>';
-      }).join("") || '<div class="muted">No pending agent requests.</div>';
-      document.getElementById("library-tbody").innerHTML = lib.map(function(e) {
-        return '<tr><td class="mono">' + esc(e.id) + renderQuarantineDetails(e.quarantine_report) + '</td><td class="mono">' + esc(e.item_type) + '</td><td class="mono">' + esc(e.category) + '</td><td>' + renderBadges([], e.vetting_status) + '</td><td class="mono">' + esc(e.dest_path) + '</td><td class="mono">' + esc(e.header_check) + '</td></tr>';
-      }).join("") || '<tr><td colspan="6" class="muted">No local archive entries yet.</td></tr>';
-    }
-    async function deleteQuarantine(id) { await fetch("/v1/quarantine/" + encodeURIComponent(id), { method: "DELETE" }); loadSwarm(); loadLibrary(); }
-    async function queueAction(id, action) { await fetch("/v1/queue/" + encodeURIComponent(id) + "/" + action, { method: "POST" }); loadLibrary(); }
-    function syncVettingChrome() {
-      var top = document.getElementById("vetting-top-pill"); var sw = document.getElementById("swarm-vet-pill"); var btn = document.getElementById("toggle-vetting-btn");
-      if (state.vettingEnabled) { top.textContent = "■ Vetting ON (default)"; top.className = "pill mono gate-on"; sw.textContent = "■ Vetting ON (default)"; sw.className = "pill gate-on"; btn.textContent = "Turn Vetting OFF (requires confirmation)…"; }
-      else { top.textContent = "⚠ Vetting OFF · items tagged unvetted"; top.className = "pill mono warn"; sw.textContent = "⚠ Vetting OFF · unvetted mode"; sw.className = "pill warn"; btn.textContent = "Re-enable Malicious-Code Vetting (Recommended)"; }
-    }
-    function updateGiveBackUi(on) {
-      document.getElementById("giveback-pill").textContent = on ? "ON · Give-Back Active" : "OFF · opt-in";
-      document.getElementById("gb-controls").classList.toggle("dimmed", !on);
-      document.getElementById("gb-ratio").disabled = !on; document.getElementById("gb-cap").disabled = !on; document.getElementById("gb-save").disabled = !on;
-    }
-    function switchTab(tab) {
-      state.tab = tab;
-      document.querySelectorAll("nav.tabs button").forEach(function(b) { b.classList.toggle("active", b.dataset.tab === tab); });
-      ["drops", "inspect", "swarm", "library"].forEach(function(t) { document.getElementById("view-" + t).classList.toggle("hidden", t !== tab); });
-      if (tab === "drops") loadDrops(); if (tab === "swarm") loadSwarm(); if (tab === "library") loadLibrary();
-    }
-    function openDisableVettingModal(src) {
-      state.pendingVettingSource = src; document.getElementById("dv-ack").checked = false; document.getElementById("dv-phrase").value = ""; document.getElementById("dv-confirm").disabled = true;
-      document.getElementById("disable-vetting-modal").classList.add("open");
-    }
-    function updateDvConfirm() { document.getElementById("dv-confirm").disabled = !(document.getElementById("dv-ack").checked && document.getElementById("dv-phrase").value.trim() === "DISABLE VETTING"); }
-    function closeDvModal(cancelled) {
-      document.getElementById("disable-vetting-modal").classList.remove("open");
-      if (cancelled && state.pendingVettingSource === "wizard") { document.getElementById("w-vetting").checked = true; state.wizardConfirmPhrase = null; }
-    }
-    function setWizardStep(step) {
-      state.wizardStep = Math.max(1, Math.min(4, step));
-      for (var i = 1; i <= 4; i++) document.getElementById("wstep-" + i).classList.toggle("hidden", i !== state.wizardStep);
-      document.querySelectorAll(".wizard-step-pill").forEach(function(el) { el.classList.toggle("current", Number(el.dataset.wstep) === state.wizardStep); });
-      document.getElementById("wizard-back").disabled = state.wizardStep === 1;
-      document.getElementById("wizard-next").classList.toggle("hidden", state.wizardStep === 4);
-      document.getElementById("wizard-finish").classList.toggle("hidden", state.wizardStep !== 4);
-      document.getElementById("wizard-footer-note").textContent = "Step " + state.wizardStep + " of 4 · nothing here blocks setup";
-    }
-    document.querySelectorAll("nav.tabs button").forEach(function(b) { b.addEventListener("click", function() { switchTab(b.dataset.tab); }); });
-    document.querySelectorAll("#scope-switch button").forEach(function(b) { b.addEventListener("click", function() { state.scope = b.dataset.scope; document.querySelectorAll("#scope-switch button").forEach(function(x) { x.classList.toggle("active", x === b); }); if (state.tab === "drops") loadDrops(); if (state.tab === "library") loadLibrary(); }); });
-    document.querySelectorAll(".vet-chip").forEach(function(b) { b.addEventListener("click", function() { state.vetFilter = b.dataset.vet; document.querySelectorAll(".vet-chip").forEach(function(x) { x.classList.toggle("active", x.dataset.vet === state.vetFilter); }); if (state.tab === "drops") loadDrops(); if (state.tab === "swarm") loadSwarm(); if (state.tab === "library") loadLibrary(); }); });
-    document.getElementById("search-input").addEventListener("input", function(e) { state.query = e.target.value; loadDrops(); });
-    document.getElementById("theme-select").addEventListener("change", function(e) { var m = e.target.value; document.documentElement.setAttribute("data-theme", m); document.getElementById("omog-theme-link").href = "/v1/theme.css?mode=" + encodeURIComponent(m) + "&t=" + Date.now(); });
-    document.getElementById("sync-btn").addEventListener("click", async function() { var btn = document.getElementById("sync-btn"); btn.disabled = true; btn.textContent = "Syncing…"; await fetch("/v1/sync", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ adapter: "nostrface" }) }); btn.disabled = false; btn.textContent = "Sync Metadata"; loadDrops(); });
-    document.getElementById("gb-toggle").addEventListener("change", async function(e) { var on = e.target.checked; updateGiveBackUi(on); await fetch("/v1/seed-rules", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ enabled: on, max_ratio: Number(document.getElementById("gb-ratio").value || 3.0), nvme_quota_gb: Number(document.getElementById("gb-cap").value || 500) }) }); });
-    document.getElementById("gb-save").addEventListener("click", async function() { await fetch("/v1/seed-rules", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ enabled: document.getElementById("gb-toggle").checked, max_ratio: Number(document.getElementById("gb-ratio").value || 3.0), nvme_quota_gb: Number(document.getElementById("gb-cap").value || 500) }) }); });
-    document.getElementById("toggle-vetting-btn").addEventListener("click", async function() { if (state.vettingEnabled) { openDisableVettingModal("settings"); } else { await fetch("/v1/settings/vetting", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ vetting_enabled: true }) }); state.vettingEnabled = true; syncVettingChrome(); } });
-    document.getElementById("dv-ack").addEventListener("change", updateDvConfirm);
-    document.getElementById("dv-phrase").addEventListener("input", updateDvConfirm);
-    document.getElementById("dv-cancel").addEventListener("click", function() { closeDvModal(true); });
-    document.getElementById("dv-cancel-2").addEventListener("click", function() { closeDvModal(true); });
-    document.getElementById("dv-confirm").addEventListener("click", async function() {
-      var phrase = document.getElementById("dv-phrase").value.trim();
-      if (state.pendingVettingSource === "settings") {
-        var resp = await fetch("/v1/settings/vetting", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ vetting_enabled: false, confirm_disable_vetting: phrase }) });
-        if (resp.ok) { state.vettingEnabled = false; syncVettingChrome(); }
-      } else if (state.pendingVettingSource === "wizard") {
-        state.wizardConfirmPhrase = phrase; document.getElementById("w-vetting-note").textContent = "⚠ Override confirmed: Vetting OFF — promoted/seeded items will be tagged unvetted.";
-      }
-      closeDvModal(false);
-    });
-    document.getElementById("open-wizard-btn").addEventListener("click", function() { setWizardStep(1); document.getElementById("wizard-modal").classList.add("open"); });
-    document.getElementById("wizard-close").addEventListener("click", function() { document.getElementById("wizard-modal").classList.remove("open"); });
-    document.getElementById("wizard-back").addEventListener("click", function() { setWizardStep(state.wizardStep - 1); });
-    document.getElementById("wizard-next").addEventListener("click", function() { setWizardStep(state.wizardStep + 1); });
-    document.getElementById("w-vetting").addEventListener("change", function(e) { if (!e.target.checked) openDisableVettingModal("wizard"); else { state.wizardConfirmPhrase = null; document.getElementById("w-vetting-note").textContent = "Status: Vetting ON (default)."; } });
-    document.getElementById("w-giveback").addEventListener("change", function(e) { var on = e.target.checked; document.getElementById("w-gb-caps").classList.toggle("dimmed", !on); document.getElementById("w-gb-ratio").disabled = !on; document.getElementById("w-gb-cap").disabled = !on; });
-    document.getElementById("wizard-finish").addEventListener("click", async function() {
-      var layout = document.querySelector('input[name="wlayout"]:checked').value;
-      var vetOn = document.getElementById("w-vetting").checked;
-      var body = { storage_layout: layout, staging_dir: document.getElementById("w-staging").value, archive_enabled: document.getElementById("w-archive-enabled").checked, weights_library_dir: document.getElementById("w-weights").value, tools_library_dir: document.getElementById("w-tools").value, nvme_seeding_quota_gb: Number(document.getElementById("w-nvme-quota").value || 500), archive_free_floor_gb: Number(document.getElementById("w-floor").value || 200), rig_vram_gb: Number(document.getElementById("w-vram").value || 110), vetting_enabled: vetOn, confirm_disable_vetting: vetOn ? null : state.wizardConfirmPhrase, give_back_enabled: document.getElementById("w-giveback").checked, give_back_max_ratio: Number(document.getElementById("w-gb-ratio").value || 3.0), give_back_disk_cap_gb: Number(document.getElementById("w-gb-cap").value || 500) };
-      var resp = await fetch("/v1/setup", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
-      if (resp.ok) { state.vettingEnabled = vetOn; syncVettingChrome(); document.getElementById("wizard-modal").classList.remove("open"); loadSwarm(); }
-    });
-    document.addEventListener("keydown", function(e) { if (e.target.tagName === "INPUT" || e.target.tagName === "TEXTAREA") return; if (e.key === "1") switchTab("drops"); if (e.key === "2") switchTab("inspect"); if (e.key === "3") switchTab("swarm"); if (e.key === "4") switchTab("library"); if (e.key === "/") { e.preventDefault(); document.getElementById("search-input").focus(); } if (e.key === "Escape") { document.getElementById("wizard-modal").classList.remove("open"); closeDvModal(true); } });
-    var sse = new EventSource("/v1/events");
-    sse.onopen = function() { document.getElementById("sse-status").textContent = "SSE: connected"; };
-    sse.onmessage = function(ev) { if (ev.data === "theme:changed" && document.getElementById("theme-select").value === "omarchy") { document.getElementById("omog-theme-link").href = "/theme/omarchy-live.css?t=" + Date.now(); } if (ev.data.indexOf("catalog:") === 0 || ev.data.indexOf("queue:") === 0) { if (state.tab === "drops") loadDrops(); if (state.tab === "library") loadLibrary(); } };
-    if (location.hash.indexOf("view=onboarding") >= 0) { setWizardStep(1); document.getElementById("wizard-modal").classList.add("open"); }
-    fetch("/v1/health").then(function(r) { return r.json(); }).then(function(h) { state.vettingEnabled = !!h.vetting_enabled; syncVettingChrome(); });
-    loadDrops();
-  </script>
+</div>
+
+<!-- ============ Keybinds Modal (?) ============ -->
+<div class="modal-backdrop" id="keybinds-backdrop" hidden>
+  <div class="modal keybinds-modal" id="keybinds-modal" role="dialog" aria-modal="true" aria-labelledby="keybinds-title" tabindex="-1">
+    <header class="modal-head">
+      <div class="modal-title">
+        <div class="modal-kicker"><span class="pill plain">■ Shortcuts</span></div>
+        <h2 id="keybinds-title">Keyboard Shortcuts</h2>
+      </div>
+      <button class="modal-x" id="keybinds-close" type="button" aria-label="Close Keybinds" title="Close (Esc / ?)">×</button>
+    </header>
+    <div style="padding:14px 20px;overflow:auto" id="keybinds-modal-body"></div>
+    <footer class="modal-foot">
+      <span class="mono muted">Esc or ? closes</span>
+      <div class="foot-acts"><button class="btn" id="keybinds-cancel" type="button">Close</button></div>
+    </footer>
+  </div>
+</div>
+
+<div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
 </body>
 </html>

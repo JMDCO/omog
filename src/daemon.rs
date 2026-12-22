@@ -4,7 +4,7 @@ use crate::db::{Database, SeedRule};
 use crate::error::{OmogError, Result};
 use crate::mcp::{JsonRpcRequest, handle_rpc};
 use crate::theme::{ThemePalette, spawn_theme_watcher};
-use crate::web::{ICON_SVG, INDEX_HTML, TOKENS_CSS, WORDMARK_SVG};
+use crate::web::{APP_CSS, APP_JS, ICON_SVG, INDEX_HTML, TOKENS_CSS, WORDMARK_SVG};
 use axum::extract::{Path as AxumPath, Query, State};
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::sse::{Event, KeepAlive, Sse};
@@ -37,6 +37,12 @@ pub struct AppState {
     pub theme_dirs: Arc<RwLock<crate::theme::ThemeDirs>>,
     /// Where settings changes are persisted. None = do not write any config file (tests).
     pub config_path: Option<PathBuf>,
+    /// Timestamp of the last upstream News refresh (for soft cooldown).
+    pub news_last_refresh: Arc<std::sync::Mutex<Option<std::time::Instant>>>,
+    /// Soft cooldown in seconds for POST /v1/news/refresh (default 90s).
+    pub news_cooldown_secs: u64,
+    /// Single-flight lock for POST /v1/library/rescan so concurrent clicks never stack scans.
+    pub library_rescan_lock: Arc<tokio::sync::Mutex<()>>,
 }
 
 impl AppState {
@@ -51,6 +57,9 @@ impl AppState {
             news_fetcher: Arc::new(crate::news::HttpFeedFetcher::new()),
             theme_dirs: Arc::new(RwLock::new(theme_dirs)),
             config_path: None,
+            news_last_refresh: Arc::new(std::sync::Mutex::new(None)),
+            news_cooldown_secs: 90,
+            library_rescan_lock: Arc::new(tokio::sync::Mutex::new(())),
         }
     }
 }
@@ -130,10 +139,13 @@ pub fn build_router(state: AppState) -> Router {
         .route("/assets/wordmark.svg", get(wordmark_handler))
         .route("/assets/icon.svg", get(icon_handler))
         .route("/assets/tokens.css", get(tokens_css_handler))
+        .route("/assets/app.css", get(app_css_handler))
+        .route("/assets/app.js", get(app_js_handler))
         .route("/v1/theme.css", get(theme_css_handler))
         .route("/theme/omarchy-live.css", get(theme_live_css_handler))
         .route("/v1/health", get(health_handler))
         .route("/v1/drops", get(drops_handler))
+        .route("/v1/catalog", get(drops_handler))
         .route("/v1/inspect/{*id}", get(inspect_handler))
         .route("/v1/swarm", get(swarm_handler))
         .route("/v1/library", get(library_handler))
@@ -143,7 +155,8 @@ pub fn build_router(state: AppState) -> Router {
         .route("/v1/setup", get(get_setup_handler).post(post_setup_handler))
         .route("/v1/settings/vetting", post(post_vetting_handler))
         .route("/v1/sync", post(sync_handler))
-        .route("/v1/queue", get(queue_handler))
+        .route("/v1/queue", get(queue_handler).post(enqueue_queue_handler))
+        .route("/v1/agent-queue", get(queue_handler).post(enqueue_queue_handler))
         .route("/v1/queue/{id}/approve", post(approve_queue_handler))
         .route("/v1/queue/{id}/reject", post(reject_queue_handler))
         .route("/v1/themes", get(themes_handler))
@@ -153,6 +166,9 @@ pub fn build_router(state: AppState) -> Router {
         .route("/v1/news/refresh", post(news_refresh_handler))
         .route("/v1/news/feeds", get(news_feeds_handler))
         .route("/v1/news/{id}/read", post(news_read_handler))
+        .route("/v1/library/seed", post(library_seed_body_handler))
+        .route("/v1/library/stop-seeding", post(library_stop_seeding_body_handler))
+        .route("/v1/library/rescan", post(library_rescan_handler))
         .route("/v1/library/{id}/seed", post(library_seed_handler))
         .route("/v1/library/{id}/stop-seeding", post(library_stop_seeding_handler))
         .route("/v1/events", get(events_handler))
@@ -184,6 +200,25 @@ async fn tokens_css_handler() -> Response {
     (
         [(header::CONTENT_TYPE, HeaderValue::from_static("text/css; charset=utf-8"))],
         TOKENS_CSS,
+    )
+        .into_response()
+}
+
+async fn app_css_handler() -> Response {
+    (
+        [(header::CONTENT_TYPE, HeaderValue::from_static("text/css; charset=utf-8"))],
+        APP_CSS,
+    )
+        .into_response()
+}
+
+async fn app_js_handler() -> Response {
+    (
+        [(
+            header::CONTENT_TYPE,
+            HeaderValue::from_static("application/javascript; charset=utf-8"),
+        )],
+        APP_JS,
     )
         .into_response()
 }
@@ -747,6 +782,11 @@ async fn post_settings_handler(State(st): State<AppState>, Json(body): Json<Sett
         let _ = st.events_tx.send(theme_changed_payload(&st, "settings"));
         let _ = st.events_tx.send("theme:changed".into());
     }
+    if policy_changed
+        && let Ok(mut guard) = st.news_last_refresh.lock()
+    {
+        *guard = None;
+    }
     let _ = st.events_tx.send(
         json!({ "event": "settings.changed", "policy_changed": policy_changed }).to_string(),
     );
@@ -811,11 +851,40 @@ async fn news_ticker_handler(State(st): State<AppState>) -> Response {
 
 async fn news_refresh_handler(State(st): State<AppState>) -> Response {
     let policy_enabled = st.cfg.read().expect("cfg lock").news_policy_enabled;
+    if st.news_cooldown_secs > 0
+        && let Ok(guard) = st.news_last_refresh.lock()
+        && let Some(last) = *guard
+    {
+        let elapsed = last.elapsed().as_secs();
+        if elapsed < st.news_cooldown_secs {
+            let rem = st.news_cooldown_secs - elapsed;
+            let feeds = crate::news::starter_feeds();
+            let skipped = feeds.len().saturating_sub(crate::news::feeds_to_poll(&feeds, policy_enabled).len());
+            return Json(json!({
+                "policy_enabled": policy_enabled,
+                "feeds": [],
+                "policy_feeds_skipped": skipped,
+                "cached": true,
+                "cooldown_remaining_secs": rem,
+                "items_added": 0,
+                "status": "cached · cooldown",
+            }))
+            .into_response();
+        }
+    }
     let poller = crate::news::NewsPoller::with_starter_feeds(st.news_fetcher.clone());
     match poller.refresh(&st.db, policy_enabled).await {
         Ok(report) => {
+            if let Ok(mut guard) = st.news_last_refresh.lock() {
+                *guard = Some(std::time::Instant::now());
+            }
+            let items_added: usize = report.feeds.iter().map(|f| f.items).sum();
             let _ = st.events_tx.send("news:refreshed".into());
-            Json(report).into_response()
+            let mut v = serde_json::to_value(&report).unwrap_or_else(|_| json!({}));
+            v["cached"] = json!(false);
+            v["cooldown_remaining_secs"] = json!(0);
+            v["items_added"] = json!(items_added);
+            Json(v).into_response()
         }
         Err(e) => json_error(StatusCode::INTERNAL_SERVER_ERROR, e),
     }
@@ -870,6 +939,142 @@ async fn library_stop_seeding_handler(State(st): State<AppState>, AxumPath(id): 
         Ok(outcome) => {
             let _ = st.events_tx.send(format!("library:stop-seeding:{id}"));
             Json(outcome).into_response()
+        }
+        Err(OmogError::NotFound(m)) => json_error(StatusCode::NOT_FOUND, m),
+        Err(e) => json_error(StatusCode::INTERNAL_SERVER_ERROR, e),
+    }
+}
+
+#[derive(Debug, Deserialize)]
+struct LibraryIdBody {
+    id: String,
+}
+
+async fn library_seed_body_handler(
+    State(st): State<AppState>,
+    Json(body): Json<LibraryIdBody>,
+) -> Response {
+    let cfg = st.cfg.read().expect("cfg lock").clone();
+    match crate::vetting::seed_library_item(&cfg, &st.db, st.engine.as_ref(), &body.id).await {
+        Ok(outcome) => {
+            let blocked = outcome.status == "quarantined";
+            let _ = st.events_tx.send(format!("library:seed:{}:{}", body.id, outcome.status));
+            if blocked {
+                (StatusCode::CONFLICT, Json(outcome)).into_response()
+            } else {
+                Json(outcome).into_response()
+            }
+        }
+        Err(OmogError::NotFound(m)) => json_error(StatusCode::NOT_FOUND, m),
+        Err(e) => json_error(StatusCode::INTERNAL_SERVER_ERROR, e),
+    }
+}
+
+async fn library_stop_seeding_body_handler(
+    State(st): State<AppState>,
+    Json(body): Json<LibraryIdBody>,
+) -> Response {
+    match crate::vetting::stop_seeding_library_item(&st.db, st.engine.as_ref(), &body.id).await {
+        Ok(outcome) => {
+            let _ = st.events_tx.send(format!("library:stop-seeding:{}", body.id));
+            Json(outcome).into_response()
+        }
+        Err(OmogError::NotFound(m)) => json_error(StatusCode::NOT_FOUND, m),
+        Err(e) => json_error(StatusCode::INTERNAL_SERVER_ERROR, e),
+    }
+}
+
+async fn library_rescan_handler(State(st): State<AppState>) -> Response {
+    let Ok(_guard) = st.library_rescan_lock.clone().try_lock_owned() else {
+        return Json(json!({
+            "deduped": true,
+            "in_flight": true,
+            "scanned": 0,
+            "present": 0,
+            "missing": 0,
+            "total_bytes": 0,
+            "status": "rescan already in flight",
+        }))
+        .into_response();
+    };
+    let entries = match st.db.list_library(None) {
+        Ok(list) => list,
+        Err(e) => return json_error(StatusCode::INTERNAL_SERVER_ERROR, e),
+    };
+    let scan = tokio::task::spawn_blocking(move || {
+        let mut present = 0usize;
+        let mut missing = 0usize;
+        let mut total_bytes = 0u64;
+        for entry in &entries {
+            match std::fs::metadata(&entry.dest_path) {
+                Ok(meta) => {
+                    present += 1;
+                    total_bytes = total_bytes.saturating_add(meta.len());
+                    let _ = meta.modified();
+                }
+                Err(_) => {
+                    missing += 1;
+                }
+            }
+        }
+        (entries.len(), present, missing, total_bytes)
+    })
+    .await;
+    match scan {
+        Ok((scanned, present, missing, total_bytes)) => {
+            let _ = st.events_tx.send("library:rescanned".into());
+            Json(json!({
+                "deduped": false,
+                "in_flight": false,
+                "scanned": scanned,
+                "present": present,
+                "missing": missing,
+                "total_bytes": total_bytes,
+                "status": "ok",
+            }))
+            .into_response()
+        }
+        Err(e) => json_error(StatusCode::INTERNAL_SERVER_ERROR, e),
+    }
+}
+
+#[derive(Debug, Deserialize)]
+struct EnqueueQueueBody {
+    #[serde(default)]
+    variant_id: Option<String>,
+    #[serde(default)]
+    item_id: Option<String>,
+    #[serde(default)]
+    agent_id: Option<String>,
+    #[serde(default)]
+    reason: Option<String>,
+}
+
+async fn enqueue_queue_handler(
+    State(st): State<AppState>,
+    Json(body): Json<EnqueueQueueBody>,
+) -> Response {
+    let variant_id = if let Some(v) = body.variant_id.filter(|s| !s.trim().is_empty()) {
+        v
+    } else if let Some(item_id) = body.item_id.filter(|s| !s.trim().is_empty()) {
+        match st.db.inspect_item(&item_id) {
+            Ok(view) => match view.variants.first() {
+                Some(v) => v.id.clone(),
+                None => return json_error(StatusCode::BAD_REQUEST, format!("no variants available for '{item_id}'")),
+            },
+            Err(OmogError::NotFound(m)) => return json_error(StatusCode::NOT_FOUND, m),
+            Err(e) => return json_error(StatusCode::INTERNAL_SERVER_ERROR, e),
+        }
+    } else {
+        return json_error(StatusCode::BAD_REQUEST, "variant_id or item_id is required");
+    };
+    let rig_vram = st.cfg.read().expect("cfg lock").rig_vram_gb;
+    let agent = body.agent_id.unwrap_or_else(|| "web-ui".into());
+    let reason = body.reason.unwrap_or_else(|| "Requested from Web UI".into());
+    match st.db.stage_queue_request(&agent, &variant_id, &reason, rig_vram, false) {
+        Ok(item) => {
+            let _ = st.events_tx.send(format!("queue:staged:{}", item.req_id));
+            Json(item).into_response()
         }
         Err(OmogError::NotFound(m)) => json_error(StatusCode::NOT_FOUND, m),
         Err(e) => json_error(StatusCode::INTERNAL_SERVER_ERROR, e),
@@ -1009,14 +1214,20 @@ mod tests {
         assert_eq!(items[1]["org"], "huihui-ai");
         assert_eq!(items[1]["match_reason"], "Matched in tags: unsloth");
 
-        // The served page renders the hint with custom CSS (no Tailwind).
-        let page = app
-            .oneshot(Request::builder().uri("/").body(Body::empty()).unwrap())
+        // The served assets render the hint with custom CSS (no Tailwind).
+        let js_resp = app
+            .clone()
+            .oneshot(Request::builder().uri("/assets/app.js").body(Body::empty()).unwrap())
             .await
             .unwrap();
-        let html = String::from_utf8(axum::body::to_bytes(page.into_body(), 1 << 22).await.unwrap().to_vec()).unwrap();
-        assert!(html.contains("it.match_reason"));
-        assert!(html.contains(".match-hint"));
+        let js = String::from_utf8(axum::body::to_bytes(js_resp.into_body(), 1 << 22).await.unwrap().to_vec()).unwrap();
+        assert!(js.contains("it.match_reason"));
+        let css_resp = app
+            .oneshot(Request::builder().uri("/assets/app.css").body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        let css = String::from_utf8(axum::body::to_bytes(css_resp.into_body(), 1 << 22).await.unwrap().to_vec()).unwrap();
+        assert!(css.contains(".match-hint"));
     }
 }
 
@@ -1598,5 +1809,190 @@ mod v2_phase1_tests {
         let out = crate::vetting::stamp_torrent_metadata(raw, &[("comment", "vetting_status=unvetted"), ("created by", "Omog x (unvetted)")]).unwrap();
         let s = String::from_utf8(out).unwrap();
         assert_eq!(s, "d7:comment23:vetting_status=unvetted10:created by17:Omog x (unvetted)4:infod4:name4:testee");
+    }
+}
+
+
+#[cfg(test)]
+mod v2_phase2_tests {
+    use super::*;
+    use crate::db::LibraryEntry;
+    use crate::news::MockFeedFetcher;
+    use axum::body::Body;
+    use axum::http::Request;
+    use tower::ServiceExt;
+
+    fn make_state() -> AppState {
+        let db = Database::open_in_memory().unwrap();
+        let (tx, _) = broadcast::channel(32);
+        AppState::new(OmogConfig::default(), db, tx)
+    }
+
+    async fn call(app: &Router, method: &str, uri: &str, body: Option<&str>) -> (StatusCode, String) {
+        let mut b = Request::builder().method(method).uri(uri);
+        if body.is_some() {
+            b = b.header("content-type", "application/json");
+        }
+        let req = b
+            .body(body.map(|s| Body::from(s.to_string())).unwrap_or(Body::empty()))
+            .unwrap();
+        let resp = app.clone().oneshot(req).await.unwrap();
+        let status = resp.status();
+        let bytes = axum::body::to_bytes(resp.into_body(), 1 << 22).await.unwrap();
+        (status, String::from_utf8_lossy(&bytes).to_string())
+    }
+
+    #[tokio::test]
+    async fn serves_locked_v2_web_ui_zero_tailwind_and_keybinds() {
+        let app = build_router(make_state());
+        let (code, html) = call(&app, "GET", "/", None).await;
+        assert_eq!(code, StatusCode::OK);
+        assert!(html.contains("Omog wordmark V3-A"));
+        assert!(html.contains("data-go=\"dashboard\""));
+        assert!(html.contains("data-go=\"search\""));
+        assert!(html.contains("data-go=\"traffic\""));
+        assert!(html.contains("data-go=\"library\""));
+        assert!(html.contains("data-go=\"news\""));
+        assert!(html.contains("data-go=\"settings\""));
+        assert!(html.contains("NEED ATTN."));
+        assert!(html.contains("AGENT QUEUE"));
+        assert!(html.contains("MODELS"));
+        assert!(html.contains("TOOLS"));
+        assert!(html.contains("DATASETS"));
+        assert!(html.contains("QUARANTINE"));
+        assert!(html.contains("GIVE-BACK"));
+        assert!(html.contains("id=\"library-search\""));
+        assert!(html.contains("data-cat=\"policy\""));
+        assert!(html.contains("01 Appearance &amp; Themes"));
+        assert!(html.contains("02 Dashboard &amp; Vitals"));
+        assert!(html.contains("08 Keybinds"));
+        assert!(html.contains("id=\"about-backdrop\""));
+        assert!(html.contains("id=\"inspect-backdrop\""));
+        assert!(html.contains("id=\"news-backdrop\""));
+        assert!(html.contains("id=\"keybinds-backdrop\""));
+        assert!(html.contains("<kbd>?</kbd> keys"));
+        assert!(!html.contains("tailwindcss"));
+        assert!(!html.contains("cdn.tailwind"));
+
+        let (code_css, css) = call(&app, "GET", "/assets/app.css", None).await;
+        assert_eq!(code_css, StatusCode::OK);
+        assert!(css.contains("@media (max-width: 1024px)"));
+        assert!(css.contains("@media (max-width: 720px)"));
+        assert!(!css.contains("tailwindcss"));
+
+        let (code_js, js) = call(&app, "GET", "/assets/app.js", None).await;
+        assert_eq!(code_js, StatusCode::OK);
+        assert!(js.contains("KEYBINDS"));
+        assert!(js.contains("refreshGlobal"));
+        assert!(js.contains("/v1/library/rescan"));
+        assert!(js.contains("/v1/library/seed"));
+    }
+
+    #[tokio::test]
+    async fn library_seed_and_stop_seeding_support_ids_with_slashes() {
+        let st = make_state();
+        let tmp = tempfile::tempdir().unwrap();
+        let file = tmp.path().join("qwen4.gguf");
+        let mut gguf = b"GGUF".to_vec();
+        gguf.extend_from_slice(&[3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+        std::fs::write(&file, &gguf).unwrap();
+        let entry = LibraryEntry {
+            id: "model:unsloth/Qwen4".into(),
+            item_type: "model".into(),
+            category: "llm".into(),
+            dest_path: file.to_string_lossy().into(),
+            verified_sha256: "abc123".into(),
+            header_check: "gguf_ok".into(),
+            vetting_status: "vetted".into(),
+            ready_for_json: r#"["llama.cpp"]"#.into(),
+            seeding_active: false,
+            added_ts: "2026-12-21T00:00:00Z".into(),
+            quarantine_report: None,
+        };
+        st.db.upsert_library_entry(&entry).unwrap();
+        let app = build_router(st);
+
+        let (code, body) = call(
+            &app,
+            "POST",
+            "/v1/library/seed",
+            Some(r#"{"id":"model:unsloth/Qwen4"}"#),
+        )
+        .await;
+        assert_eq!(code, StatusCode::OK, "{body}");
+        let v: serde_json::Value = serde_json::from_str(&body).unwrap();
+        assert_eq!(v["seeding_active"], true);
+
+        let (code2, body2) = call(
+            &app,
+            "POST",
+            "/v1/library/stop-seeding",
+            Some(r#"{"id":"model:unsloth/Qwen4"}"#),
+        )
+        .await;
+        assert_eq!(code2, StatusCode::OK, "{body2}");
+        let v2: serde_json::Value = serde_json::from_str(&body2).unwrap();
+        assert_eq!(v2["seeding_active"], false);
+    }
+
+    #[tokio::test]
+    async fn news_refresh_enforces_soft_cooldown_and_zero_policy_calls_when_off() {
+        let mut st = make_state();
+        let mock = Arc::new(MockFeedFetcher::new());
+        let rss = r#"<?xml version="1.0"?><rss version="2.0"><channel><title>T</title><item><title>Model Drop</title><link>https://example.com/1</link><description>Hello</description></item></channel></rss>"#;
+        for f in crate::news::starter_feeds() {
+            mock.set(&f.url, rss);
+        }
+        st.news_fetcher = mock.clone();
+        let app = build_router(st);
+
+        let (c1, b1) = call(&app, "POST", "/v1/news/refresh", None).await;
+        assert_eq!(c1, StatusCode::OK, "{b1}");
+        let j1: serde_json::Value = serde_json::from_str(&b1).unwrap();
+        assert_eq!(j1["cached"], false);
+        let calls_after_first = mock.requested_urls().len();
+        assert!(calls_after_first > 0);
+
+        let (c2, b2) = call(&app, "POST", "/v1/news/refresh", None).await;
+        assert_eq!(c2, StatusCode::OK, "{b2}");
+        let j2: serde_json::Value = serde_json::from_str(&b2).unwrap();
+        assert_eq!(j2["cached"], true);
+        assert!(j2["cooldown_remaining_secs"].as_u64().unwrap() > 0);
+        assert_eq!(mock.requested_urls().len(), calls_after_first);
+    }
+
+    #[tokio::test]
+    async fn library_rescan_enforces_single_flight_lock() {
+        let st = make_state();
+        let lock = st.library_rescan_lock.clone();
+        let app = build_router(st);
+
+        let held = lock.lock().await;
+        let (c1, b1) = call(&app, "POST", "/v1/library/rescan", None).await;
+        assert_eq!(c1, StatusCode::OK, "{b1}");
+        let j1: serde_json::Value = serde_json::from_str(&b1).unwrap();
+        assert_eq!(j1["deduped"], true);
+        assert_eq!(j1["in_flight"], true);
+        drop(held);
+
+        let (c2, b2) = call(&app, "POST", "/v1/library/rescan", None).await;
+        assert_eq!(c2, StatusCode::OK, "{b2}");
+        let j2: serde_json::Value = serde_json::from_str(&b2).unwrap();
+        assert_eq!(j2["deduped"], false);
+        assert_eq!(j2["in_flight"], false);
+    }
+
+    #[tokio::test]
+    async fn theme_settings_news_and_web_routes_work_end_to_end() {
+        let app = build_router(make_state());
+        let (c1, b1) = call(&app, "GET", "/v1/themes", None).await;
+        assert_eq!(c1, StatusCode::OK, "{b1}");
+        let (c2, b2) = call(&app, "GET", "/v1/theme.css", None).await;
+        assert_eq!(c2, StatusCode::OK, "{b2}");
+        assert!(b2.contains("--omog-bg"));
+        let (c3, b3) = call(&app, "GET", "/v1/settings", None).await;
+        assert_eq!(c3, StatusCode::OK, "{b3}");
+        let (c4, b4) = call(&app, "GET", "/v1/news", None).await;
+        assert_eq!(c4, StatusCode::OK, "{b4}");
     }
 }
