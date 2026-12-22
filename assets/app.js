@@ -1492,6 +1492,16 @@
     focusNav(el);
   }
 
+  /* ArrowUp that leaves a tab's content for the top bar always lands on the active tab
+     (1 Dashboard … 5 News, or the Settings cog), never the geometrically nearest neighbour. */
+  function landUp(el) {
+    if (el && el.closest(".tabbar")) {
+      const tab = document.querySelector('.tabbar [data-tab="' + state.tab + '"]');
+      if (tab && visible(tab)) { focusNav(tab); return; }
+    }
+    landNav(el);
+  }
+
   function sameBand(a, b) {
     const ra = navRect(a), rb = navRect(b);
     const overlap = Math.min(ra.bottom, rb.bottom) - Math.max(ra.top, rb.top);
@@ -1620,7 +1630,7 @@
       if (n >= 0 && n < tabs.length) { landNav(tabs[n]); return; }
       if (dir < 0) {
         const top = nearestVertical(cur, -1, items.filter((el) => el.closest(".tabbar")));
-        if (top) landNav(top);
+        if (top) landUp(top);
       }
       return;
     }
@@ -1636,7 +1646,7 @@
       }
       if (dir < 0) {
         const above = nearestVertical(cur, -1, items.filter((el) => !listRowOf(el)));
-        if (above) landNav(above);
+        if (above) landUp(above);
         return;
       }
       const pane = row.parentElement;
@@ -1681,6 +1691,7 @@
       focusNav(cards[0] || target);
       return;
     }
+    if (dir < 0 && !cur.closest(".tabbar")) { landUp(target); return; }
     landNav(target);
   }
 
