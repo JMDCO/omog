@@ -1390,147 +1390,328 @@
     } catch (_) { /* EventSource unsupported */ }
   }
 
-  /* ---------- Spatial Arrow-Key Navigation (DaVinci spec) ---------- */
-  const LEVELS = {
-    dashboard: [
-      [".attn a", "#tick-prev", "#tick-next", "#tick-open"],
-      ["#screen-dashboard .panel-head .avnv button"],
-      ["#screen-dashboard .trow"],
-    ],
-    search: [
-      ["#search-input", "#search-run-btn"],
-      ["#screen-search .filters button, #screen-search .filters select"],
-      ["#screen-search .rrow", "#screen-search .qcard .btn"],
-    ],
-    traffic: [
-      ["#traffic-subtabs .subtab"],
-      ["#traffic-filters button"],
-      ["#screen-traffic .xrow", "#traffic-quarantine button", "#traffic-giveback button"],
-    ],
-    library: [
-      ["#library-search", "#library-search-btn"],
-      ["#library-subtabs .subtab"],
-      ["#screen-library .filters button"],
-      ["#screen-library .ltable tbody tr"],
-    ],
-    news: [
-      ["#news-search", "#news-search-btn", "#screen-news .check input", "#news-refresh-btn"],
-      ["#news-grid .ncard"],
-    ],
-    settings: [
-      [".set-tab"],
-      [".set-section .theme-opt", ".set-section .switch", ".set-section button", ".set-section input"],
-    ],
-  };
-  const TOP = ".tabbar .ftab, .tabbar .util.rd, .tabbar .util.s";
+  /* ---------- Spatial Arrow-Key Navigation (universal, geometry-aware) ---------- */
+  const NAV_SEL = [
+    "a[href]",
+    "button:not([disabled])",
+    "select:not([disabled])",
+    'input:not([disabled]):not([type="hidden"])',
+    "textarea:not([disabled])",
+    '[role="switch"]:not([disabled])',
+    '[role="tab"]:not([disabled])',
+    '[tabindex]:not([tabindex="-1"])',
+  ].join(", ");
+  /* Logical list rows: vertical arrows step row-to-row, horizontal arrows step between the row's controls. */
+  const LIST_ROW_SEL = ".trow, .xrow, .rrow, .qcard, #library-tbody > tr, .attn .line";
+  let selectMenuOpen = false;
 
   function visible(el) {
     if (!el || el.disabled || el.hidden) return false;
     if (el.closest("[hidden]")) return false;
+    if (el.getAttribute("aria-hidden") === "true") return false;
     const r = el.getBoundingClientRect();
-    return r.width > 0 && r.height > 0;
+    if (r.width <= 0 || r.height <= 0) return false;
+    const cs = getComputedStyle(el);
+    return cs.visibility !== "hidden" && cs.display !== "none";
   }
 
-  function levels() {
-    const out = [$$(TOP).filter(visible)];
-    (LEVELS[state.tab] || []).forEach((sels) => {
-      const items = [];
-      sels.forEach((sel) => $$(sel).forEach((el) => {
-        if (el.matches(".trow, .xrow, .rrow, .ltable tbody tr")) {
-          el.setAttribute("tabindex", "0");
-          el.setAttribute("data-nav-card", "");
-        }
-        if (visible(el) && !items.includes(el)) items.push(el);
-      }));
-      items.sort((a, b) => {
-        const ra = a.getBoundingClientRect(), rb = b.getBoundingClientRect();
-        return Math.abs(ra.top - rb.top) > 12 ? ra.top - rb.top : ra.left - rb.left;
-      });
-      if (items.length) out.push(items);
+  /* Visually-hidden checkboxes (1px) use their <label class="check"> box for geometry. */
+  function navRect(el) {
+    if (el.matches('input[type="checkbox"], input[type="radio"]')) {
+      const lab = el.closest("label");
+      if (lab) {
+        const lr = lab.getBoundingClientRect();
+        if (lr.width > 0 && lr.height > 0) return lr;
+      }
+    }
+    return el.getBoundingClientRect();
+  }
+
+  function navItems() {
+    const roots = [$(".tabbar"), $(".screen.active")].filter(Boolean);
+    const found = [];
+    roots.forEach((root) => {
+      if (root.matches(NAV_SEL)) found.push(root);
+      $$(NAV_SEL, root).forEach((el) => found.push(el));
     });
-    return out;
+    const items = [];
+    found.forEach((el) => {
+      if (items.includes(el)) return;
+      if (el.closest(".modal-backdrop")) return;
+      if (el.closest('[aria-hidden="true"]')) return;
+      if (el.matches(":disabled")) return;
+      if (!visible(el)) return;
+      if (el.matches(LIST_ROW_SEL)) {
+        const inner = $$(NAV_SEL, el).some((c) => c !== el && !c.matches(":disabled") && visible(c));
+        if (inner) return; /* focus the row's own controls instead of the row wrapper */
+        el.setAttribute("tabindex", "0");
+        el.setAttribute("data-nav-card", "");
+      } else if (el.matches(".ltable tbody tr")) {
+        return; /* empty-state rows */
+      }
+      items.push(el);
+    });
+    return items;
+  }
+
+  function listRowOf(el) {
+    return el && el.closest ? el.closest(LIST_ROW_SEL) : null;
+  }
+
+  function controlsInRow(row, items) {
+    return items.filter((c) => row.contains(c)).sort((a, b) => navRect(a).left - navRect(b).left);
+  }
+
+  function rowsInPane(row) {
+    const parent = row.parentElement;
+    if (!parent) return [row];
+    return Array.from(parent.children).filter((ch) => ch.matches(LIST_ROW_SEL) && visible(ch));
   }
 
   function focusNav(el) {
+    if (!el) return;
     el.focus({ preventScroll: false });
     if (typeof el.scrollIntoView === "function") el.scrollIntoView({ block: "nearest", inline: "nearest" });
   }
 
-  function spatialNav(e) {
-    const key = e.key;
-    const lv = levels();
-    let li = -1, idx = -1;
-    const active = document.activeElement;
-    for (let i = 0; i < lv.length; i++) {
-      const j = lv[i].findIndex((el) => el === active || el.contains(active));
-      if (j >= 0) { li = i; idx = j; break; }
-    }
-    e.preventDefault();
-    if (li < 0) {
-      const target = key === "ArrowUp" ? lv[0] : (lv[1] || lv[0]);
-      const pref = target && (target.find((el) => el.getAttribute("aria-current") === "page" || el.getAttribute("aria-selected") === "true") || target[0]);
-      if (pref) focusNav(pref);
+  /* Land on el; top tabs / subtabs / settings sections activate as focus moves onto them. */
+  function landNav(el) {
+    if (!el) return;
+    if (el.classList.contains("ftab") && el.dataset.go) {
+      if (state.tab !== el.dataset.go) go(el.dataset.go);
+      const again = navItems().find((x) => x.classList.contains("ftab") && x.dataset.go === el.dataset.go);
+      focusNav(again || el);
       return;
     }
-    /* News grid: 2D arrow navigation across every row/column (dynamic column count). */
-    const curEl = lv[li][idx];
-    if (curEl.classList.contains("ncard")) {
-      const cards = lv[li];
-      const top0 = cards[0].getBoundingClientRect().top;
-      let cols = 0;
-      for (const c of cards) {
-        if (Math.abs(c.getBoundingClientRect().top - top0) < 4) cols++;
-        else break;
+    if ((el.classList.contains("subtab") || el.classList.contains("set-tab")) && el.getAttribute("aria-selected") !== "true") {
+      el.click();
+      const back = document.contains(el) ? el : null;
+      focusNav(back);
+      return;
+    }
+    focusNav(el);
+  }
+
+  function sameBand(a, b) {
+    const ra = navRect(a), rb = navRect(b);
+    const overlap = Math.min(ra.bottom, rb.bottom) - Math.max(ra.top, rb.top);
+    return overlap > Math.min(ra.height, rb.height) * 0.35;
+  }
+
+  function nearestSide(cur, dir, pool) {
+    const rc = navRect(cur);
+    const cx = rc.left + rc.width / 2;
+    let best = null, bd = Infinity;
+    pool.forEach((el) => {
+      if (el === cur || !sameBand(cur, el)) return;
+      const r = navRect(el);
+      const x = r.left + r.width / 2;
+      const d = dir > 0 ? x - cx : cx - x;
+      if (d > 2 && d < bd) { bd = d; best = el; }
+    });
+    return best;
+  }
+
+  function nearestVertical(cur, dir, pool, xWeight) {
+    const xw = xWeight === undefined ? 1.5 : xWeight;
+    const rc = navRect(cur);
+    const cx = rc.left + rc.width / 2;
+    let best = null, score = Infinity;
+    pool.forEach((el) => {
+      if (el === cur) return;
+      const r = navRect(el);
+      const dy = dir > 0 ? r.top - rc.bottom : rc.top - r.bottom;
+      const cy = r.top + r.height / 2 - (rc.top + rc.height / 2);
+      if ((dir > 0 ? cy : -cy) < 4) return;
+      const gap = Math.max(0, dy);
+      const overlap = Math.min(rc.right, r.right) - Math.max(rc.left, r.left);
+      const dx = overlap > 0 ? 0 : Math.min(Math.abs(r.left - cx), Math.abs(r.right - cx), Math.abs(r.left + r.width / 2 - cx));
+      const s = gap * 2 + dx * xw + Math.abs(cy) * 0.25;
+      if (s < score) { score = s; best = el; }
+    });
+    return best;
+  }
+
+  /* Enter a list row: first control when coming from above, column-aligned otherwise. */
+  function enterRow(row, items, col) {
+    const ctrls = controlsInRow(row, items);
+    if (!ctrls.length) return false;
+    focusNav(ctrls[Math.min(Math.max(col, 0), ctrls.length - 1)]);
+    return true;
+  }
+
+  function newsGridNav(e, card, items) {
+    const cards = items.filter((el) => el.classList.contains("ncard"));
+    const idx = cards.indexOf(card);
+    if (idx < 0 || !cards.length) return false;
+    const key = e.key;
+    const top0 = cards[0].getBoundingClientRect().top;
+    let cols = 0;
+    for (const c of cards) {
+      if (Math.abs(c.getBoundingClientRect().top - top0) < 4) cols++;
+      else break;
+    }
+    cols = Math.max(1, cols);
+    const last = cards.length - 1;
+    if (key === "ArrowRight") { focusNav(cards[Math.min(idx + 1, last)]); return true; }
+    if (key === "ArrowLeft") { focusNav(cards[Math.max(idx - 1, 0)]); return true; }
+    if (key === "ArrowDown") {
+      const t = idx + cols;
+      if (t <= last) focusNav(cards[t]);
+      else if (Math.floor(idx / cols) < Math.floor(last / cols)) focusNav(cards[last]);
+      return true;
+    }
+    if (key === "ArrowUp") {
+      if (idx >= cols) { focusNav(cards[idx - cols]); return true; }
+      /* first grid row: fall through to move up to the News controls above */
+    }
+    return false;
+  }
+
+  function moveHorizontal(cur, dir, items) {
+    /* Settings left stack: Right enters the active pane, Left stays (no trap). */
+    if (cur.classList.contains("set-tab")) {
+      if (dir > 0) {
+        const pane = $(".set-section:not([hidden])");
+        const targets = pane ? items.filter((el) => pane.contains(el)) : [];
+        if (targets.length) {
+          targets.sort((a, b) => {
+            const ra = navRect(a), rb = navRect(b);
+            return Math.abs(ra.top - rb.top) > 6 ? ra.top - rb.top : ra.left - rb.left;
+          });
+          focusNav(targets[0]);
+        }
       }
-      cols = Math.max(1, cols);
-      const last = cards.length - 1;
-      if (key === "ArrowRight") { focusNav(cards[Math.min(idx + 1, last)]); return; }
-      if (key === "ArrowLeft") { focusNav(cards[Math.max(idx - 1, 0)]); return; }
-      if (key === "ArrowDown") {
-        const t = idx + cols;
-        if (t <= last) focusNav(cards[t]);
-        else if (Math.floor(idx / cols) < Math.floor(last / cols)) focusNav(cards[last]);
+      return;
+    }
+    const row = listRowOf(cur);
+    if (row) {
+      const ctrls = controlsInRow(row, items);
+      const i = ctrls.indexOf(cur);
+      const n = i + dir;
+      if (n >= 0 && n < ctrls.length) { focusNav(ctrls[n]); return; }
+      /* row edge: hop sideways to a neighbouring pane's row on the same band, if any */
+      const side = nearestSide(cur, dir, items.filter((el) => listRowOf(el) && listRowOf(el) !== row));
+      if (side) focusNav(side);
+      return;
+    }
+    /* Settings pane: Left from the leftmost control of its band returns to the active section tab. */
+    const pane = cur.closest(".set-section");
+    if (pane && dir < 0) {
+      const left = nearestSide(cur, -1, items.filter((el) => pane.contains(el)));
+      if (!left) {
+        const tab = $('.set-tab[aria-selected="true"]');
+        if (tab) focusNav(tab);
         return;
       }
-      if (key === "ArrowUp") {
-        if (idx >= cols) { focusNav(cards[idx - cols]); return; }
-        /* row 1: fall through to move up to the News controls above */
+    }
+    const inTop = !!cur.closest(".tabbar");
+    const pool = items.filter((el) => !!el.closest(".tabbar") === inTop && !el.classList.contains("ncard"));
+    const next = nearestSide(cur, dir, pool);
+    if (next) landNav(next);
+  }
+
+  function moveVertical(cur, dir, items) {
+    /* Settings left stack: Up/Down walks 01 → 08 and activates each section. */
+    if (cur.classList.contains("set-tab")) {
+      const tabs = items.filter((el) => el.classList.contains("set-tab"));
+      const i = tabs.indexOf(cur);
+      const n = i + dir;
+      if (n >= 0 && n < tabs.length) { landNav(tabs[n]); return; }
+      if (dir < 0) {
+        const top = nearestVertical(cur, -1, items.filter((el) => el.closest(".tabbar")));
+        if (top) landNav(top);
       }
+      return;
     }
 
-    if (key === "ArrowDown" || key === "ArrowUp") {
-      const nl = li + (key === "ArrowDown" ? 1 : -1);
-      if (nl < 0 || nl >= lv.length) return;
-      if (key === "ArrowDown" && lv[nl][0] && lv[nl][0].classList.contains("ncard")) {
-        focusNav(lv[nl][0]);
+    const row = listRowOf(cur);
+    if (row) {
+      const rows = rowsInPane(row);
+      const ri = rows.indexOf(row);
+      const col = Math.max(0, controlsInRow(row, items).indexOf(cur));
+      const ni = ri + dir;
+      if (ri >= 0 && ni >= 0 && ni < rows.length) {
+        if (enterRow(rows[ni], items, col)) return;
+      }
+      if (dir < 0) {
+        const above = nearestVertical(cur, -1, items.filter((el) => !listRowOf(el)));
+        if (above) landNav(above);
         return;
       }
-      const cur = lv[li][idx].getBoundingClientRect();
-      const cx = cur.left + cur.width / 2;
-      let best = lv[nl][0], bd = Infinity;
-      lv[nl].forEach((el) => {
-        const r = el.getBoundingClientRect();
-        const d = Math.abs(r.left + r.width / 2 - cx);
-        if (d < bd) { bd = d; best = el; }
-      });
-      if (best) focusNav(best);
+      const pane = row.parentElement;
+      const pr = pane ? pane.getBoundingClientRect() : navRect(row);
+      const below = nearestVertical(cur, 1, items.filter((el) => {
+        if (listRowOf(el) === row || row.contains(el)) return false;
+        const op = listRowOf(el) ? listRowOf(el).parentElement : null;
+        if (op && pane && op !== pane) {
+          const or = op.getBoundingClientRect();
+          /* skip a side-by-side pane (e.g. Uploads next to Downloads) */
+          if (Math.min(pr.bottom, or.bottom) - Math.max(pr.top, or.top) > 8 && (or.left >= pr.right - 2 || or.right <= pr.left + 2)) return false;
+        }
+        return navRect(el).top >= pr.bottom - 2 || !op;
+      }));
+      if (below) {
+        const brow = listRowOf(below);
+        if (brow) enterRow(brow, items, col);
+        else landNav(below);
+      }
       return;
     }
-    const dir = key === "ArrowRight" ? 1 : -1;
-    const row = lv[li];
-    const next = row[(idx + dir + row.length) % row.length];
-    if (li === 0 && next.dataset.go) {
-      go(next.dataset.go);
-      const again = levels()[0].find((el) => el.dataset.go === next.dataset.go);
-      focusNav(again || next);
+
+    let pool = items.filter((el) => el !== cur);
+    let target = null;
+    if (cur.closest(".set-section")) {
+      /* inside a settings pane, vertical moves stay in the pane (Left returns to the stack);
+         only leave upward to the top bar when nothing in the pane is above. */
+      const pane = cur.closest(".set-section");
+      target = nearestVertical(cur, dir, pool.filter((el) => pane.contains(el)), 0.3);
+      if (!target && dir < 0) target = nearestVertical(cur, dir, pool.filter((el) => el.closest(".tabbar")));
+    } else {
+      target = nearestVertical(cur, dir, pool);
+    }
+    if (!target) return;
+    const trow = listRowOf(target);
+    if (trow && dir > 0) {
+      const rows = rowsInPane(trow);
+      if (enterRow(rows[0] || trow, items, 0)) return;
+    }
+    if (target.classList.contains("ncard") && dir > 0) {
+      const cards = items.filter((el) => el.classList.contains("ncard"));
+      focusNav(cards[0] || target);
       return;
     }
-    if (next.classList.contains("subtab") || next.classList.contains("set-tab")) {
-      next.click();
-      focusNav(next);
+    landNav(target);
+  }
+
+  function spatialNav(e) {
+    const key = e.key;
+    const items = navItems();
+    if (!items.length) return;
+    const active = document.activeElement;
+    let cur = null;
+    if (active && active !== document.body) {
+      cur = items.find((el) => el === active) || null;
+      if (!cur) {
+        const row = listRowOf(active);
+        if (row) cur = controlsInRow(row, items)[0] || null;
+      }
+      if (!cur) cur = items.find((el) => el.contains(active)) || null;
+    }
+    e.preventDefault();
+    if (!cur) {
+      const screen = $(".screen.active");
+      const inScreen = items.filter((el) => screen && screen.contains(el));
+      const target = key === "ArrowUp" ? items[0] : (inScreen[0] || items[0]);
+      landNav(target);
       return;
     }
-    focusNav(next);
+    if (cur.classList.contains("ncard") && newsGridNav(e, cur, items)) return;
+    if (key === "ArrowLeft" || key === "ArrowRight") {
+      moveHorizontal(cur, key === "ArrowRight" ? 1 : -1, items);
+      return;
+    }
+    moveVertical(cur, key === "ArrowDown" ? 1 : -1, items);
   }
 
   /* ---------- Event Wiring ---------- */
@@ -2037,11 +2218,18 @@
     /* Global keyboard shortcuts */
     document.addEventListener("keydown", (e) => {
       const active = document.activeElement;
-      const typing = !!(active && (/^(INPUT|TEXTAREA|SELECT)$/.test(active.tagName) || active.isContentEditable));
+      const tag = active ? active.tagName : "";
+      const itype = active && tag === "INPUT" ? String(active.type || "text").toLowerCase() : "";
+      const isText = !!(active && (active.isContentEditable || tag === "TEXTAREA"
+        || (tag === "INPUT" && !/^(checkbox|radio|button|submit|reset|range|file|image|color)$/.test(itype))));
+      const isSelect = tag === "SELECT";
+      const isCheck = tag === "INPUT" && /^(checkbox|radio)$/.test(itype);
+      const plainArrow = ["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"].includes(e.key) && !e.altKey && !e.ctrlKey && !e.metaKey;
 
       if (e.key === "Escape") {
         if (closeAnyModal()) { e.preventDefault(); return; }
-        if (typing) {
+        if (isSelect) selectMenuOpen = false;
+        if (isText || isSelect) {
           if (active.type === "search" && active.value) {
             active.value = "";
             active.dispatchEvent(new Event("input"));
@@ -2053,10 +2241,36 @@
         return;
       }
 
-      if (typing) {
-        if ((e.key === "ArrowDown" || e.key === "ArrowUp") && !anyModalOpen()) {
+      if (anyModalOpen() && (isText || isSelect || isCheck)) return;
+
+      /* Text / search / number inputs: Left/Right keep native caret movement; Up/Down step out. */
+      if (isText) {
+        if ((e.key === "ArrowDown" || e.key === "ArrowUp") && !e.altKey && !e.ctrlKey && !e.metaKey && !anyModalOpen()) {
           spatialNav(e);
         }
+        return;
+      }
+
+      /* <select>: arrows navigate (never change the value silently); Space/Enter open the native menu. */
+      if (isSelect) {
+        if (e.altKey && (e.key === "ArrowDown" || e.key === "ArrowUp")) { selectMenuOpen = true; return; }
+        if (e.key === " " || e.key === "Enter" || e.key === "Spacebar") {
+          if (selectMenuOpen) selectMenuOpen = false;
+          else selectMenuOpen = true;
+          return;
+        }
+        if (selectMenuOpen) {
+          if (e.key === "Tab") selectMenuOpen = false;
+          return; /* native option picking while the menu is open */
+        }
+        if (plainArrow && !anyModalOpen()) spatialNav(e);
+        return;
+      }
+
+      /* Checkbox: Space toggles natively, Enter toggles too; arrows navigate away. */
+      if (isCheck && e.key === "Enter" && !anyModalOpen()) {
+        e.preventDefault();
+        active.click();
         return;
       }
 
@@ -2068,17 +2282,20 @@
 
       if (anyModalOpen()) return;
 
+      if (["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"].includes(e.key) && !e.altKey && !e.ctrlKey && !e.metaKey) {
+        spatialNav(e);
+        return;
+      }
+
+      /* Closed <select> / checkbox keep their native keys; don't trigger tab/refresh shortcuts. */
+      if (isSelect || isCheck) return;
+
       if (e.key === "/") {
         e.preventDefault();
         if (state.tab === "library") { $("#library-search").focus(); return; }
         if (state.tab === "news") { $("#news-search").focus(); return; }
         if (state.tab !== "search") go("search");
         setTimeout(() => { const inp = $("#search-input"); if (inp) inp.focus(); }, 0);
-        return;
-      }
-
-      if (["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"].includes(e.key) && !e.altKey && !e.ctrlKey && !e.metaKey) {
-        spatialNav(e);
         return;
       }
 
@@ -2096,6 +2313,12 @@
     });
 
     window.addEventListener("hashchange", applyHashRoute);
+    document.addEventListener("mousedown", (e) => {
+      const sel = e.target && e.target.closest ? e.target.closest("select") : null;
+      if (sel) selectMenuOpen = document.activeElement === sel ? !selectMenuOpen : true;
+    }, true);
+    document.addEventListener("focusout", (e) => { if (e.target && e.target.tagName === "SELECT") selectMenuOpen = false; }, true);
+    document.addEventListener("change", (e) => { if (e.target && e.target.tagName === "SELECT") selectMenuOpen = false; }, true);
   }
 
   function applyHashRoute() {

@@ -1610,3 +1610,14 @@ html, body, .app {
 }
 .rrow .name { overflow-wrap: anywhere; min-width: 0; }
 .rrow > * { min-width: 0; }
+
+/* Keyboard nav: crisp high-contrast focus on dropdowns and checkboxes */
+select:focus-visible, .chip-select:focus-visible {
+  outline: 3px solid var(--omog-focus);
+  outline-offset: 2px;
+  box-shadow: 0 0 0 2px var(--omog-bg);
+}
+.check:has(input:focus-visible) {
+  outline: 3px solid var(--omog-focus);
+  outline-offset: 2px;
+}
