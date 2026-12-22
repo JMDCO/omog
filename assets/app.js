@@ -1718,6 +1718,13 @@
       return;
     }
     if (cur.classList.contains("ncard") && newsGridNav(e, cur, items)) return;
+    /* Settings: ArrowDown from anywhere in the top bar lands on the active left-stack section
+       (01–08), falling back to 01, instead of jumping into the right-hand content pane. */
+    if (key === "ArrowDown" && state.tab === "settings" && cur.closest(".tabbar")) {
+      const tabs = items.filter((el) => el.classList.contains("set-tab"));
+      const target = tabs.find((el) => el.getAttribute("aria-selected") === "true") || tabs[0];
+      if (target) { focusNav(target); return; }
+    }
     if (key === "ArrowLeft" || key === "ArrowRight") {
       moveHorizontal(cur, key === "ArrowRight" ? 1 : -1, items);
       return;
