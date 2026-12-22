@@ -48,6 +48,8 @@
     feeds: [],
     avnv: { "dash-dl": "V", "dash-ul": "V", search: "V", traffic: "V", library: "V" },
     searchCat: "all",
+    // Manual A/V/NV choice made while Search is on Tools (null = use the Tools default A).
+    searchToolsVettingOverride: null,
     searchFits: false,
     searchEndangered: false,
     searchHub: "all",
@@ -110,6 +112,14 @@
   function parseJsonArr(raw) {
     if (Array.isArray(raw)) return raw;
     try { const v = JSON.parse(raw || "[]"); return Array.isArray(v) ? v : []; } catch (_) { return []; }
+  }
+
+  /* Search vetting defaults: Tools -> A (all discovered GitHub tools visible),
+     All / Models / Datasets -> V. A manual A/V/NV pick inside Tools is kept
+     until the user leaves Tools; leaving Tools restores V. */
+  function applySearchVettingDefault() {
+    state.avnv.search = state.searchCat === "tool" ? (state.searchToolsVettingOverride || "A") : "V";
+    $$('.avnv[data-group="search"] button').forEach((x) => x.setAttribute("aria-pressed", String(x.dataset.mode === state.avnv.search)));
   }
 
   function avnvToQuery(mode) {
@@ -1533,7 +1543,10 @@
         const g = seg.dataset.group;
         state.avnv[g] = b.dataset.mode;
         $$("button", seg).forEach((x) => x.setAttribute("aria-pressed", String(x === b)));
-        if (g === "search") loadDrops().catch(() => {});
+        if (g === "search") {
+          if (state.searchCat === "tool") state.searchToolsVettingOverride = b.dataset.mode;
+          loadDrops().catch(() => {});
+        }
         else if (g === "library") loadLibrary().catch(() => {});
         else loadSwarm().catch(() => {});
       }));
@@ -1547,7 +1560,9 @@
     });
     $("#search-run-btn").addEventListener("click", () => loadDrops().catch(() => {}));
     $$("[data-search-cat]").forEach((b) => b.addEventListener("click", () => {
+      if (state.searchCat === "tool" && b.dataset.searchCat !== "tool") state.searchToolsVettingOverride = null;
       state.searchCat = b.dataset.searchCat;
+      applySearchVettingDefault();
       $$("[data-search-cat]").forEach((x) => x.setAttribute("aria-pressed", String(x === b)));
       loadDrops().catch(() => {});
     }));

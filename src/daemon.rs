@@ -275,7 +275,7 @@ async fn health_handler(State(st): State<AppState>) -> Response {
 
 async fn drops_handler(State(st): State<AppState>, Query(q): Query<DropsQuery>) -> Response {
     let kind = q.item_type.as_deref().or(q.asset_type.as_deref());
-    let vetting = crate::db::normalize_vetting_filter(q.vetting.as_deref());
+    let vetting = crate::db::default_vetting_for_kind(kind, q.vetting.as_deref());
     match st
         .db
         .search_catalog_filtered(kind, q.q.as_deref(), Some(vetting))
@@ -2161,5 +2161,56 @@ mod v2_phase2_tests {
         assert!(js.contains("data-review-quarantine"));
         assert!(!html.contains("tailwindcss") && !js.contains("tailwindcss"));
     }
+
+    #[tokio::test]
+    async fn catalog_tools_default_to_all_while_models_datasets_all_default_to_vetted() {
+        let st = make_state();
+        crate::adapters::seed_offline_catalog(&st.db).unwrap();
+        // Add an unvetted discovered GitHub tool.
+        let mut tool = st.db.list_catalog_filtered(Some("tool"), None, Some("all")).unwrap().remove(0);
+        tool.id = "tool:gh:someone/discovered".into();
+        tool.slug = "someone-discovered".into();
+        tool.repo_id = "someone/discovered".into();
+        tool.name = "discovered".into();
+        tool.source_adapter = "github_tools".into();
+        tool.vetting_status = "unvetted".into();
+        st.db.upsert_catalog_item(&tool).unwrap();
+        // Add an unvetted model so the V default is observable.
+        let mut model = st.db.list_catalog_filtered(Some("model"), None, Some("all")).unwrap().remove(0);
+        model.id = "model:someone/unvetted-model".into();
+        model.slug = "unvetted-model".into();
+        model.vetting_status = "unvetted".into();
+        st.db.upsert_catalog_item(&model).unwrap();
+        let app = build_router(st);
+
+        let (_, tools_default) = call(&app, "GET", "/v1/catalog?item_type=tool", None).await;
+        assert!(tools_default.contains("someone/discovered"), "Tools default should be A: {tools_default}");
+        let (_, tools_v) = call(&app, "GET", "/v1/drops?item_type=tool&vetting=vetted", None).await;
+        assert!(!tools_v.contains("someone/discovered"), "explicit V must win: {tools_v}");
+        let (_, tools_nv) = call(&app, "GET", "/v1/drops?item_type=tool&vetting=NV", None).await;
+        assert!(tools_nv.contains("someone/discovered") && !tools_nv.contains("ggml-org/llama.cpp"), "{tools_nv}");
+
+        let (_, models_default) = call(&app, "GET", "/v1/drops?item_type=model", None).await;
+        assert!(!models_default.contains("someone/unvetted-model"), "Models default should be V: {models_default}");
+        let (_, models_all) = call(&app, "GET", "/v1/drops?item_type=model&vetting=all", None).await;
+        assert!(models_all.contains("someone/unvetted-model"));
+        let (_, ds_default) = call(&app, "GET", "/v1/drops?item_type=dataset", None).await;
+        let (_, ds_v) = call(&app, "GET", "/v1/drops?item_type=dataset&vetting=vetted", None).await;
+        assert_eq!(ds_default, ds_v);
+        let (_, all_default) = call(&app, "GET", "/v1/drops?item_type=all", None).await;
+        assert!(!all_default.contains("someone/discovered"), "All default should be V");
+        let (_, none_default) = call(&app, "GET", "/v1/drops", None).await;
+        assert!(!none_default.contains("someone/discovered"), "omitted type defaults to V");
+    }
+
+    #[tokio::test]
+    async fn web_ui_search_tools_defaults_vetting_to_all() {
+        let app = build_router(make_state());
+        let (_, js) = call(&app, "GET", "/assets/app.js", None).await;
+        assert!(js.contains("function applySearchVettingDefault()"));
+        assert!(js.contains(r#"state.searchCat === "tool" ? (state.searchToolsVettingOverride || "A") : "V""#));
+        assert!(js.contains("state.searchToolsVettingOverride = b.dataset.mode"));
+    }
 }
+
 

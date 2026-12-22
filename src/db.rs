@@ -253,6 +253,19 @@ pub const DEFAULT_VETTING_FILTER: &str = "vetted";
 /// Normalizes a vetting filter from API query strings / CLI flags.
 /// Missing or empty => "vetted" (V, the v2 default). Accepts A/all, V/vetted, NV/unvetted
 /// (case-insensitive). Unknown values fall back to the default.
+/// Default vetting list filter for a catalog request.
+/// Search/catalog Tools defaults to A (all) so programmatically discovered GitHub
+/// tools are visible without gatekeeping; Models, Datasets and All default to V.
+/// An explicit vetting query value always wins. This only affects listing;
+/// download/install and pre-seed vetting gates are unchanged.
+pub fn default_vetting_for_kind(kind: Option<&str>, raw: Option<&str>) -> &'static str {
+    let omitted = raw.map(|s| s.trim().is_empty()).unwrap_or(true);
+    if omitted && matches!(kind.map(|k| k.trim().to_ascii_lowercase()).as_deref(), Some("tool") | Some("tools")) {
+        return "all";
+    }
+    normalize_vetting_filter(raw)
+}
+
 pub fn normalize_vetting_filter(raw: Option<&str>) -> &'static str {
     match raw.map(|s| s.trim().to_ascii_lowercase()).as_deref() {
         None | Some("") => DEFAULT_VETTING_FILTER,

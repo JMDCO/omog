@@ -286,6 +286,10 @@ pub struct TuiState {
     pub tab: Tab,
     pub scope_filter: String,   // "all" | "model" | "tool" | "dataset"
     pub vetting_filter: String, // "all" | "vetted" | "unvetted"
+    /// Search-tab vetting filter (Tools defaults to "all"; other categories "vetted").
+    pub search_vetting: String,
+    /// Manual v-cycle choice made while Search is on Tools.
+    pub search_tools_override: Option<String>,
     /// A text input is capturing keystrokes (Search, Library or News search).
     pub search_mode: bool,
     input_target: InputTarget,
@@ -373,6 +377,8 @@ impl TuiState {
             tab: Tab::Dashboard,
             scope_filter: "all".into(),
             vetting_filter: crate::db::DEFAULT_VETTING_FILTER.into(),
+            search_vetting: crate::db::DEFAULT_VETTING_FILTER.into(),
+            search_tools_override: None,
             search_mode: false,
             input_target: InputTarget::Search,
             search_query: String::new(),
@@ -464,11 +470,11 @@ impl TuiState {
         };
         let prev_drop_id = self.drops.get(self.selected_drop).map(|d| d.id.clone());
         // Same shared search + relevance ranking as the Web UI /v1/drops endpoint.
-        let hits = db.search_catalog_filtered(Some(&self.scope_filter), q, Some(&self.vetting_filter))?;
+        let hits = db.search_catalog_filtered(Some(&self.scope_filter), q, Some(&self.search_vetting))?;
         self.drop_match_reasons = hits.iter().map(|h| h.match_reason.clone()).collect();
         self.drops = hits.into_iter().map(|h| h.item).collect();
         self.drops_total = if q.is_some() {
-            db.list_catalog_filtered(Some(&self.scope_filter), None, Some(&self.vetting_filter))?
+            db.list_catalog_filtered(Some(&self.scope_filter), None, Some(&self.search_vetting))?
                 .len()
         } else {
             self.drops.len()
@@ -924,7 +930,18 @@ impl TuiState {
         Ok(())
     }
 
+    /// Applies Search vetting defaults: Tools -> A unless manually overridden in Tools;
+    /// All / Models / Datasets -> V.
+    pub fn apply_search_vetting_default(&mut self) {
+        self.search_vetting = if self.scope_filter == "tool" {
+            self.search_tools_override.clone().unwrap_or_else(|| "all".into())
+        } else {
+            "vetted".into()
+        };
+    }
+
     pub fn cycle_scope(&mut self) {
+        let was_tools = self.scope_filter == "tool";
         self.scope_filter = match self.scope_filter.as_str() {
             "all" => "model",
             "model" => "tool",
@@ -932,6 +949,10 @@ impl TuiState {
             _ => "all",
         }
         .to_string();
+        if was_tools && self.scope_filter != "tool" {
+            self.search_tools_override = None;
+        }
+        self.apply_search_vetting_default();
     }
 
     pub fn cycle_vetting_filter(&mut self) {
@@ -1361,6 +1382,8 @@ impl TuiState {
                     self.tab = Tab::Search;
                     self.search_query = res.query.clone();
                     self.scope_filter = "all".into();
+                    self.search_tools_override = None;
+                    self.apply_search_vetting_default();
                     self.refresh(db)?;
                     let count = self.drops.len();
                     self.set_flash(format!("Searching catalog for '{}'... {count} matches (v cycles vetting to A)", res.query));
@@ -1535,7 +1558,20 @@ pub fn handle_key(
             st.reset_filtered_panes();
             st.refresh(db)?;
         }
-        KeyCode::Char('v') if matches!(st.tab, Tab::Search | Tab::Traffic | Tab::Library | Tab::Dashboard) => {
+        KeyCode::Char('v') if st.tab == Tab::Search => {
+            st.search_vetting = match st.search_vetting.as_str() {
+                "vetted" => "unvetted",
+                "unvetted" => "all",
+                _ => "vetted",
+            }
+            .to_string();
+            if st.scope_filter == "tool" {
+                st.search_tools_override = Some(st.search_vetting.clone());
+            }
+            st.reset_filtered_panes();
+            st.refresh(db)?;
+        }
+        KeyCode::Char('v') if matches!(st.tab, Tab::Traffic | Tab::Library | Tab::Dashboard) => {
             st.cycle_vetting_filter();
             st.reset_filtered_panes();
             st.refresh(db)?;
@@ -1783,9 +1819,13 @@ fn render_search_strip(f: &mut Frame, area: Rect, st: &TuiState, pal: &Pal) {
 }
 
 fn avnv_spans(st: &TuiState, pal: &Pal) -> Vec<Span<'static>> {
+    avnv_spans_for(st, pal, &st.vetting_filter)
+}
+
+fn avnv_spans_for(_st: &TuiState, pal: &Pal, current: &str) -> Vec<Span<'static>> {
     let mut v = vec![Span::styled(" VETTING ", Style::default().fg(pal.fg).add_modifier(Modifier::BOLD))];
     for (val, label) in [("all", "A"), ("vetted", "V"), ("unvetted", "NV")] {
-        let on = st.vetting_filter == val;
+        let on = current == val;
         v.push(Span::styled(
             format!(" {label} "),
             if on {
@@ -2145,7 +2185,7 @@ fn draw_search(f: &mut Frame, area: Rect, st: &mut TuiState, pal: &Pal) {
     let mut spans = vec![Span::raw(" ")];
     spans.extend(category_spans(st, pal));
     spans.push(Span::styled("  │  ", Style::default().fg(pal.fg)));
-    spans.extend(avnv_spans(st, pal));
+    spans.extend(avnv_spans_for(st, pal, &st.search_vetting));
     spans.push(Span::styled("  │  ", Style::default().fg(pal.fg)));
     spans.extend(sub_spans(
         vec![format!("Results ({})", st.drops.len()), format!("Agent Queue ({})", st.queue.len())],
@@ -3365,8 +3405,7 @@ mod tests {
         st.move_end(&db).unwrap();
         draw_sized(&mut t, &mut st);
         assert!(st.drops_state.offset() > 0);
-        st.vetting_filter = "all".into();
-        st.cycle_vetting_filter(); // all -> vetted
+        st.search_vetting = "vetted".into();
         st.reset_filtered_panes();
         st.refresh(&db).unwrap();
         assert_eq!(st.selected_drop, 0);
@@ -3376,8 +3415,7 @@ mod tests {
 
         st.move_end(&db).unwrap();
         draw_sized(&mut t, &mut st);
-        st.vetting_filter = "vetted".into();
-        st.cycle_vetting_filter(); // vetted -> unvetted (no rows)
+        st.search_vetting = "unvetted".into(); // no rows
         st.reset_filtered_panes();
         st.refresh(&db).unwrap();
         let screen = draw_sized(&mut t, &mut st);
@@ -3856,5 +3894,36 @@ mod tests {
         held.vetting_status = "quarantined".into();
         db.upsert_library_entry(&held).unwrap();
     }
+
+    #[test]
+    fn search_tools_scope_defaults_vetting_to_all_and_manual_override_sticks_until_leaving() {
+        let db = Database::open_in_memory().unwrap();
+        crate::adapters::seed_offline_catalog(&db).unwrap();
+        let mut st = loaded(&db);
+        st.switch_tab(Tab::Search);
+        assert_eq!(st.search_vetting, "vetted");
+        st.cycle_scope(); // all -> model
+        assert_eq!(st.scope_filter, "model");
+        assert_eq!(st.search_vetting, "vetted");
+        st.cycle_scope(); // model -> tool
+        assert_eq!(st.scope_filter, "tool");
+        assert_eq!(st.search_vetting, "all");
+        // Manual override inside Tools: A -> V -> NV
+        handle_key(&mut st, &db, KeyCode::Char('v'), KeyModifiers::NONE).unwrap();
+        assert_eq!(st.search_vetting, "vetted");
+        st.cycle_scope(); // tool -> dataset
+        assert_eq!(st.search_vetting, "vetted");
+        st.cycle_scope(); // dataset -> all
+        assert_eq!(st.search_vetting, "vetted");
+        st.cycle_scope(); // all -> model
+        st.cycle_scope(); // model -> tool again: override cleared, back to A
+        assert_eq!(st.search_vetting, "all");
+        handle_key(&mut st, &db, KeyCode::Char('v'), KeyModifiers::NONE).unwrap(); // V
+        handle_key(&mut st, &db, KeyCode::Char('v'), KeyModifiers::NONE).unwrap(); // NV
+        assert_eq!(st.search_vetting, "unvetted");
+        // Other tabs keep their own shared filter untouched by Search defaults.
+        assert_eq!(st.vetting_filter, "vetted");
+    }
 }
+
 
