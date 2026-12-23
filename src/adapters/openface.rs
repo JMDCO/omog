@@ -99,6 +99,10 @@ pub fn parse_openface_jsonl_line(line: &str) -> Option<CatalogBundle> {
             release_ts: Utc::now().to_rfc3339(),
             min_vram_gb: 0.0,
             vetting_status: "vetted".into(),
+            likes: 0,
+            hf_likes: 0,
+            trending_score: 0.0,
+            seeders: 0,
         },
         variants: vec![VariantRecord {
             id: variant_id,

@@ -2130,6 +2130,10 @@ mod tests {
             release_ts: ts.into(),
             min_vram_gb: 1.0,
             vetting_status: "vetted".into(),
+            likes: 0,
+            hf_likes: 0,
+            trending_score: 0.0,
+            seeders: 0,
         };
         db.upsert_catalog_item(&mk("model:huihui-ai/Huihui-Qwen4", "huihui-ai", "Huihui-Qwen4", "2026-12-20T22:15:48Z", r#"["unsloth"]"#)).unwrap();
         db.upsert_catalog_item(&mk("model:unsloth/Qwen4", "unsloth", "Qwen4", "2026-12-20T22:15:47Z", "[]")).unwrap();
@@ -2583,6 +2587,10 @@ mod v2_phase1_tests {
             release_ts: "2026-12-20T00:00:00Z".into(),
             min_vram_gb: 1.0,
             vetting_status: status.into(),
+            likes: 0,
+            hf_likes: 0,
+            trending_score: 0.0,
+            seeders: 0,
         };
         st.db.upsert_catalog_item(&mk("vetted-one", "vetted")).unwrap();
         st.db.upsert_catalog_item(&mk("unvetted-one", "unvetted")).unwrap();
@@ -3285,6 +3293,10 @@ mod v2_phase2_tests {
             release_ts: "2026-01-01T00:00:00Z".into(),
             min_vram_gb: 1.0,
             vetting_status: "vetted".into(),
+            likes: 0,
+            hf_likes: 0,
+            trending_score: 0.0,
+            seeders: 0,
         };
         db.upsert_catalog_item(&item).unwrap();
         let variant = crate::db::VariantRecord {
@@ -3400,6 +3412,10 @@ mod v2_phase2_tests {
             release_ts: "2026-01-01T00:00:00Z".into(),
             min_vram_gb: 1.0,
             vetting_status: "unvetted".into(),
+            likes: 0,
+            hf_likes: 0,
+            trending_score: 0.0,
+            seeders: 0,
         };
         db.upsert_catalog_item(&item).unwrap();
         let variant = crate::db::VariantRecord {

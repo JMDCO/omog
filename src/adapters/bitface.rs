@@ -170,6 +170,10 @@ pub async fn fetch_bitface_models() -> Result<Vec<CatalogBundle>> {
                 release_ts: Utc::now().to_rfc3339(),
                 min_vram_gb: est_vram,
                 vetting_status: "vetted".into(),
+                likes: 0,
+                hf_likes: 0,
+                trending_score: 0.0,
+                seeders: 0,
             },
             variants,
         });

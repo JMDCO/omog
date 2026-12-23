@@ -75,6 +75,10 @@ pub fn seed_offline_catalog(db: &Database) -> Result<usize> {
                 release_ts: "2026-12-19T18:00:00Z".into(),
                 min_vram_gb: 22.4,
                 vetting_status: "vetted".into(),
+                likes: 0,
+                hf_likes: 0,
+                trending_score: 0.0,
+                seeders: 0,
             },
             variants: vec![
                 VariantRecord {
@@ -150,6 +154,10 @@ pub fn seed_offline_catalog(db: &Database) -> Result<usize> {
                 release_ts: "2026-12-19T14:00:00Z".into(),
                 min_vram_gb: 0.0,
                 vetting_status: "vetted".into(),
+                likes: 0,
+                hf_likes: 0,
+                trending_score: 0.0,
+                seeders: 0,
             },
             variants: vec![VariantRecord {
                 id: "sharegpt52k-main".into(),
@@ -200,6 +208,10 @@ pub fn seed_offline_catalog(db: &Database) -> Result<usize> {
                 release_ts: "2026-12-18T12:00:00Z".into(),
                 min_vram_gb: 68.0,
                 vetting_status: "vetted".into(),
+                likes: 0,
+                hf_likes: 0,
+                trending_score: 0.0,
+                seeders: 0,
             },
             variants: vec![VariantRecord {
                 id: "llama4-scout-q4km".into(),
@@ -256,31 +268,7 @@ pub async fn sync_live_adapters(db: &Database, adapter: Option<&str>) -> Result<
     let mut summaries = Vec::new();
 
     if target == "all" || target == "nostrface" {
-        match nostrface::fetch_nostrface_drops(25).await {
-            Ok(bundles) => {
-                let mut merged = 0usize;
-                for b in &bundles {
-                    db.upsert_catalog_item(&b.item)?;
-                    for v in &b.variants {
-                        if db.upsert_variant(v)? {
-                            merged += 1;
-                        }
-                    }
-                }
-                summaries.push(SyncSummary {
-                    adapter: "nostrface".into(),
-                    fetched_items: bundles.len(),
-                    merged_swarms: merged,
-                    notes: vec!["Polled https://nostrface.co/feed.xml (read-only RSS)".into()],
-                });
-            }
-            Err(e) => summaries.push(SyncSummary {
-                adapter: "nostrface".into(),
-                fetched_items: 0,
-                merged_swarms: 0,
-                notes: vec![format!("Poll error: {e}")],
-            }),
-        }
+        summaries.push(nostrface::sync_nostrface(db).await);
     }
 
     if target == "all" || target == "openface" {

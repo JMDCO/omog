@@ -54,6 +54,7 @@
     searchEndangered: false,
     searchHub: "all",
     searchSort: "relevance",
+    searchLimit: 100,
     trafficSub: "models",
     trafficStage: "all",
     libSub: "models",
@@ -572,7 +573,17 @@
     if (state.searchHub !== "all") {
       list = list.filter((it) => it.source_adapter === state.searchHub);
     }
-    if (state.searchSort === "recent") {
+    if (state.searchSort === "trending") {
+      list.sort((a, b) => (Number(b.trending_score || 0) - Number(a.trending_score || 0))
+        || ((Number(b.hf_likes || 0) + Number(b.likes || 0)) - (Number(a.hf_likes || 0) + Number(a.likes || 0)))
+        || (Number(b.seeders || 0) - Number(a.seeders || 0)));
+    } else if (state.searchSort === "likes") {
+      list.sort((a, b) => ((Number(b.hf_likes || 0) + Number(b.likes || 0)) - (Number(a.hf_likes || 0) + Number(a.likes || 0)))
+        || (Number(b.trending_score || 0) - Number(a.trending_score || 0)));
+    } else if (state.searchSort === "seeders") {
+      list.sort((a, b) => (Number(b.seeders || 0) - Number(a.seeders || 0))
+        || (Number(b.trending_score || 0) - Number(a.trending_score || 0)));
+    } else if (state.searchSort === "recent") {
       list.sort((a, b) => String(b.release_ts || "").localeCompare(String(a.release_ts || "")));
     } else if (state.searchSort === "vram") {
       list.sort((a, b) => Number(a.min_vram_gb || 0) - Number(b.min_vram_gb || 0));
@@ -580,17 +591,25 @@
       list.sort((a, b) => String(a.name || "").localeCompare(String(b.name || "")));
     }
 
-    $("#search-count").textContent = list.length + " items";
+    const total = list.length;
+    const limit = Math.max(100, Number(state.searchLimit || 100));
+    const shown = list.slice(0, limit);
+    $("#search-count").textContent = total > shown.length
+      ? total.toLocaleString() + " items · showing " + shown.length.toLocaleString()
+      : total.toLocaleString() + " items";
     const wrap = $("#search-results");
-    if (!list.length) {
+    if (!total) {
       wrap.innerHTML = '<div class="empty-state">No catalog matches for current search and vetting filter.</div>';
       return;
     }
 
-    wrap.innerHTML = list.map((it) => {
+    const rowsHtml = shown.map((it) => {
       const badges = parseJsonArr(it.badges_json);
       const fits = Number(it.min_vram_gb || 0) <= rigVram;
       const termsGated = badges.some((b) => String(b).toLowerCase().includes("terms"));
+      const totalLikes = Number(it.hf_likes || 0) + Number(it.likes || 0);
+      const trendScore = Math.round(Number(it.trending_score || 0));
+      const seeders = Number(it.seeders || 0);
       const matchHint = it.match_reason
         ? '<div class="match-hint">◆ ' + esc(it.match_reason) + "</div>"
         : "";
@@ -605,6 +624,9 @@
         + matchHint
         + '<div class="badges">'
         + (it.min_vram_gb > 0 ? '<span class="pill ' + (fits ? "ok" : "warn") + '">' + (fits ? "■ fits " + rigVram + " GB" : "□ needs " + it.min_vram_gb + " GB") + "</span>" : "")
+        + (trendScore > 0 ? '<span class="pill ok">▲ trend ' + trendScore.toLocaleString() + "</span>" : "")
+        + (totalLikes > 0 ? '<span class="pill plain">♥ ' + totalLikes.toLocaleString() + "</span>" : "")
+        + (seeders > 0 ? '<span class="pill plain">↑ ' + seeders.toLocaleString() + " seeds</span>" : "")
         + '<span class="pill indexer">□ ' + esc(it.trust_source || "unverified") + "</span>"
         + (termsGated ? '<span class="pill warn">□ terms gated</span>' : "")
         + searchBadgePills(badges)
@@ -616,6 +638,12 @@
         + "</div>"
         + "</article>";
     }).join("");
+
+    const remaining = total - shown.length;
+    const moreHtml = remaining > 0
+      ? '<div style="padding:12px 16px;display:flex;justify-content:center"><button class="btn sm" type="button" data-search-more="1">Show more (' + remaining.toLocaleString() + ' remaining)</button></div>'
+      : "";
+    wrap.innerHTML = rowsHtml + moreHtml;
   }
 
   function renderQueue() {
@@ -2036,19 +2064,23 @@
     }));
     $("#filter-fits").addEventListener("click", (e) => {
       state.searchFits = !state.searchFits;
+      state.searchLimit = 100;
       e.currentTarget.setAttribute("aria-pressed", String(state.searchFits));
       renderSearchResults();
     });
     $("#filter-endangered").addEventListener("click", (e) => {
       state.searchEndangered = !state.searchEndangered;
+      state.searchLimit = 100;
       e.currentTarget.setAttribute("aria-pressed", String(state.searchEndangered));
       renderSearchResults();
     });
-    $("#filter-hub").addEventListener("change", (e) => { state.searchHub = e.target.value; renderSearchResults(); });
-    $("#filter-sort").addEventListener("change", (e) => { state.searchSort = e.target.value; renderSearchResults(); });
+    $("#filter-hub").addEventListener("change", (e) => { state.searchHub = e.target.value; state.searchLimit = 100; renderSearchResults(); });
+    $("#filter-sort").addEventListener("change", (e) => { state.searchSort = e.target.value; state.searchLimit = 100; renderSearchResults(); });
 
-    /* Search results actions (Inspect & Pull) */
+    /* Search results actions (Inspect, Pull & Show more) */
     $("#search-results").addEventListener("click", async (e) => {
+      const more = e.target.closest("[data-search-more]");
+      if (more) { state.searchLimit = Number(state.searchLimit || 100) + 100; renderSearchResults(); return; }
       const insp = e.target.closest("[data-inspect]");
       if (insp) { openInspect(insp.dataset.inspect, insp); return; }
       const pull = e.target.closest("[data-pull-item]");

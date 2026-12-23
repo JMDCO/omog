@@ -401,6 +401,10 @@ pub fn repo_to_bundle_at(r: &GhRepo, highlights: &HashSet<String>, now: chrono::
         // treated as vetting: every discovered repo lands as "unvetted" (NV) and can
         // only become "vetted" (V) through Omog's own local 5-check verifier.
         vetting_status: "unvetted".into(),
+        likes: 0,
+        hf_likes: 0,
+        trending_score: 0.0,
+        seeders: 0,
     };
     let variant = VariantRecord {
         id: format!("{item_id}@repo"),

@@ -36,6 +36,18 @@ pub struct CatalogItem {
     pub min_vram_gb: f32,
     /// "vetted" | "unvetted" | "quarantined"
     pub vetting_status: String,
+    /// NIP-25 / hub-native likes count (e.g. NostrFace v0.6.0)
+    #[serde(default)]
+    pub likes: u32,
+    /// Upstream Hugging Face likes count
+    #[serde(default)]
+    pub hf_likes: u32,
+    /// Hub trending momentum score (e.g. NostrFace v0.6.0 /trending)
+    #[serde(default)]
+    pub trending_score: f32,
+    /// Best live seeder count across variants for this catalog item
+    #[serde(default)]
+    pub seeders: u32,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -348,7 +360,11 @@ impl Database {
                 source_adapter TEXT NOT NULL DEFAULT 'local',
                 release_ts TEXT NOT NULL DEFAULT '',
                 min_vram_gb REAL NOT NULL DEFAULT 0.0,
-                vetting_status TEXT NOT NULL DEFAULT 'vetted'
+                vetting_status TEXT NOT NULL DEFAULT 'vetted',
+                likes INTEGER NOT NULL DEFAULT 0,
+                hf_likes INTEGER NOT NULL DEFAULT 0,
+                trending_score REAL NOT NULL DEFAULT 0.0,
+                seeders INTEGER NOT NULL DEFAULT 0
             );
 
             CREATE TABLE IF NOT EXISTS variants (
@@ -488,6 +504,13 @@ impl Database {
         ensure_column(&conn, "catalog_items", "trust_source", "TEXT NOT NULL DEFAULT 'unverified'");
         ensure_column(&conn, "catalog_items", "badges_json", "TEXT NOT NULL DEFAULT '[]'");
         ensure_column(&conn, "catalog_items", "vetting_status", "TEXT NOT NULL DEFAULT 'vetted'");
+        ensure_column(&conn, "catalog_items", "likes", "INTEGER NOT NULL DEFAULT 0");
+        ensure_column(&conn, "catalog_items", "hf_likes", "INTEGER NOT NULL DEFAULT 0");
+        ensure_column(&conn, "catalog_items", "trending_score", "REAL NOT NULL DEFAULT 0.0");
+        ensure_column(&conn, "catalog_items", "seeders", "INTEGER NOT NULL DEFAULT 0");
+        let _ = conn.execute("CREATE INDEX IF NOT EXISTS idx_variants_ih1 ON variants(lower(infohash_v1))", []);
+        let _ = conn.execute("CREATE INDEX IF NOT EXISTS idx_variants_ih2 ON variants(lower(infohash_v2))", []);
+        let _ = conn.execute("CREATE INDEX IF NOT EXISTS idx_variants_item_id ON variants(item_id)", []);
 
         ensure_column(&conn, "variants", "magnet_v2_only", "INTEGER NOT NULL DEFAULT 0");
         ensure_column(&conn, "variants", "terms_accepted_at", "TEXT");
@@ -524,8 +547,7 @@ impl Database {
         Ok(())
     }
 
-    pub fn upsert_catalog_item(&self, item: &CatalogItem) -> Result<()> {
-        let conn = self.conn.lock().expect("db lock poisoned");
+    fn upsert_catalog_item_conn(conn: &Connection, item: &CatalogItem) -> Result<()> {
         let legacy_type = if item.item_type == "tool" { "tool" } else { "weight" };
         conn.execute(
             r#"
@@ -533,12 +555,12 @@ impl Database {
                 id, asset_type, item_type, slug, org, name, category, repo_id, version, revision,
                 family, summary, license, platforms_json, formats_json, packages_json,
                 upstream_status, trust_source, badges_json, tags_json, source_adapter,
-                release_ts, min_vram_gb, vetting_status
+                release_ts, min_vram_gb, vetting_status, likes, hf_likes, trending_score, seeders
             ) VALUES (
                 ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10,
                 ?11, ?12, ?13, ?14, ?15, ?16,
                 ?17, ?18, ?19, ?20, ?21,
-                ?22, ?23, ?24
+                ?22, ?23, ?24, ?25, ?26, ?27, ?28
             )
             ON CONFLICT(id) DO UPDATE SET
                 item_type = excluded.item_type,
@@ -562,7 +584,11 @@ impl Database {
                 source_adapter = excluded.source_adapter,
                 release_ts = excluded.release_ts,
                 min_vram_gb = excluded.min_vram_gb,
-                vetting_status = excluded.vetting_status
+                vetting_status = excluded.vetting_status,
+                likes = excluded.likes,
+                hf_likes = excluded.hf_likes,
+                trending_score = excluded.trending_score,
+                seeders = excluded.seeders
             "#,
             params![
                 item.id,
@@ -589,15 +615,60 @@ impl Database {
                 item.release_ts,
                 item.min_vram_gb,
                 item.vetting_status,
+                item.likes,
+                item.hf_likes,
+                item.trending_score,
+                item.seeders,
             ],
         )?;
         Ok(())
+    }
+
+    pub fn upsert_catalog_item(&self, item: &CatalogItem) -> Result<()> {
+        let conn = self.conn.lock().expect("db lock poisoned");
+        Self::upsert_catalog_item_conn(&conn, item)
     }
 
     /// Upserts a variant, deduplicating by `infohash_v1` or `infohash_v2` across hubs (MPS v1.1 merge).
     /// Returns `true` if merged into an existing cross-hub swarm entry.
     pub fn upsert_variant(&self, v: &VariantRecord) -> Result<bool> {
         let conn = self.conn.lock().expect("db lock poisoned");
+        Self::upsert_variant_conn(&conn, v)
+    }
+
+    /// Transactional batch upsert for large catalog syncs (e.g. NostrFace v0.6.0 ~3,750 archives).
+    /// Returns (items_upserted, merged_swarms).
+    pub fn upsert_catalog_bundles(
+        &self,
+        bundles: &[crate::adapters::CatalogBundle],
+    ) -> Result<(usize, usize)> {
+        let conn = self.conn.lock().expect("db lock poisoned");
+        conn.execute_batch("BEGIN IMMEDIATE;")?;
+        let mut merged = 0usize;
+        let run = (|| -> Result<()> {
+            for b in bundles {
+                Self::upsert_catalog_item_conn(&conn, &b.item)?;
+                for v in &b.variants {
+                    if Self::upsert_variant_conn(&conn, v)? {
+                        merged += 1;
+                    }
+                }
+            }
+            Ok(())
+        })();
+        match run {
+            Ok(()) => {
+                conn.execute_batch("COMMIT;")?;
+                Ok((bundles.len(), merged))
+            }
+            Err(e) => {
+                let _ = conn.execute_batch("ROLLBACK;");
+                Err(e)
+            }
+        }
+    }
+
+    fn upsert_variant_conn(conn: &Connection, v: &VariantRecord) -> Result<bool> {
 
         // Check cross-hub infohash deduplication
         let existing_id: Option<String> = if let Some(ref ih1) = v.infohash_v1
@@ -744,7 +815,8 @@ impl Database {
             "SELECT id, item_type, slug, org, name, category, repo_id, version, revision,
                     family, summary, license, platforms_json, formats_json, packages_json,
                     upstream_status, trust_source, badges_json, tags_json, source_adapter,
-                    release_ts, min_vram_gb, vetting_status
+                    release_ts, min_vram_gb, vetting_status,
+                    likes, hf_likes, trending_score, seeders
              FROM catalog_items WHERE 1=1",
         );
         let mut bind_vals: Vec<String> = Vec::new();
@@ -793,6 +865,10 @@ impl Database {
                 release_ts: r.get(20)?,
                 min_vram_gb: r.get(21)?,
                 vetting_status: r.get(22)?,
+                likes: r.get(23)?,
+                hf_likes: r.get(24)?,
+                trending_score: r.get(25)?,
+                seeders: r.get(26)?,
             })
         })?;
         let mut items = Vec::new();
@@ -889,7 +965,8 @@ impl Database {
                 "SELECT id, item_type, slug, org, name, category, repo_id, version, revision,
                         family, summary, license, platforms_json, formats_json, packages_json,
                         upstream_status, trust_source, badges_json, tags_json, source_adapter,
-                        release_ts, min_vram_gb, vetting_status
+                        release_ts, min_vram_gb, vetting_status,
+                        likes, hf_likes, trending_score, seeders
                  FROM catalog_items WHERE id = ?1 OR slug = ?1",
                 params![item_id],
                 |r| {
@@ -917,6 +994,10 @@ impl Database {
                         release_ts: r.get(20)?,
                         min_vram_gb: r.get(21)?,
                         vetting_status: r.get(22)?,
+                        likes: r.get(23)?,
+                        hf_likes: r.get(24)?,
+                        trending_score: r.get(25)?,
+                        seeders: r.get(26)?,
                     })
                 },
             )
@@ -1779,6 +1860,16 @@ impl Database {
         Ok(row)
     }
 
+    pub fn count_catalog_by_adapter(&self, adapter: &str) -> Result<usize> {
+        let conn = self.conn.lock().expect("db lock poisoned");
+        let n: i64 = conn.query_row(
+            "SELECT COUNT(*) FROM catalog_items WHERE source_adapter = ?1",
+            params![adapter],
+            |r| r.get(0),
+        )?;
+        Ok(n.max(0) as usize)
+    }
+
     pub fn set_kv(&self, k: &str, v: &str) -> Result<()> {
         let conn = self.conn.lock().expect("db lock poisoned");
         conn.execute(
@@ -1980,6 +2071,10 @@ mod tests {
             release_ts: release_ts.into(),
             min_vram_gb: 1.0,
             vetting_status: "vetted".into(),
+            likes: 0,
+            hf_likes: 0,
+            trending_score: 0.0,
+            seeders: 0,
         }
     }
 

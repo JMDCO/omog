@@ -83,6 +83,10 @@ pub async fn fetch_hf_trending_gguf() -> Result<Vec<CatalogBundle>> {
                 release_ts: m.last_modified.unwrap_or_else(|| Utc::now().to_rfc3339()),
                 min_vram_gb: 8.0,
                 vetting_status: "vetted".into(),
+                likes: 0,
+                hf_likes: m.likes,
+                trending_score: 0.0,
+                seeders: 0,
             },
             variants: vec![VariantRecord {
                 id: format!("hf-{}", m.id.to_ascii_lowercase().replace('/', "-")),

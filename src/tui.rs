@@ -3137,6 +3137,10 @@ mod tests {
             release_ts: format!("2026-01-01T00:00:{:02}Z", 59 - i),
             min_vram_gb: 1.0,
             vetting_status: "vetted".into(),
+            likes: 0,
+            hf_likes: 0,
+            trending_score: 0.0,
+            seeders: 0,
         }
     }
 
