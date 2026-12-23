@@ -302,7 +302,7 @@
 
   function openAbout(trigger) {
     if (state.health && state.health.version) {
-      $("#about-version").textContent = "Omog v" + state.health.version + " · MIT / Apache-2.0 · clean-room Rust";
+      $("#about-version").textContent = "Omog v" + state.health.version + " · MITNC-1.0 (MIT + NO CLAUDE) · clean-room Rust";
     }
     openBackdrop("about-backdrop", trigger, ".modal-x");
   }

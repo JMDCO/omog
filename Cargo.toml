@@ -2,7 +2,7 @@
 name = "omog"
 version = "0.2.0"
 edition = "2024"
-license = "MIT OR Apache-2.0"
+license-file = "LICENSE"
 description = "Clean-room single-binary Rust P2P client and hub for open-source AI weights, datasets, and curated AI tools"
 readme = "README.md"
 

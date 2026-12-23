@@ -4,7 +4,7 @@ Omog is a clean-room, single-binary Rust peer-to-peer client and hub for open-so
 
 **Status:** v2.0 Beta (version `0.2.0`). See [Beta limitations](#beta-limitations) and [CHANGELOG.md](CHANGELOG.md).
 
-- **License:** Dual-licensed under `MIT OR Apache-2.0` ([LICENSE-MIT](LICENSE-MIT), [LICENSE-APACHE](LICENSE-APACHE)).
+- **License:** Source-available under `MITNC-1.0` (MIT + NO CLAUDE) ([LICENSE](LICENSE)). MIT-style terms for everyone except Anthropic, PBC and its affiliates; because of that restriction it is source-available, not an OSI-approved open-source license.
 - **Stack:** Rust (edition 2024), `librqbit` 9.1 (`rust-tls`) behind a `TorrentEngine` trait, bundled `rusqlite`, `axum` 0.8 REST + SSE daemon, plain semantic HTML and custom CSS Web UI (**zero Tailwind**), `ratatui` 0.29 keyboard-first TUI, `clap` CLI with JSON/NDJSON output, and a JSON-RPC 2.0 MCP server (stdio + localhost HTTP `/mcp`).
 - **Omarchy-first, Linux-portable:** Reads the active Omarchy theme from `~/.local/state/omarchy/current/theme/colors.toml` and discovers installed Omarchy themes for the Web UI theme picker. Built-in Dark, Light, and High-Contrast fallbacks are used on non-Omarchy systems.
 
@@ -71,4 +71,4 @@ Run `omog --help` for the full list.
 
 ## License
 
-Licensed under either of MIT or Apache-2.0, at your option.
+Omog is source-available under [`MITNC-1.0` (MIT + NO CLAUDE)](LICENSE): MIT-style permissions for everyone except Anthropic, PBC and its affiliates. Third-party dependencies and catalog entries keep their own upstream licenses.
