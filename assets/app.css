@@ -2570,3 +2570,106 @@ select:focus-visible, .chip-select:focus-visible {
   outline: 3px solid var(--omog-focus);
   outline-offset: 2px;
 }
+
+
+/* ===== Select dropdown polish (Dec 23): consistent height, padding, chevron across browsers =====
+   Native macOS Safari/Chromium <select> ignores vertical padding and draws its own ~22-24px pill
+   unless appearance is reset. Reset every <select>, draw a theme-aware chevron with two CSS
+   gradient strokes (they read CSS variables, so Dark, Light, High-Contrast and all Omarchy
+   themes get a contrasting chevron with no extra markup), and size each select to its neighbors:
+   form/settings/wizard selects 42px (like .check cards, path inputs and Browse buttons);
+   toolbar/filter .chip-select matches the neighboring .chip pills. */
+select {
+  -webkit-appearance: none;
+  -moz-appearance: none;
+  appearance: none;
+  background-image:
+    linear-gradient(45deg, transparent 50%, var(--omog-text-strong) 50%),
+    linear-gradient(135deg, var(--omog-text-strong) 50%, transparent 50%);
+  background-position:
+    calc(100% - 19px) calc(50% + 1px),
+    calc(100% - 13px) calc(50% + 1px);
+  background-size: 6px 6px, 6px 6px;
+  background-repeat: no-repeat;
+  cursor: pointer;
+}
+select::-ms-expand { display: none; }
+select:disabled { cursor: not-allowed; }
+
+/* Form / Settings / Setup Wizard selects: 42px tall, same border + radius as inputs and .check cards */
+select:not(.chip-select) {
+  min-height: 42px;
+  padding: 8px 38px 8px 12px;
+  border: var(--omog-border-w) solid var(--omog-border-strong);
+  border-radius: var(--omog-radius-1);
+  background-color: var(--omog-bg-sunken);
+  color: var(--omog-text-strong);
+  font-family: var(--font-mono);
+  font-size: var(--omog-fs-sm);
+  line-height: var(--omog-lh); /* same as neighbouring text inputs */
+}
+.set-field select:not(.chip-select),
+.wizard-field select:not(.chip-select) {
+  padding: 8px 38px 8px 12px;
+}
+
+/* Settings text inputs + Browse buttons beside/below the selects: same 42px row height */
+.set-field input:not([type="checkbox"]):not([type="radio"]),
+.path-row .browse-btn,
+.wizard-field input:not([type="checkbox"]):not([type="radio"]) {
+  min-height: 42px;
+}
+
+/* Toolbar / filter selects: match neighboring .chip pills, with room for the chevron */
+select.chip-select {
+  min-height: 27.5px;
+  padding: 3px 30px 3px 10px;
+  font-size: var(--omog-fs-sm); /* same as neighbouring .chip pills */
+  line-height: 1.5;
+  background-color: var(--omog-surface);
+  background-position:
+    calc(100% - 16px) calc(50% + 1px),
+    calc(100% - 11px) calc(50% + 1px);
+  background-size: 5px 5px, 5px 5px;
+}
+[data-theme="high-contrast"] .search-main .filters select.chip-select { font-size: 13px; }
+
+/* Dropdown list stays readable on dark, light and high-contrast themes */
+select option,
+select optgroup {
+  background-color: var(--omog-bg-sunken);
+  color: var(--omog-text-strong);
+}
+select.chip-select option { background-color: var(--omog-surface); color: var(--omog-text-strong); }
+
+/* Chevron must be declared on selectors at least as specific as the earlier
+   `background:` shorthands (.set-field select, .wizard-field select/input), which reset background-image. */
+select,
+.set-field select,
+.wizard-field select,
+select.chip-select {
+  background-image:
+    linear-gradient(45deg, transparent 50%, var(--omog-text-strong) 50%),
+    linear-gradient(135deg, var(--omog-text-strong) 50%, transparent 50%);
+  background-repeat: no-repeat;
+}
+select,
+.set-field select,
+.wizard-field select {
+  background-position:
+    calc(100% - 19px) calc(50% + 1px),
+    calc(100% - 13px) calc(50% + 1px);
+  background-size: 6px 6px, 6px 6px;
+}
+select.chip-select {
+  background-position:
+    calc(100% - 16px) calc(50% + 1px),
+    calc(100% - 11px) calc(50% + 1px);
+  background-size: 5px 5px, 5px 5px;
+}
+
+select:focus-visible {
+  outline: 3px solid var(--omog-focus);
+  outline-offset: 2px;
+}
+
