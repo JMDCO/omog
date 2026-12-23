@@ -974,7 +974,8 @@
         + '<div class="ntop">' + kindTag(item.kind) + '<span class="mono muted nsrc">' + esc(item.source) + '</span><span class="mono muted nage">' + esc(fmtAge(item.published_ts)) + "</span></div>"
         + "<h3>" + esc(item.title) + "</h3>"
         + "<p>" + esc((item.summary || "").slice(0, 180)) + "</p>"
-        + '<div class="nfoot"><span class="mono muted">' + (item.is_breaking ? "■ breaking" : (item.read_at ? "read" : "unread")) + '</span><span class="act">Read →</span></div>'
+        + '<div class="nfoot"><span class="nfoot-meta">' + (item.is_breaking ? '<span class="mono muted">■ breaking</span>' : "")
+        + (item.read_at ? '<span class="news-read-tag">READ</span>' : "") + '</span><span class="act">Read →</span></div>'
         + "</article>";
     }).join("");
     if (retNewsId && !document.contains(ret)) {
@@ -1912,9 +1913,17 @@
     if (btn) btn.classList.toggle("spinning", on);
   }
 
+  /* Centered REFRESHING FEEDS… popover over the News grid (non-blocking, aria-live status). */
+  function setNewsRefreshing(on) {
+    const pop = $("#news-refresh-pop");
+    if (pop) pop.hidden = !on;
+  }
+
   async function refreshActiveTab() {
     if (state.refreshInFlight) return;
     setRefreshSpinning(true);
+    const newsPop = state.tab === "news";
+    if (newsPop) setNewsRefreshing(true);
     try {
       const t = state.tab;
       if (t === "dashboard") {
@@ -1965,12 +1974,15 @@
       toast("Refresh failed: " + err.message);
     } finally {
       setRefreshSpinning(false);
+      if (newsPop) setNewsRefreshing(false);
     }
   }
 
   async function refreshGlobal() {
     if (state.refreshInFlight) return;
     setRefreshSpinning(true);
+    const newsPop = state.tab === "news";
+    if (newsPop) setNewsRefreshing(true);
     try {
       ensureSse();
       const [libRes, newsRes, toolsRes] = await Promise.all([
@@ -2003,6 +2015,7 @@
       toast("Global refresh failed: " + err.message);
     } finally {
       setRefreshSpinning(false);
+      if (newsPop) setNewsRefreshing(false);
     }
   }
 

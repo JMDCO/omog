@@ -1438,23 +1438,29 @@ a.btn.news-read-more[aria-disabled="true"] { opacity: 0.45; cursor: not-allowed;
   font-size: var(--omog-fs-sm);
 }
 
-/* Read News cards: dimmed, brightening back up on hover / keyboard focus.
-   High-Contrast mode keeps read cards fully crisp (no dimming) for WCAG AAA legibility. */
+/* Read News cards: strongly dimmed + desaturated at rest so read vs unread is
+   unmistakable; brighten fully on hover / keyboard focus.
+   High-Contrast mode keeps read cards fully crisp (opacity 1, dashed border, READ pill). */
 .ncard.read {
-  opacity: 0.62;
+  opacity: 0.42;
+  filter: saturate(0.35);
   background: var(--omog-bg-sunken);
-  transition: opacity 140ms ease, background 140ms ease, border-color 140ms ease;
+  transition: opacity 140ms ease, filter 140ms ease, background 140ms ease, border-color 140ms ease;
 }
 .ncard.read:hover,
+.ncard.read:focus,
 .ncard.read:focus-visible,
 .ncard.read:focus-within {
   opacity: 1;
+  filter: none;
   background: var(--omog-surface);
 }
 [data-theme="high-contrast"] .ncard.read,
 [data-theme="high-contrast"] .ncard.read:hover,
+[data-theme="high-contrast"] .ncard.read:focus,
 [data-theme="high-contrast"] .ncard.read:focus-visible {
   opacity: 1;
+  filter: none;
   border-style: dashed;
 }
 @media (prefers-reduced-motion: reduce) {
@@ -2459,3 +2465,53 @@ select:focus-visible, .chip-select:focus-visible {
 /* News tab: All / Unread / Read filter pills */
 .news-read-filter { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; min-width: 0; }
 .news-read-pill { align-self: center; }
+
+/* READ pill on read News cards (unread cards carry no label) */
+.ncard .nfoot-meta { display: inline-flex; align-items: center; gap: 8px; min-width: 0; }
+.news-read-tag {
+  display: inline-flex; align-items: center;
+  padding: 0 7px;
+  border: var(--omog-border-w) solid var(--omog-border-strong);
+  border-radius: 999px;
+  background: var(--omog-bg);
+  color: var(--omog-text-strong);
+  font-family: var(--font-mono);
+  font-size: var(--omog-fs-xs);
+  font-weight: 700;
+  letter-spacing: var(--omog-track-label);
+  line-height: 1.6;
+}
+[data-theme="high-contrast"] .news-read-tag { border-color: currentColor; }
+
+/* News grid wrapper anchors the centered REFRESHING FEEDS… popover */
+#screen-news > .news-grid-wrap { position: relative; flex: 1 1 auto; min-height: 0; min-width: 0; display: flex; flex-direction: column; }
+.news-grid-wrap > .news-grid { flex: 1 1 auto; }
+.news-refresh-pop {
+  position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%);
+  z-index: 8; pointer-events: none;
+  display: flex; align-items: center; gap: 10px;
+  max-width: calc(100% - 24px);
+  padding: 12px 20px;
+  border: var(--omog-border-w) solid var(--omog-accent);
+  border-radius: 999px;
+  background: var(--omog-bg-sunken);
+  color: var(--omog-text-strong);
+  box-shadow: 0 12px 32px rgba(0,0,0,0.45);
+  font-family: var(--font-mono);
+  font-size: var(--omog-fs-sm);
+  font-weight: 700;
+  letter-spacing: var(--omog-track-label);
+  white-space: nowrap;
+}
+.news-refresh-pop[hidden] { display: none; }
+.news-refresh-spin {
+  width: 16px; height: 16px; flex: none;
+  border: 3px solid var(--omog-border-strong);
+  border-top-color: var(--omog-accent);
+  border-radius: 50%;
+  animation: news-refresh-rotate 0.8s linear infinite;
+}
+@keyframes news-refresh-rotate { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) {
+  .news-refresh-spin { animation-duration: 2.4s; }
+}

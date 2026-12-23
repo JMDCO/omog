@@ -2708,6 +2708,68 @@ mod v2_phase1_tests {
         assert_eq!(code, StatusCode::NOT_FOUND);
     }
 
+    #[tokio::test]
+    async fn news_read_state_survives_feed_refresh_upsert_and_sqlite_reopen() {
+        let dir = std::env::temp_dir().join(format!("omog-news-read-persist-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("omog.db");
+        let rss = r#"<?xml version="1.0"?><rss version="2.0"><channel><title>T</title><item><title>Model Drop</title><link>https://example.invalid/persist-1</link><description>Hello</description></item><item><title>Second Drop</title><link>https://example.invalid/persist-2</link><description>World</description></item></channel></rss>"#;
+        let read_id;
+        {
+            let mut st = state();
+            st.db = crate::db::Database::open(&path).unwrap();
+            let mock = Arc::new(MockFeedFetcher::new());
+            for f in crate::news::starter_feeds() {
+                mock.set(&f.url, rss);
+            }
+            st.news_fetcher = mock.clone();
+            st.news_cooldown_secs = 0;
+            let app = build_router(st.clone());
+            let db = st.db.clone();
+
+            let (c, b) = call(&app, "POST", "/v1/news/refresh", None).await;
+            assert_eq!(c, StatusCode::OK, "{b}");
+            let (_, body) = call(&app, "GET", "/v1/news", None).await;
+            let items = j(&body)["items"].as_array().unwrap().clone();
+            assert!(items.len() >= 2, "{body}");
+            read_id = items[0]["id"].as_str().unwrap().to_string();
+            let (c, _) = call(&app, "POST", &format!("/v1/news/{read_id}/read"), None).await;
+            assert_eq!(c, StatusCode::OK);
+            assert!(db.get_news_item(&read_id).unwrap().read_at.is_some());
+
+            // Full feed refresh that re-upserts every story (poller sends read_at: None).
+            let (c, b) = call(&app, "POST", "/v1/news/refresh", None).await;
+            assert_eq!(c, StatusCode::OK, "{b}");
+            assert_eq!(j(&b)["cached"], false);
+            assert!(mock.requested_urls().len() >= 2);
+            assert!(db.get_news_item(&read_id).unwrap().read_at.is_some(), "refresh reset read state");
+            let (_, body) = call(&app, "GET", "/v1/news", None).await;
+            let it = j(&body)["items"].as_array().unwrap().iter().find(|i| i["id"] == read_id.as_str()).cloned().unwrap();
+            assert!(it["read_at"].is_string());
+
+            // Direct upsert of the same id with read_at None must not clear it either.
+            let mut again = db.get_news_item(&read_id).unwrap();
+            again.read_at = None;
+            again.title = "Model Drop (updated)".into();
+            db.upsert_news_item(&again).unwrap();
+            assert!(db.get_news_item(&read_id).unwrap().read_at.is_some());
+
+            // Same story URL re-categorised under a new id inherits the read state.
+            let mut moved = db.get_news_item(&read_id).unwrap();
+            moved.id = format!("{read_id}-recategorised");
+            moved.kind = "tools".into();
+            db.upsert_news_item(&moved).unwrap();
+            assert!(db.get_news_item(&moved.id).unwrap().read_at.is_some(), "re-categorised story lost read state");
+        }
+        // Re-open SQLite from disk (simulates daemon restart / page reload against persisted state).
+        let db2 = crate::db::Database::open(&path).unwrap();
+        assert!(db2.get_news_item(&read_id).unwrap().read_at.is_some(), "read state lost after SQLite reopen");
+        drop(db2);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+
 
     const RSS: &str = r#"<?xml version="1.0"?><rss version="2.0"><channel><title>Feed</title>
 <item><title>Model &amp; release</title><link>https://example.invalid/a</link><description>&lt;p&gt;Hello model&lt;/p&gt;</description><pubDate>Mon, 21 Dec 2026 10:00:00 +0000</pubDate></item>

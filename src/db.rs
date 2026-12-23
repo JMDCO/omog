@@ -1689,6 +1689,26 @@ pub struct NewsQuery {
 impl Database {
     pub fn upsert_news_item(&self, item: &NewsItem) -> Result<()> {
         let conn = self.conn.lock().expect("db lock poisoned");
+        // Read-state carry-over: if this story arrives under a new id (e.g. the same
+        // article URL re-categorised into another feed kind, since ids hash kind+url),
+        // inherit read_at from an existing row with the same URL so a refresh never
+        // turns an already-read story back into "unread".
+        let mut item = item.clone();
+        if item.read_at.is_none() && !item.url.trim().is_empty() {
+            let exists: bool = conn
+                .query_row("SELECT 1 FROM news_items WHERE id = ?1", params![item.id], |_| Ok(()))
+                .is_ok();
+            if !exists {
+                item.read_at = conn
+                    .query_row(
+                        "SELECT read_at FROM news_items WHERE url = ?1 AND read_at IS NOT NULL ORDER BY read_at ASC LIMIT 1",
+                        params![item.url],
+                        |r| r.get::<_, Option<String>>(0),
+                    )
+                    .ok()
+                    .flatten();
+            }
+        }
         conn.execute(
             r#"
             INSERT INTO news_items (id, kind, source, title, url, summary, published_ts, is_breaking, read_at, fetched_ts)

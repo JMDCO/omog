@@ -392,7 +392,10 @@
           <button class="btn sm" type="button" id="btn-open-news-settings">Open Settings</button>
         </div>
       </div>
-      <div class="news-grid" id="news-grid" aria-live="polite"></div>
+      <div class="news-grid-wrap" id="news-grid-wrap">
+        <div class="news-grid" id="news-grid" aria-live="polite"></div>
+        <div class="news-refresh-pop" id="news-refresh-pop" role="status" aria-live="polite" hidden><span class="news-refresh-spin" aria-hidden="true"></span><span>REFRESHING FEEDS…</span></div>
+      </div>
     </section>
 
     <!-- ======================= 6 · SETTINGS ======================= -->
