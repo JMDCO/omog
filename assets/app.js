@@ -1044,7 +1044,7 @@
     const resetBtn = $("#btn-reset-theme");
     if (resetBtn) resetBtn.hidden = !dirty;
     if (dirty) {
-      setThemeStatus("Unsaved changes — click Save Theme Settings to apply", "warn");
+      setThemeStatus("Unsaved changes · Save to Apply", "warn");
     }
   }
 
@@ -1238,11 +1238,7 @@
         + '<h3>Built-in fallbacks · work without Omarchy</h3>'
         + '<div class="theme-grid fallbacks" role="radiogroup" aria-label="Built-in themes">' + fallbacksHtml + '</div>'
       + '</div>'
-      + '<div class="set-actions appearance-actions">'
-        + '<button class="btn primary" type="button" id="btn-save-theme">Save Theme Settings</button>'
-        + '<button class="btn" type="button" id="btn-reset-theme"' + (isThemeDirty() ? '' : ' hidden') + '>Reset</button>'
-        + '<span class="set-status" id="status-theme" role="status" aria-live="polite"></span>'
-      + '</div>';
+;
 
     const tpBrand = $(".tp-brand", wrap);
     const brandSvg = $("#brand-about svg");
@@ -1266,6 +1262,8 @@
     });
 
     previewTheme(stagedThemePick);
+    const resetBtnAfterRender = $("#btn-reset-theme");
+    if (resetBtnAfterRender) resetBtnAfterRender.hidden = !isThemeDirty();
     if (isThemeDirty()) updateThemeDirtyUi();
   }
 
@@ -2205,6 +2203,7 @@
     const type = tag === "INPUT" ? String(el.type || "text").toLowerCase() : "";
     const inSettingsPane = !!el.closest(".set-section");
     if (el.closest(".tabbar")) return ["←→ tabs", "↓ content", "1-5/6 jump"];
+    if (el.id === "btn-save-theme" || el.id === "btn-reset-theme") return ["Enter activate", "←→ header buttons", "↓ themes", "← sections"];
     if (el.classList.contains("set-tab")) return ["↑↓ sections", "→ edit pane", "↑ back to tabs"];
     if (tag === "SELECT") return ["Space/Enter open", "←→↑↓ move"];
     if (tag === "INPUT" && (type === "checkbox" || type === "radio")) return ["Space/Enter toggle", "←→↑↓ move"];
@@ -2599,7 +2598,7 @@
     themesBody.addEventListener("focusout", (e) => {
       if (!themesBody.contains(e.relatedTarget)) previewTheme(stagedThemePick);
     });
-    themesBody.addEventListener("click", async (e) => {
+    themesBody.closest('.set-section[data-set="appearance"]').addEventListener("click", async (e) => {
       const saveBtn = e.target.closest("#btn-save-theme");
       if (saveBtn) {
         setThemeStatus("Saving…", "");
@@ -2615,7 +2614,7 @@
           savedThemePick = stagedThemePick;
           savedTuiFollow = stagedTuiFollow;
           await loadThemes();
-          setThemeStatus("✓ Theme settings saved to config.toml", "ok");
+          setThemeStatus("✓ Saved to config.toml", "ok");
           const tuiMsg = stagedTuiFollow
             ? "TUI follows Omarchy"
             : "TUI follows selected Omog theme";

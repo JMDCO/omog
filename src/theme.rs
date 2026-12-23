@@ -943,11 +943,13 @@ magenta = "#bb9af7"
 
     #[test]
     fn resolve_tui_palette_respects_follow_omarchy_vs_selected_omog_theme() {
-        let mut cfg = crate::config::OmogConfig::default();
-        cfg.omarchy_theme_dir = PathBuf::from("/nonexistent-omog-test-dir-for-ansi");
-        cfg.default_theme_mode = "omarchy".into();
-        cfg.theme_follow_omarchy = true;
-        cfg.web_theme = "light".into();
+        let mut cfg = crate::config::OmogConfig {
+            omarchy_theme_dir: PathBuf::from("/nonexistent-omog-test-dir-for-ansi"),
+            default_theme_mode: "omarchy".into(),
+            theme_follow_omarchy: true,
+            web_theme: "light".into(),
+            ..crate::config::OmogConfig::default()
+        };
 
         // Non-Omarchy host with Follow Omarchy Theme falls back to terminal ANSI palette.
         let p_ansi = resolve_tui_palette(&cfg);

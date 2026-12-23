@@ -1753,7 +1753,7 @@ select:focus-visible, .chip-select:focus-visible {
   display: grid;
   gap: 6px;
   align-content: start;
-  max-height: 296px;
+  max-height: 272px;
   overflow-y: auto;
   overflow-x: hidden;
   padding: 6px;
@@ -1813,7 +1813,7 @@ select:focus-visible, .chip-select:focus-visible {
 
 .theme-preview {
   min-width: 0;
-  min-height: 296px;
+  min-height: 272px;
   display: grid;
   gap: 11px;
   align-content: start;
@@ -2068,8 +2068,30 @@ select:focus-visible, .chip-select:focus-visible {
   }
 }
 
-.appearance-actions {
-  margin-top: 2px;
-  padding-top: 4px;
-  gap: 10px;
+
+/* Settings 01: Save to Apply lives in the top-right header slot (Mick, Dec 22) */
+.appearance-head { padding-top: 6px !important; padding-bottom: 6px !important; }
+.appearance-head-actions {
+  margin-left: auto; display: flex; align-items: center; gap: 8px; min-width: 0;
+}
+.appearance-head-actions .btn { padding: 3px 10px; white-space: nowrap; flex: none; }
+.appearance-head-actions .set-status {
+  max-width: 34ch; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+/* Compact the top DEFAULT card so Built-in Fallbacks clear the footer at 1280×800 */
+.appearance-body { padding-top: 10px; padding-bottom: 12px; gap: 10px; }
+.theme-opt.pinned.follow { padding-top: 9px; padding-bottom: 9px; }
+.top-split .tui-card { grid-template-rows: auto auto; align-content: stretch; }
+@media (max-width: 639px) {
+  .appearance-head { flex-wrap: wrap; row-gap: 6px; }
+  .appearance-head-actions { width: 100%; justify-content: flex-end; flex-wrap: wrap; }
+  .appearance-head-actions .set-status { max-width: 100%; }
+}
+
+/* Short laptop viewports (e.g. 1280×800): tighten Settings 01 so Built-in Fallbacks stay above the footer */
+@media (max-height: 840px) and (min-width: 901px) {
+  .appearance-body { padding-top: 8px; padding-bottom: 8px; gap: 8px; }
+  .theme-scroll { max-height: 250px; }
+  .theme-preview { min-height: 250px; gap: 8px; padding: 10px 12px; }
+  .theme-opt.pinned.follow { padding-top: 7px; padding-bottom: 7px; }
 }
