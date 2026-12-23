@@ -2114,6 +2114,7 @@
         else el.value = v === undefined || v === null ? "" : String(v);
       });
       settingsDirty[name] = false;
+      if (name === "storage") updateStorageDirtyUi();
     });
   }
 
@@ -2145,10 +2146,12 @@
     try {
       const res = await api("/v1/settings", { method: "POST", body: JSON.stringify(readSettingsForm(name)) });
       settingsDirty[name] = false;
+      if (name === "storage") updateStorageDirtyUi();
       await Promise.all([loadSettings(), loadHealth()]);
       fillSettingsForms(true);
+      if (name === "storage") updateStorageDirtyUi();
       const restart = (res && res.restart_required) || [];
-      let msg = spec.label + " saved to config.toml";
+      let msg = (name === "storage" ? "Saved to config.toml" : spec.label + " saved to config.toml");
       if (restart.length) {
         msg += " · takes effect after daemon restart: " + restart.map((r) => r.field).join(", ");
       }
@@ -2166,12 +2169,16 @@
       const spec = SETTINGS_FORMS[name];
       const form = $(spec.form);
       if (!form) return;
-      const markDirty = () => { settingsDirty[name] = true; setSettingsStatus(name, "Unsaved changes", ""); };
+      const markDirty = () => {
+        settingsDirty[name] = true;
+        if (name === "storage") { setSettingsStatus(name, "Unsaved changes · Save to Apply", "warn"); updateStorageDirtyUi(); }
+        else setSettingsStatus(name, "Unsaved changes", "");
+      };
       form.addEventListener("input", markDirty);
       form.addEventListener("change", markDirty);
       form.addEventListener("submit", (e) => { e.preventDefault(); saveSettingsForm(name); });
       const reset = $("#btn-reset-" + name);
-      if (reset) reset.addEventListener("click", () => { fillSettingsForms(true); setSettingsStatus(name, "Changes reset", ""); });
+      if (reset) reset.addEventListener("click", () => { fillSettingsForms(true); setSettingsStatus(name, "Changes reset", ""); if (name === "storage") updateStorageDirtyUi(); });
     });
   }
 
@@ -2185,6 +2192,12 @@
   }
 
   function footerHintParts(el) {
+    if (folderModalOpen()) {
+      const a = document.activeElement;
+      if (a && a.id === "folder-select") return ["Enter select folder", "↑↓ folders", "Esc close"];
+      if (a && a.classList && a.classList.contains("folder-entry")) return ["Enter open", "↑↓ folders", "Backspace up", "Esc close"];
+      return ["Enter activate", "↑↓ folders", "←→ toolbar", "Backspace up", "Esc close"];
+    }
     if (anyModalOpen()) return ["Esc close", "Tab/↑↓ move"];
     const tab = state.tab;
     const tabHints = {
@@ -2203,12 +2216,15 @@
     const type = tag === "INPUT" ? String(el.type || "text").toLowerCase() : "";
     const inSettingsPane = !!el.closest(".set-section");
     if (el.closest(".tabbar")) return ["←→ tabs", "↓ content", "1-5/6 jump"];
+    if (el.id === "btn-save-storage" || el.id === "btn-reset-storage") return ["Enter activate", "←→ header buttons", "↓ fields", "← sections"];
+    if (el.classList.contains("browse-btn")) return ["Enter browse folders", "← path input", "↑↓ fields", "← sections"];
     if (el.id === "btn-save-theme" || el.id === "btn-reset-theme") return ["Enter activate", "←→ header buttons", "↓ themes", "← sections"];
     if (el.classList.contains("set-tab")) return ["↑↓ sections", "→ edit pane", "↑ back to tabs"];
     if (tag === "SELECT") return ["Space/Enter open", "←→↑↓ move"];
     if (tag === "INPUT" && (type === "checkbox" || type === "radio")) return ["Space/Enter toggle", "←→↑↓ move"];
     if (el.classList.contains("switch")) return ["Space/Enter toggle", "←→↑↓ move"];
     if (tag === "TEXTAREA" || el.isContentEditable || (tag === "INPUT" && !/^(button|submit|reset|range|file)$/.test(type))) {
+      if (el.closest(".path-row")) return ["Type path", "→ Browse", "↑↓ fields", "Esc exit"];
       if (el.closest(".set-form") || el.closest("#screen-onboarding") || el.id === "vetting-confirm-input") return ["Type value", "↑↓ fields", "Esc exit"];
       return ["Type filter", "↓ results", "Esc exit"];
     }
@@ -2246,6 +2262,214 @@
     const mo = new MutationObserver(() => updateFooterHints());
     $$(".modal-backdrop").forEach((m) => mo.observe(m, { attributes: true, attributeFilter: ["hidden"] }));
     updateFooterHints();
+  }
+
+  /* ---------- Select Folder picker for Settings 03 path fields (DBS-45) ---------- */
+  const folderPicker = { targetId: null, label: "", data: null, seq: 0, showHidden: false };
+
+  function folderModalOpen() {
+    const bd = $("#folder-backdrop");
+    return !!(bd && !bd.hidden);
+  }
+
+  function folderEntries() {
+    return $$(".folder-entry", $("#folder-list"));
+  }
+
+  function setFolderNotice(text, kind) {
+    const el = $("#folder-notice");
+    if (!el) return;
+    el.textContent = text || "";
+    el.hidden = !text;
+    el.className = "folder-notice mono" + (kind ? " " + kind : "");
+  }
+
+  function renderFolderPicker(data, focusName) {
+    folderPicker.data = data;
+    const cur = data.current_path || "/";
+    $("#folder-title").textContent = "Select Folder · " + folderPicker.label;
+
+    const roots = $("#folder-roots");
+    roots.innerHTML = (data.quick_roots || []).map((r) =>
+      '<button class="btn" type="button" data-folder-go="' + esc(r.path) + '"'
+      + (r.path === cur ? ' aria-current="true"' : "")
+      + ' title="' + esc(r.path) + '">' + esc(r.label) + "</button>").join("");
+
+    const up = $("#folder-up");
+    up.disabled = !data.parent_path;
+    up.dataset.folderGo = data.parent_path || "";
+
+    const crumbs = $("#folder-crumbs");
+    const parts = cur.split("/").filter(Boolean);
+    let acc = "";
+    let html = '<button type="button" data-folder-go="/"' + (parts.length ? "" : ' aria-current="location"') + ' aria-label="/">/</button>';
+    parts.forEach((seg, i) => {
+      acc += "/" + seg;
+      if (i > 0) html += '<span class="sep" aria-hidden="true">/</span>';
+      html += '<button type="button" data-folder-go="' + esc(acc) + '"'
+        + (i === parts.length - 1 ? ' aria-current="location"' : "")
+        + ' title="' + esc(acc) + '">' + esc(seg) + "</button>";
+    });
+    crumbs.innerHTML = html;
+
+    const notices = [];
+    if (data.warning) notices.push(data.warning);
+    if (data.fell_back && data.requested_path && data.requested_path !== cur) {
+      notices.push("“" + data.requested_path + "” doesn't exist yet · showing nearest folder " + cur);
+    }
+    setFolderNotice(notices.join(" · "), data.warning ? "err" : "");
+
+    const list = $("#folder-list");
+    const entries = data.entries || [];
+    if (!entries.length) {
+      list.innerHTML = '<div class="folder-empty">' + (data.warning ? "Can't list this folder." : "No subfolders here.") + "</div>";
+    } else {
+      list.innerHTML = entries.map((en) =>
+        '<button class="folder-entry' + (en.readable ? "" : " locked") + '" type="button" role="option" aria-selected="false"'
+        + ' data-folder-go="' + esc(en.path) + '" data-folder-name="' + esc(en.name) + '">'
+        + '<span class="ficon" aria-hidden="true">▸</span><span class="fname">' + esc(en.name) + "</span>"
+        + (en.readable ? "" : '<span class="flock">■ no access</span>')
+        + "</button>").join("");
+    }
+    const curEl = $("#folder-current");
+    curEl.textContent = "Selected: " + cur;
+    curEl.title = cur;
+
+    let target = null;
+    if (focusName) target = folderEntries().find((b) => b.dataset.folderName === focusName) || null;
+    if (!target) target = folderEntries()[0] || $("#folder-select");
+    if (target) target.focus({ preventScroll: true });
+    updateFooterHints();
+  }
+
+  async function loadFolder(path, focusName) {
+    const seq = ++folderPicker.seq;
+    let url = "/v1/fs/dirs?hidden=" + (folderPicker.showHidden ? "1" : "0");
+    if (path) url += "&path=" + encodeURIComponent(path);
+    try {
+      const data = await api(url);
+      if (seq !== folderPicker.seq || !folderModalOpen()) return;
+      renderFolderPicker(data, focusName);
+    } catch (err) {
+      if (seq !== folderPicker.seq) return;
+      setFolderNotice("Could not list folders: " + err.message, "err");
+    }
+  }
+
+  function openFolderPicker(btn) {
+    const input = document.getElementById(btn.dataset.browseFor);
+    if (!input) return;
+    folderPicker.targetId = input.id;
+    folderPicker.label = btn.dataset.browseLabel || "Folder";
+    folderPicker.showHidden = false;
+    const hid = $("#folder-show-hidden");
+    if (hid) hid.checked = false;
+    openBackdrop("folder-backdrop", btn, "#folder-list");
+    setFolderNotice("");
+    $("#folder-title").textContent = "Select Folder · " + folderPicker.label;
+    $("#folder-list").innerHTML = '<div class="folder-empty">Loading folders…</div>';
+    loadFolder(input.value.trim(), null);
+  }
+
+  function folderUp() {
+    const d = folderPicker.data;
+    if (!d || !d.parent_path) return;
+    const curName = (d.current_path || "").split("/").filter(Boolean).pop() || null;
+    loadFolder(d.parent_path, curName);
+  }
+
+  function selectFolderForTarget() {
+    const d = folderPicker.data;
+    const input = folderPicker.targetId ? document.getElementById(folderPicker.targetId) : null;
+    if (!d || !input) { closeAnyModal(); return; }
+    const changed = input.value !== d.current_path;
+    input.value = d.current_path;
+    if (changed) {
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+      input.dispatchEvent(new Event("change", { bubbles: true }));
+    }
+    closeAnyModal();
+    input.focus({ preventScroll: true });
+    try { input.setSelectionRange(input.value.length, input.value.length); } catch (_) { /* ignore */ }
+    updateFooterHints();
+  }
+
+  function folderStep(dir) {
+    const items = folderEntries();
+    if (!items.length) return;
+    const i = items.indexOf(document.activeElement);
+    let n;
+    if (i < 0) n = dir > 0 ? 0 : items.length - 1;
+    else n = Math.max(0, Math.min(items.length - 1, i + dir));
+    items[n].focus({ preventScroll: true });
+    items[n].scrollIntoView({ block: "nearest" });
+  }
+
+  /* Returns true when the key was handled by the folder picker. */
+  function folderModalKey(e) {
+    if (!folderModalOpen()) return false;
+    const active = document.activeElement;
+    const inCheck = active && active.id === "folder-show-hidden";
+    if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+      e.preventDefault();
+      folderStep(e.key === "ArrowDown" ? 1 : -1);
+      return true;
+    }
+    if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
+      const ring = [$("#folder-close"), ...$$("#folder-roots button"), $("#folder-up"), ...$$("#folder-crumbs button"), $("#folder-show-hidden"), $("#folder-select")]
+        .filter((el) => el && !el.disabled && visible(el));
+      const i = ring.indexOf(active);
+      if (i >= 0) {
+        e.preventDefault();
+        const n = Math.max(0, Math.min(ring.length - 1, i + (e.key === "ArrowRight" ? 1 : -1)));
+        ring[n].focus({ preventScroll: true });
+      } else if (e.key === "ArrowRight" && active && active.classList.contains("folder-entry")) {
+        e.preventDefault();
+        loadFolder(active.dataset.folderGo, null);
+      } else if (e.key === "ArrowLeft") {
+        e.preventDefault();
+        folderUp();
+      }
+      return true;
+    }
+    if (e.key === "Backspace" && !inCheck && !(active && /^(INPUT|TEXTAREA)$/.test(active.tagName) && active.type !== "checkbox")) {
+      e.preventDefault();
+      folderUp();
+      return true;
+    }
+    if (e.key === "Enter" && active && active.classList.contains("folder-entry")) {
+      e.preventDefault();
+      loadFolder(active.dataset.folderGo, null);
+      return true;
+    }
+    return false;
+  }
+
+  function updateStorageDirtyUi() {
+    const reset = $("#btn-reset-storage");
+    if (reset) reset.hidden = !settingsDirty.storage;
+  }
+
+  function bindFolderPicker() {
+    $$(".browse-btn[data-browse-for]").forEach((btn) => {
+      btn.addEventListener("click", () => openFolderPicker(btn));
+    });
+    const bd = $("#folder-backdrop");
+    if (!bd) return;
+    bd.addEventListener("click", (e) => {
+      const go = e.target.closest("[data-folder-go]");
+      if (go && !go.disabled && go.dataset.folderGo) { loadFolder(go.dataset.folderGo, null); }
+    });
+    bd.addEventListener("mousedown", (e) => { if (e.target === e.currentTarget) closeAnyModal(); });
+    $("#folder-close").addEventListener("click", closeAnyModal);
+    $("#folder-select").addEventListener("click", selectFolderForTarget);
+    $("#folder-show-hidden").addEventListener("change", (e) => {
+      folderPicker.showHidden = !!e.target.checked;
+      loadFolder(folderPicker.data ? folderPicker.data.current_path : null, null);
+    });
+    const reset = $("#btn-reset-storage");
+    if (reset) reset.addEventListener("click", () => { settingsDirty.storage = false; updateStorageDirtyUi(); });
+    updateStorageDirtyUi();
   }
 
   /* ---------- Event Wiring ---------- */
@@ -2751,6 +2975,7 @@
 
     $("#btn-open-wizard").addEventListener("click", () => go("onboarding"));
     bindSettingsForms();
+    bindFolderPicker();
     bindFooterHints();
 
     /* Setup Wizard controls */
@@ -2845,6 +3070,8 @@
       const isCheck = tag === "INPUT" && /^(checkbox|radio)$/.test(itype);
       const plainArrow = ["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"].includes(e.key) && !e.altKey && !e.ctrlKey && !e.metaKey;
 
+      if (folderModalOpen() && e.key !== "Escape" && e.key !== "Tab" && folderModalKey(e)) return;
+
       if (e.key === "Escape") {
         if (closeAnyModal()) { e.preventDefault(); return; }
         if (isSelect) selectMenuOpen = false;
@@ -2861,6 +3088,23 @@
       }
 
       if (anyModalOpen() && (isText || isSelect || isCheck)) return;
+
+      /* Settings 03 path inputs: → past the end of the text jumps to that field's Browse button;
+         ← at the start returns to the Settings 03 side tab. Otherwise ←/→ keep caret movement. */
+      if (isText && active.closest && active.closest(".path-row") && !anyModalOpen() && !e.shiftKey && plainArrow
+          && (e.key === "ArrowRight" || e.key === "ArrowLeft")) {
+        const atEnd = active.selectionStart === active.value.length && active.selectionEnd === active.value.length;
+        const atStart = active.selectionStart === 0 && active.selectionEnd === 0;
+        if (e.key === "ArrowRight" && atEnd) {
+          const b = active.closest(".path-row").querySelector(".browse-btn");
+          if (b) { e.preventDefault(); focusNav(b); return; }
+        }
+        if (e.key === "ArrowLeft" && atStart) {
+          const tab = $('.set-tab[aria-selected="true"]');
+          if (tab) { e.preventDefault(); focusNav(tab); return; }
+        }
+        return;
+      }
 
       /* Text / search / number inputs: Left/Right keep native caret movement; Up/Down step out. */
       if (isText) {

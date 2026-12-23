@@ -438,8 +438,9 @@
         </div>
 
         <div class="set-section" data-set="storage" hidden>
-          <header class="panel-head"><h2>03 Storage &amp; Paths</h2><span class="count" style="margin-left:auto">edit directly · Save applies</span></header>
+          <header class="panel-head appearance-head storage-head"><h2>03 Storage &amp; Paths</h2><div class="appearance-head-actions"><span class="set-status" id="status-storage" role="status" aria-live="polite"></span><button class="btn" type="button" id="btn-reset-storage" hidden>Reset</button><button class="btn primary" type="submit" form="form-storage" id="btn-save-storage">Save to Apply</button></div></header>
           <form class="set-body set-form" id="form-storage" novalidate>
+            <p class="set-note storage-note" id="storage-path-note">Paths must be absolute (start with <code>/</code> or <code>~/</code>). Folders are created by Omog when needed.</p>
             <div class="set-group">
               <h3>Storage layout</h3>
               <div class="set-grid">
@@ -457,13 +458,12 @@
             <div class="set-group">
               <h3>Folders</h3>
               <div class="set-grid">
-                <label class="set-field wide" for="set-staging"><span>Staging Directory <em class="restart-tag">restart</em></span><input id="set-staging" type="text" spellcheck="false" autocomplete="off"></label>
-                <label class="set-field wide" for="set-quarantine"><span>Quarantine Directory</span><input id="set-quarantine" type="text" spellcheck="false" autocomplete="off"></label>
-                <label class="set-field wide" for="set-state"><span>State / Database Directory <em class="restart-tag">restart</em></span><input id="set-state" type="text" spellcheck="false" autocomplete="off"></label>
-                <label class="set-field wide" for="set-weights"><span>Models / Weights Archive Directory</span><input id="set-weights" type="text" spellcheck="false" autocomplete="off"></label>
-                <label class="set-field wide" for="set-tools"><span>AI Tools Directory</span><input id="set-tools" type="text" spellcheck="false" autocomplete="off"></label>
+                <div class="set-field wide path-field"><label for="set-staging"><span>Staging Directory <em class="restart-tag">restart</em></span></label><div class="path-row"><input id="set-staging" type="text" spellcheck="false" autocomplete="off"><button class="btn browse-btn" type="button" data-browse-for="set-staging" data-browse-label="Staging Directory" aria-label="Browse for Staging Directory" title="Browse folders on the daemon host">Browse</button></div></div>
+                <div class="set-field wide path-field"><label for="set-quarantine"><span>Quarantine Directory</span></label><div class="path-row"><input id="set-quarantine" type="text" spellcheck="false" autocomplete="off"><button class="btn browse-btn" type="button" data-browse-for="set-quarantine" data-browse-label="Quarantine Directory" aria-label="Browse for Quarantine Directory" title="Browse folders on the daemon host">Browse</button></div></div>
+                <div class="set-field wide path-field"><label for="set-state"><span>State / Database Directory <em class="restart-tag">restart</em></span></label><div class="path-row"><input id="set-state" type="text" spellcheck="false" autocomplete="off"><button class="btn browse-btn" type="button" data-browse-for="set-state" data-browse-label="State / Database Directory" aria-label="Browse for State / Database Directory" title="Browse folders on the daemon host">Browse</button></div></div>
+                <div class="set-field wide path-field"><label for="set-weights"><span>Models / Weights Archive Directory</span></label><div class="path-row"><input id="set-weights" type="text" spellcheck="false" autocomplete="off"><button class="btn browse-btn" type="button" data-browse-for="set-weights" data-browse-label="Models / Weights Archive Directory" aria-label="Browse for Models / Weights Archive Directory" title="Browse folders on the daemon host">Browse</button></div></div>
+                <div class="set-field wide path-field"><label for="set-tools"><span>AI Tools Directory</span></label><div class="path-row"><input id="set-tools" type="text" spellcheck="false" autocomplete="off"><button class="btn browse-btn" type="button" data-browse-for="set-tools" data-browse-label="AI Tools Directory" aria-label="Browse for AI Tools Directory" title="Browse folders on the daemon host">Browse</button></div></div>
               </div>
-              <p class="set-note">Paths must be absolute (start with <code>/</code> or <code>~/</code>). Folders are created by Omog when needed.</p>
             </div>
             <div class="set-group">
               <h3>Quotas &amp; hardware budget</h3>
@@ -472,11 +472,6 @@
                 <label class="set-field" for="set-free-floor"><span>Archive Free Floor (GB)</span><input id="set-free-floor" type="number" min="0" step="10"></label>
                 <label class="set-field" for="set-vram"><span>Rig VRAM / Unified Memory (GB)</span><input id="set-vram" type="number" min="1" step="1"></label>
               </div>
-            </div>
-            <div class="set-actions">
-              <button class="btn primary" type="submit" id="btn-save-storage">Save Storage &amp; Paths</button>
-              <button class="btn" type="button" id="btn-reset-storage">Reset Changes</button>
-              <span class="set-status" id="status-storage" role="status" aria-live="polite"></span>
             </div>
           </form>
         </div>
@@ -807,6 +802,34 @@
     <div style="padding:14px 20px;overflow:auto" id="keybinds-modal-body"></div>
     <footer class="modal-foot">
       <span class="mono muted">Esc or ? closes</span>
+    </footer>
+  </div>
+</div>
+
+<!-- ============ Select Folder Modal (Settings 03 Browse) ============ -->
+<div class="modal-backdrop" id="folder-backdrop" hidden>
+  <div class="modal folder-modal" id="folder-modal" role="dialog" aria-modal="true" aria-labelledby="folder-title" tabindex="-1">
+    <header class="modal-head folder-head">
+      <div class="modal-title">
+        <div class="modal-kicker"><span class="pill plain">■ Folder Picker</span><span class="mono muted">folders on the daemon host · read-only</span></div>
+        <h2 id="folder-title">Select Folder</h2>
+      </div>
+      <button class="modal-x" id="folder-close" type="button" aria-label="Close Select Folder" title="Close (Esc)">×</button>
+    </header>
+    <div class="folder-tools">
+      <div class="folder-roots" id="folder-roots" role="group" aria-label="Quick roots"></div>
+      <button class="btn folder-up" id="folder-up" type="button" title="Up one folder (Backspace)" aria-label="Up one folder"><span aria-hidden="true">..</span> Up</button>
+      <nav class="folder-crumbs mono" id="folder-crumbs" aria-label="Current folder path"></nav>
+      <label class="check folder-hidden" for="folder-show-hidden"><input type="checkbox" id="folder-show-hidden"><span class="box"></span>Show hidden</label>
+    </div>
+    <div class="folder-notice mono" id="folder-notice" role="status" aria-live="polite" hidden></div>
+    <div class="folder-list" id="folder-list" role="listbox" aria-label="Subfolders"></div>
+    <footer class="modal-foot folder-foot">
+      <span class="mono muted">Esc closes</span>
+      <span class="mono folder-current" id="folder-current" title=""></span>
+      <div class="foot-acts">
+        <button class="btn primary" id="folder-select" type="button">Select Folder</button>
+      </div>
     </footer>
   </div>
 </div>

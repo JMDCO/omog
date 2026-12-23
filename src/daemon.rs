@@ -187,6 +187,7 @@ pub fn build_router(state: AppState) -> Router {
         .route("/v1/transfers/{id}/cancel", post(transfer_cancel_handler))
         .route("/v1/transfers/{id}", delete(transfer_delete_handler))
         .route("/v1/events", get(events_handler))
+        .route("/v1/fs/dirs", get(fs_dirs_handler))
         .route("/mcp", post(mcp_http_handler))
         .with_state(state)
 }
@@ -2018,6 +2019,154 @@ async fn news_pull_handler(State(st): State<AppState>, AxumPath(id): AxumPath<St
     }
 }
 
+
+// ---------------------------------------------------------------------------
+// Folder picker: GET /v1/fs/dirs (read-only directory listing for Settings 03 Browse)
+// ---------------------------------------------------------------------------
+
+#[derive(Debug, Deserialize)]
+struct FsDirsQuery {
+    #[serde(default)]
+    path: Option<String>,
+    /// "1" / "true" / "yes" includes dot-directories.
+    #[serde(default)]
+    hidden: Option<String>,
+}
+
+fn fs_home() -> Option<PathBuf> {
+    std::env::var_os("HOME")
+        .filter(|h| !h.is_empty())
+        .map(PathBuf::from)
+        .filter(|p| p.is_absolute() && p.is_dir())
+}
+
+fn fs_truthy(v: Option<&str>) -> bool {
+    matches!(v.map(|s| s.trim().to_ascii_lowercase()).as_deref(), Some("1" | "true" | "yes" | "on"))
+}
+
+/// Expand a leading "~" / "~/" to $HOME. Non-absolute paths are resolved under $HOME (or "/").
+fn fs_resolve_requested(raw: Option<&str>, home: Option<&std::path::Path>) -> PathBuf {
+    let base = home.map(|h| h.to_path_buf()).unwrap_or_else(|| PathBuf::from("/"));
+    let raw = raw.map(str::trim).unwrap_or("");
+    if raw.is_empty() {
+        return base;
+    }
+    if raw == "~" {
+        return base;
+    }
+    if let Some(rest) = raw.strip_prefix("~/") {
+        return base.join(rest);
+    }
+    let p = PathBuf::from(raw);
+    if p.is_absolute() { p } else { base.join(p) }
+}
+
+/// Walk up until an existing directory is found (always terminates at "/").
+fn fs_nearest_existing_dir(p: &std::path::Path) -> (PathBuf, bool) {
+    let mut cur = p.to_path_buf();
+    let mut fell_back = false;
+    loop {
+        if cur.is_dir() {
+            return (cur, fell_back);
+        }
+        fell_back = true;
+        match cur.parent() {
+            Some(parent) if parent != cur => cur = parent.to_path_buf(),
+            _ => return (PathBuf::from("/"), true),
+        }
+    }
+}
+
+fn fs_list_dirs(requested: PathBuf, show_hidden: bool, home: Option<PathBuf>) -> serde_json::Value {
+    let requested_display = requested.display().to_string();
+    let (dir, fell_back) = fs_nearest_existing_dir(&requested);
+    let current = std::fs::canonicalize(&dir).unwrap_or(dir);
+    let parent_path = current.parent().map(|p| p.display().to_string());
+
+    let mut quick_roots = vec![json!({ "label": "/", "path": "/" })];
+    if let Some(h) = home.as_ref() {
+        let hp = std::fs::canonicalize(h).unwrap_or_else(|_| h.clone());
+        quick_roots.push(json!({ "label": "~", "path": hp.display().to_string() }));
+    }
+    if std::path::Path::new("/mnt").is_dir() {
+        quick_roots.push(json!({ "label": "/mnt", "path": "/mnt" }));
+    }
+
+    let mut entries: Vec<serde_json::Value> = Vec::new();
+    let mut warning: Option<String> = None;
+    match std::fs::read_dir(&current) {
+        Ok(rd) => {
+            let mut found: Vec<(String, PathBuf, bool, bool)> = Vec::new();
+            for item in rd {
+                let Ok(item) = item else { continue };
+                let name = item.file_name().to_string_lossy().to_string();
+                let is_hidden = name.starts_with('.');
+                if is_hidden && !show_hidden {
+                    continue;
+                }
+                let path = item.path();
+                // Follow symlinks so linked folders (e.g. ~/Torrents -> /mnt/Vault/Torrents) are browsable.
+                let is_dir = std::fs::metadata(&path).map(|m| m.is_dir()).unwrap_or_else(|_| {
+                    item.file_type().map(|t| t.is_dir()).unwrap_or(false)
+                });
+                if !is_dir {
+                    continue;
+                }
+                let readable = match std::fs::read_dir(&path) {
+                    Ok(_) => true,
+                    Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied => false,
+                    Err(_) => false,
+                };
+                found.push((name, path, readable, is_hidden));
+            }
+            found.sort_by(|a, b| {
+                a.0.to_lowercase()
+                    .cmp(&b.0.to_lowercase())
+                    .then_with(|| a.0.cmp(&b.0))
+            });
+            for (name, path, readable, is_hidden) in found {
+                entries.push(json!({
+                    "name": name,
+                    "path": path.display().to_string(),
+                    "readable": readable,
+                    "hidden": is_hidden,
+                }));
+            }
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied => {
+            warning = Some(format!("Permission denied: cannot list {}", current.display()));
+        }
+        Err(e) => {
+            warning = Some(format!("Cannot list {}: {}", current.display(), e));
+        }
+    }
+
+    json!({
+        "current_path": current.display().to_string(),
+        "parent_path": parent_path,
+        "requested_path": requested_display,
+        "fell_back": fell_back,
+        "show_hidden": show_hidden,
+        "quick_roots": quick_roots,
+        "entries": entries,
+        "warning": warning,
+    })
+}
+
+async fn fs_dirs_handler(Query(q): Query<FsDirsQuery>) -> Response {
+    let home = fs_home();
+    let requested = fs_resolve_requested(q.path.as_deref(), home.as_deref());
+    let show_hidden = fs_truthy(q.hidden.as_deref());
+    match tokio::task::spawn_blocking(move || fs_list_dirs(requested, show_hidden, home)).await {
+        Ok(v) => {
+            let mut headers = HeaderMap::new();
+            headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+            (headers, Json(v)).into_response()
+        }
+        Err(e) => json_error(StatusCode::INTERNAL_SERVER_ERROR, format!("folder listing failed: {e}")),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -3559,5 +3708,147 @@ mod v2_phase2_tests {
         assert_eq!(code, StatusCode::OK, "stop failed: {stop_body}");
         assert!(!db.get_library_entry(&id).unwrap().seeding_active);
         assert!(gguf.exists(), "stop seeding must never delete local file");
+    }
+}
+
+#[cfg(test)]
+mod fs_dirs_tests {
+    use super::*;
+    use axum::body::Body;
+    use axum::http::Request;
+    use tower::ServiceExt;
+
+    fn app() -> Router {
+        let db = Database::open_in_memory().unwrap();
+        let (tx, _) = broadcast::channel(16);
+        build_router(AppState::new(OmogConfig::default(), db, tx))
+    }
+
+    async fn get_json(app: &Router, uri: &str) -> (StatusCode, serde_json::Value) {
+        let req = Request::builder().method("GET").uri(uri).body(Body::empty()).unwrap();
+        let resp = app.clone().oneshot(req).await.unwrap();
+        let status = resp.status();
+        let bytes = axum::body::to_bytes(resp.into_body(), 1 << 22).await.unwrap();
+        (status, serde_json::from_slice(&bytes).unwrap_or(serde_json::Value::Null))
+    }
+
+    fn names(v: &serde_json::Value) -> Vec<String> {
+        v["entries"].as_array().unwrap().iter().map(|e| e["name"].as_str().unwrap().to_string()).collect()
+    }
+
+    fn enc(p: &std::path::Path) -> String {
+        p.display().to_string().replace(' ', "%20")
+    }
+
+    #[tokio::test]
+    async fn fs_dirs_lists_only_subdirectories_sorted_and_hides_dotdirs_by_default() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        for d in ["models/gguf", "models/safetensors", "tools", ".hidden-cache"] {
+            std::fs::create_dir_all(root.join(d)).unwrap();
+        }
+        std::fs::write(root.join("readme.txt"), "not a directory").unwrap();
+        let app = app();
+
+        let (code, body) = get_json(&app, &format!("/v1/fs/dirs?path={}", enc(root))).await;
+        assert_eq!(code, StatusCode::OK);
+        let canon = std::fs::canonicalize(root).unwrap();
+        assert_eq!(body["current_path"].as_str().unwrap(), canon.display().to_string());
+        assert_eq!(body["fell_back"], false);
+        assert_eq!(names(&body), vec!["models", "tools"]);
+        assert!(body["entries"][0]["readable"].as_bool().unwrap());
+        assert_eq!(body["parent_path"].as_str().unwrap(), canon.parent().unwrap().display().to_string());
+        assert!(body["warning"].is_null());
+
+        let (_, nested) = get_json(&app, &format!("/v1/fs/dirs?path={}", enc(&root.join("models")))).await;
+        assert_eq!(names(&nested), vec!["gguf", "safetensors"]);
+
+        let (_, with_hidden) = get_json(&app, &format!("/v1/fs/dirs?hidden=1&path={}", enc(root))).await;
+        assert_eq!(names(&with_hidden), vec![".hidden-cache", "models", "tools"]);
+    }
+
+    #[tokio::test]
+    async fn fs_dirs_falls_back_to_nearest_existing_parent_for_missing_paths_and_files() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        std::fs::create_dir_all(root.join("models/gguf")).unwrap();
+        std::fs::write(root.join("models/file.bin"), "x").unwrap();
+        let app = app();
+
+        let missing = root.join("models/not-yet/created/deeper");
+        let (code, body) = get_json(&app, &format!("/v1/fs/dirs?path={}", enc(&missing))).await;
+        assert_eq!(code, StatusCode::OK);
+        assert_eq!(body["fell_back"], true);
+        assert_eq!(body["requested_path"].as_str().unwrap(), missing.display().to_string());
+        let models = std::fs::canonicalize(root.join("models")).unwrap();
+        assert_eq!(body["current_path"].as_str().unwrap(), models.display().to_string());
+        assert_eq!(names(&body), vec!["gguf"]);
+
+        let file = root.join("models/file.bin");
+        let (code, body) = get_json(&app, &format!("/v1/fs/dirs?path={}", enc(&file))).await;
+        assert_eq!(code, StatusCode::OK);
+        assert_eq!(body["fell_back"], true);
+        assert_eq!(body["current_path"].as_str().unwrap(), models.display().to_string());
+    }
+
+    #[tokio::test]
+    async fn fs_dirs_root_has_no_parent_and_quick_roots_include_slash_home_and_mnt() {
+        let app = app();
+        let (code, body) = get_json(&app, "/v1/fs/dirs?path=/").await;
+        assert_eq!(code, StatusCode::OK);
+        assert_eq!(body["current_path"], "/");
+        assert!(body["parent_path"].is_null());
+        assert_eq!(body["fell_back"], false);
+        assert!(names(&body).iter().any(|n| !n.is_empty()));
+
+        let roots = body["quick_roots"].as_array().unwrap();
+        let labels: Vec<&str> = roots.iter().map(|r| r["label"].as_str().unwrap()).collect();
+        assert_eq!(labels[0], "/");
+        assert!(labels.contains(&"~"), "home quick root missing: {labels:?}");
+        if std::path::Path::new("/mnt").is_dir() {
+            assert!(labels.contains(&"/mnt"));
+        }
+        for r in roots {
+            assert!(std::path::Path::new(r["path"].as_str().unwrap()).is_dir());
+        }
+
+        // Default (no path) opens at $HOME.
+        let (code, def) = get_json(&app, "/v1/fs/dirs").await;
+        assert_eq!(code, StatusCode::OK);
+        if let Some(h) = fs_home() {
+            let hc = std::fs::canonicalize(&h).unwrap();
+            assert_eq!(def["current_path"].as_str().unwrap(), hc.display().to_string());
+            let (_, tilde) = get_json(&app, "/v1/fs/dirs?path=~").await;
+            assert_eq!(tilde["current_path"], def["current_path"]);
+        }
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn fs_dirs_reports_permission_denied_without_500() {
+        use std::os::unix::fs::PermissionsExt;
+        // Root bypasses permission bits, so skip there.
+        if unsafe { libc_geteuid() } == 0 {
+            return;
+        }
+        let tmp = tempfile::tempdir().unwrap();
+        let locked = tmp.path().join("locked");
+        std::fs::create_dir_all(locked.join("inner")).unwrap();
+        std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o000)).unwrap();
+        let app = app();
+
+        let (code, body) = get_json(&app, &format!("/v1/fs/dirs?path={}", enc(&locked))).await;
+        std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o755)).unwrap();
+        assert_eq!(code, StatusCode::OK);
+        assert!(body["warning"].as_str().unwrap_or("").contains("Permission denied"), "{body}");
+        assert!(body["entries"].as_array().unwrap().is_empty());
+    }
+
+    #[cfg(unix)]
+    unsafe fn libc_geteuid() -> u32 {
+        unsafe extern "C" {
+            fn geteuid() -> u32;
+        }
+        unsafe { geteuid() }
     }
 }
