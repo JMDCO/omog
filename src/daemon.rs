@@ -1147,6 +1147,7 @@ pub async fn serve_daemon(
     use_mock_engine: bool,
 ) -> Result<()> {
     cfg.validate()?;
+    ensure_daemon_dirs(&cfg)?;
     // Keep DB seed_rules strictly aligned with config.toml (Give-Back stays OFF unless explicitly enabled).
     let gb_rule = SeedRule {
         id: "give-back-endangered".into(),
@@ -1187,7 +1188,7 @@ pub async fn serve_daemon(
     }
 
     let watcher_state = state.clone();
-    tokio::spawn(async move {
+    let watcher_task = tokio::spawn(async move {
         let mut interval = tokio::time::interval(std::time::Duration::from_secs(2));
         loop {
             interval.tick().await;
@@ -1197,6 +1198,9 @@ pub async fn serve_daemon(
 
     let router = build_router(state);
 
+    // Install signal handlers before announcing readiness so an early SIGTERM is handled gracefully.
+    let shutdown = ShutdownSignals::install();
+
     let mut handles = Vec::new();
     for raw in bind_addrs {
         let addr: SocketAddr = raw
@@ -1204,16 +1208,117 @@ pub async fn serve_daemon(
             .map_err(|e| OmogError::InvalidConfig(format!("invalid bind addr '{raw}': {e}")))?;
         let listener = bind_listener_freebind(addr)?;
         let app = router.clone();
+        let mut stop = shutdown.subscribe();
         tracing::info!("Omog daemon listening on http://{addr}");
         handles.push(tokio::spawn(async move {
-            let _ = axum::serve(listener, app).await;
+            let _ = axum::serve(listener, app)
+                .with_graceful_shutdown(async move {
+                    let _ = stop.changed().await;
+                })
+                .await;
         }));
     }
+
+    let signal = shutdown.wait().await;
+    tracing::info!("Omog daemon received {signal}; shutting down");
+    shutdown.trigger();
     for h in handles {
         let _ = h.await;
     }
+    watcher_task.abort();
+    tracing::info!("Omog daemon stopped");
     Ok(())
 }
+
+/// Creates the daemon's working directories on cold start so a brand-new user who skips
+/// `omog setup` still gets a green `omog doctor`. Existing directories are left as-is.
+pub fn ensure_daemon_dirs(cfg: &crate::config::OmogConfig) -> Result<()> {
+    let mut dirs = vec![
+        cfg.state_dir.clone(),
+        cfg.staging_dir.clone(),
+        cfg.quarantine_dir.clone(),
+    ];
+    if cfg.archive_enabled {
+        dirs.push(cfg.weights_library_dir.clone());
+        // Separate tools folder, or the shared <weights>/AI-Tools folder doctor checks.
+        dirs.push(cfg.effective_tools_dir());
+    }
+    for dir in dirs {
+        if dir.as_os_str().is_empty() {
+            continue;
+        }
+        std::fs::create_dir_all(&dir).map_err(|e| {
+            OmogError::Io(std::io::Error::new(
+                e.kind(),
+                format!("cannot create directory {}: {e}", dir.display()),
+            ))
+        })?;
+    }
+    Ok(())
+}
+
+
+/// Ctrl+C (SIGINT) and SIGTERM handling for `omog daemon`.
+/// Handlers are installed up front; a background task records the first signal received.
+struct ShutdownSignals {
+    tx: tokio::sync::watch::Sender<bool>,
+    name_rx: tokio::sync::watch::Receiver<&'static str>,
+}
+
+impl ShutdownSignals {
+    fn install() -> Self {
+        let (tx, _) = tokio::sync::watch::channel(false);
+        let (name_tx, name_rx) = tokio::sync::watch::channel("");
+        #[cfg(unix)]
+        {
+            use tokio::signal::unix::{SignalKind, signal};
+            let mut sigint = signal(SignalKind::interrupt()).ok();
+            let mut sigterm = signal(SignalKind::terminate()).ok();
+            tokio::spawn(async move {
+                async fn recv(sig: &mut Option<tokio::signal::unix::Signal>) {
+                    match sig {
+                        Some(s) => {
+                            let _ = s.recv().await;
+                        }
+                        None => std::future::pending::<()>().await,
+                    }
+                }
+                let name = tokio::select! {
+                    _ = recv(&mut sigint) => "SIGINT",
+                    _ = recv(&mut sigterm) => "SIGTERM",
+                };
+                let _ = name_tx.send(name);
+            });
+        }
+        #[cfg(not(unix))]
+        {
+            tokio::spawn(async move {
+                let _ = tokio::signal::ctrl_c().await;
+                let _ = name_tx.send("Ctrl+C");
+            });
+        }
+        Self { tx, name_rx }
+    }
+
+    fn subscribe(&self) -> tokio::sync::watch::Receiver<bool> {
+        self.tx.subscribe()
+    }
+
+    fn trigger(&self) {
+        let _ = self.tx.send(true);
+    }
+
+    async fn wait(&self) -> &'static str {
+        let mut rx = self.name_rx.clone();
+        while rx.borrow_and_update().is_empty() {
+            if rx.changed().await.is_err() {
+                return "shutdown request";
+            }
+        }
+        *rx.borrow()
+    }
+}
+
 
 // ---------------------------------------------------------------------------
 // Omog v2 Phase 1 endpoints: themes, settings, news, library seeding

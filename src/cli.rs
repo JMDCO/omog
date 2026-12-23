@@ -158,6 +158,240 @@ pub enum QuarantineAction {
     Delete { transfer_id: String },
 }
 
+
+fn wants_json(cli: &Cli) -> bool {
+    cli.json || cli.ndjson
+}
+
+fn flush_stdout() {
+    use std::io::Write;
+    let _ = std::io::stdout().flush();
+}
+
+fn use_color() -> bool {
+    use std::io::IsTerminal;
+    std::io::stdout().is_terminal()
+        && std::env::var_os("NO_COLOR").is_none_or(|v| v.is_empty())
+        && std::env::var("TERM").map(|t| t != "dumb").unwrap_or(true)
+}
+
+fn paint(text: &str, code: &str, color: bool) -> String {
+    if color {
+        format!("\x1b[{code}m{text}\x1b[0m")
+    } else {
+        text.to_string()
+    }
+}
+
+/// Human-readable `omog doctor` report (default output; `--json` prints the structured report).
+pub fn format_doctor_human(rep: &crate::doctor::DoctorReport, color: bool) -> String {
+    let mut out = String::new();
+    out.push_str(&paint("Omog doctor", "1", color));
+    out.push('\n');
+    let width = rep.checks.iter().map(|c| c.name.len()).max().unwrap_or(0);
+    for c in &rep.checks {
+        let tag = if c.ok {
+            paint("[PASS]", "1;32", color)
+        } else {
+            paint("[FAIL]", "1;31", color)
+        };
+        let detail = if c.ok {
+            c.detail.clone()
+        } else {
+            format!("{}  (missing or invalid)", c.detail)
+        };
+        out.push_str(&format!("  {tag}  {:<width$}  {detail}\n", c.name));
+    }
+    out.push('\n');
+    out.push_str(&format!(
+        "  Storage layout: {}   Vetting: {}   Give-Back: {}\n",
+        rep.storage_layout,
+        if rep.vetting_enabled { "ON" } else { "OFF" },
+        if rep.give_back_enabled { "ON" } else { "OFF" },
+    ));
+    let failed = rep.checks.iter().filter(|c| !c.ok).count();
+    if rep.ok {
+        out.push_str(&format!(
+            "\n  {}  All {} checks passed.\n",
+            paint("RESULT: OK", "1;32", color),
+            rep.checks.len()
+        ));
+    } else {
+        out.push_str(&format!(
+            "\n  {}  {failed} of {} checks failed.\n",
+            paint("RESULT: NOT OK", "1;31", color),
+            rep.checks.len()
+        ));
+        if rep.checks.iter().any(|c| !c.ok && c.name.ends_with("_dir")) {
+            out.push_str(
+                "  Hint: run `omog setup` to create these folders, or start `omog daemon`\n        (it creates its folders automatically on first start).\n",
+            );
+        }
+    }
+    out
+}
+
+/// Read-only `omog status`: never creates the state directory or `omog.db`.
+async fn run_status(cli: &Cli, cfg: &OmogConfig, bar: bool) -> Result<()> {
+    let db_path = cfg.db_path();
+    let initialized = db_path.is_file();
+    // Missing DB (fresh machine): read from an empty in-memory database instead of creating one.
+    let db = if initialized {
+        Database::open(&db_path)?
+    } else {
+        Database::open_in_memory()?
+    };
+    let val = compute_bar_status(cfg, &db);
+    if bar {
+        // Waybar / Omarchy shell bar: compact single-line JSON, unchanged.
+        println!("{}", serde_json::to_string(&val)?);
+    } else if wants_json(cli) {
+        emit(cli, &val)?;
+    } else {
+        let daemon = probe_daemon(cfg).await;
+        print!(
+            "{}",
+            format_status_human(cfg, &db, &val, initialized, daemon.as_ref(), use_color())
+        );
+    }
+    flush_stdout();
+    Ok(())
+}
+
+/// `Some(version)` when an Omog daemon answers `/v1/health` on a configured bind address.
+async fn probe_daemon(cfg: &OmogConfig) -> Option<Option<String>> {
+    let client = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_millis(800))
+        .no_proxy()
+        .build()
+        .ok()?;
+    for raw in &cfg.bind_addrs {
+        let Ok(addr) = raw.parse::<SocketAddr>() else {
+            continue;
+        };
+        let host = match addr.ip() {
+            std::net::IpAddr::V4(ip) if ip.is_unspecified() => "127.0.0.1".to_string(),
+            std::net::IpAddr::V6(ip) if ip.is_unspecified() => "[::1]".to_string(),
+            std::net::IpAddr::V6(ip) => format!("[{ip}]"),
+            ip => ip.to_string(),
+        };
+        let url = format!("http://{host}:{}/v1/health", addr.port());
+        if let Ok(resp) = client.get(&url).send().await
+            && resp.status().is_success()
+            && let Ok(body) = resp.json::<serde_json::Value>().await
+            && body.get("ok").and_then(|v| v.as_bool()) == Some(true)
+        {
+            return Some(
+                body.get("version")
+                    .and_then(|v| v.as_str())
+                    .map(str::to_string),
+            );
+        }
+    }
+    None
+}
+
+/// Human-readable `omog status` summary.
+pub fn format_status_human(
+    cfg: &OmogConfig,
+    db: &Database,
+    bar: &serde_json::Value,
+    initialized: bool,
+    daemon: Option<&Option<String>>,
+    color: bool,
+) -> String {
+    let transfers = db.list_transfers().unwrap_or_default();
+    let queue = db.list_queue().unwrap_or_default();
+    let library = db
+        .list_library_filtered(Some("all"), Some("all"))
+        .unwrap_or_default();
+    let count = |stage: &str| transfers.iter().filter(|t| t.stage == stage).count();
+    let pending = queue.iter().filter(|q| q.status == "pending").count();
+    let lib_count = |kind: &str| library.iter().filter(|l| l.item_type == kind).count();
+
+    let label = |l: &str| format!("  {:<12}", l);
+    let mut out = String::new();
+    out.push_str(&paint("Omog status", "1", color));
+    out.push('\n');
+
+    let daemon_line = match daemon {
+        Some(Some(v)) => format!(
+            "{}  v{v} on {}",
+            paint("running", "1;32", color),
+            cfg.bind_addrs.join(", ")
+        ),
+        Some(None) => format!(
+            "{}  on {}",
+            paint("running", "1;32", color),
+            cfg.bind_addrs.join(", ")
+        ),
+        None => format!(
+            "{}  (nothing answering on {})",
+            paint("not running", "1;33", color),
+            cfg.bind_addrs.join(", ")
+        ),
+    };
+    out.push_str(&format!("{}{daemon_line}\n", label("Daemon")));
+
+    let db_line = if initialized {
+        cfg.db_path().display().to_string()
+    } else {
+        format!(
+            "{}  ({} does not exist yet; run `omog daemon` or `omog setup`)",
+            paint("not initialized", "1;33", color),
+            cfg.db_path().display()
+        )
+    };
+    out.push_str(&format!("{}{db_line}\n", label("Database")));
+
+    let summary = bar.get("text").and_then(|v| v.as_str()).unwrap_or("[omog]");
+    out.push_str(&format!("{}{summary}\n", label("Summary")));
+
+    out.push_str(&format!(
+        "{}{} total  |  {} downloading  |  {} seeding  |  {} quarantined  |  {} complete\n",
+        label("Transfers"),
+        transfers.len(),
+        count("downloading"),
+        count("seeding"),
+        count("quarantined"),
+        count("complete"),
+    ));
+    out.push_str(&format!(
+        "{}{pending} pending agent request(s)\n",
+        label("Queue"),
+    ));
+    out.push_str(&format!(
+        "{}{} items  |  {} models  |  {} datasets  |  {} tools\n",
+        label("Library"),
+        library.len(),
+        lib_count("model"),
+        lib_count("dataset"),
+        lib_count("tool"),
+    ));
+    out.push_str(&format!(
+        "{}Vetting {}   Give-Back {}\n",
+        label("Settings"),
+        if cfg.vetting_enabled { "ON" } else { "OFF" },
+        if cfg.give_back_enabled {
+            "ON"
+        } else {
+            "OFF (opt-in)"
+        },
+    ));
+    out.push_str(&format!("{}{}\n", label("Staging"), cfg.staging_dir.display()));
+    out.push_str(&format!(
+        "{}{}\n",
+        label("Archive"),
+        if cfg.archive_enabled {
+            cfg.weights_library_dir.display().to_string()
+        } else {
+            "disabled (staging only)".to_string()
+        }
+    ));
+    out
+}
+
+
 fn emit<T: Serialize>(cli: &Cli, val: &T) -> Result<()> {
     if cli.ndjson {
         println!("{}", serde_json::to_string(val)?);
@@ -178,13 +412,25 @@ fn emit_list<T: Serialize>(cli: &Cli, items: &[T]) -> Result<()> {
     Ok(())
 }
 
-pub async fn run_cli(cli: Cli) -> Result<()> {
+/// Runs the CLI and returns the process exit code (normally 0; doctor returns 1 when unhealthy).
+pub async fn run_cli(cli: Cli) -> Result<i32> {
     let mut cfg = OmogConfig::load(cli.config.as_deref())?;
 
     if let Commands::Doctor = cli.command {
         let rep = run_doctor(&cfg);
-        emit(&cli, &rep)?;
-        return Ok(());
+        if wants_json(&cli) {
+            emit(&cli, &rep)?;
+        } else {
+            print!("{}", format_doctor_human(&rep, use_color()));
+        }
+        flush_stdout();
+        // Exit 1 when any check fails so scripts can rely on the exit code alone.
+        // The report itself already explains what failed, so no extra "error:" line is printed.
+        return Ok(if rep.ok {
+            crate::error::exit_code::OK
+        } else {
+            crate::error::exit_code::GENERAL
+        });
     }
     if let Commands::Verify {
         ref path,
@@ -196,7 +442,13 @@ pub async fn run_cli(cli: Cli) -> Result<()> {
         if !rep.passed {
             return Err(OmogError::VerifyFailed(rep.errors.join("; ")));
         }
-        return Ok(());
+        return Ok(crate::error::exit_code::OK);
+    }
+
+    if let Commands::Status { bar } = cli.command {
+        return run_status(&cli, &cfg, bar)
+            .await
+            .map(|()| crate::error::exit_code::OK);
     }
 
     let db = Database::open(&cfg.db_path())?;
@@ -226,14 +478,7 @@ pub async fn run_cli(cli: Cli) -> Result<()> {
             let summaries = sync_live_adapters(&db, adapter.as_deref()).await?;
             emit(&cli, &json!({ "summaries": summaries }))?;
         }
-        Commands::Status { bar } => {
-            let val = compute_bar_status(&cfg, &db);
-            if bar {
-                println!("{}", serde_json::to_string(&val)?);
-            } else {
-                emit(&cli, &val)?;
-            }
-        }
+
         Commands::Setup {
             non_interactive,
             ref layout,
@@ -361,8 +606,8 @@ pub async fn run_cli(cli: Cli) -> Result<()> {
                 serve_stdio(cfg, db).await?;
             }
         }
-        Commands::Doctor | Commands::Verify { .. } => unreachable!(),
+        Commands::Doctor | Commands::Verify { .. } | Commands::Status { .. } => unreachable!(),
     }
 
-    Ok(())
+    Ok(crate::error::exit_code::OK)
 }
