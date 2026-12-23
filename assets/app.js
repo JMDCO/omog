@@ -2375,6 +2375,41 @@
     landNav(target);
   }
 
+  function focusThemeOption(el) {
+    if (!el) return false;
+    el.focus({ preventScroll: true });
+    el.scrollIntoView({ block: "nearest" });
+    if (el.dataset.themePick) previewTheme(el.dataset.themePick);
+    updateFooterHints();
+    return true;
+  }
+
+  /* Inside Built-in Fallbacks: →/↓ step to the next fallback, ← steps back; ← on the first
+     fallback (Dark) exits to the 01 side tab; ↑ from any fallback returns to the roving
+     discovered theme item. */
+  function fallbackNav(key, cur) {
+    const fbs = $$(".fallbacks .theme-opt");
+    const i = fbs.indexOf(cur);
+    if (i < 0) return false;
+    if (key === "ArrowRight" || key === "ArrowDown") {
+      if (i < fbs.length - 1) focusThemeOption(fbs[i + 1]);
+      return true;
+    }
+    if (key === "ArrowLeft") {
+      if (i > 0) { focusThemeOption(fbs[i - 1]); return true; }
+      const tab = $('.set-tab[aria-selected="true"]');
+      if (tab) focusNav(tab);
+      return true;
+    }
+    if (key === "ArrowUp") {
+      const list = themeListItems();
+      const back = list.find((el) => el.getAttribute("tabindex") === "0") || list[list.length - 1] || $(".theme-opt.follow");
+      if (back) focusThemeOption(back);
+      return true;
+    }
+    return false;
+  }
+
   function spatialNav(e) {
     const key = e.key;
     const items = navItems();
@@ -2398,6 +2433,10 @@
       return;
     }
     if (cur.classList.contains("ncard") && newsGridNav(e, cur, items)) return;
+    /* Settings 01 Built-in Fallbacks: explicit, layout-independent navigation so →/Tab/↓ entry
+       from the discovered theme list all behave identically (clipped list items scrolled out of
+       #theme-scroll must never steal ←/→/↑ from the fallbacks). */
+    if (cur.closest(".fallbacks") && fallbackNav(key, cur)) return;
     /* Settings: ArrowDown from anywhere in the top bar lands on the active left-stack section
        (01–07), falling back to 01, instead of jumping into the right-hand content pane. */
     if (key === "ArrowDown" && state.tab === "settings" && cur.closest(".tabbar")) {
