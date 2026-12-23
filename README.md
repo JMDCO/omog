@@ -72,3 +72,7 @@ Run `omog --help` for the full list.
 ## License
 
 Omog is source-available under [`MITNC-1.0` (MIT + NO CLAUDE)](LICENSE): MIT-style permissions for everyone except Anthropic, PBC and its affiliates. Third-party dependencies and catalog entries keep their own upstream licenses.
+
+## Contributing
+
+Contributions are welcome. See [CONTRIBUTING.md](CONTRIBUTING.md) for setup, checks, and project conventions, and read the [Contributor License Agreement (CLA.md)](CLA.md) before opening a pull request. Contributors keep the copyright to their work and agree to the CLA by checking the box in the [pull request template](.github/PULL_REQUEST_TEMPLATE.md).
