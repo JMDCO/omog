@@ -45,6 +45,22 @@ cargo test
 cargo build --release
 ```
 
+## Release builds and local paths
+
+A normal `cargo build --release` embeds the builder's absolute source paths (for example the crate registry under the home directory) in the binary, which reveals the local username and folder layout. To build a release binary without those paths, run:
+
+```bash
+scripts/build-release.sh
+```
+
+The script passes `--remap-path-prefix` to rustc so the checkout path becomes `/build`, the Cargo home becomes `/cargo`, and the home directory becomes `/home/builder`. It contains no machine-specific paths, and any `RUSTFLAGS` you already set are kept. To check the result:
+
+```bash
+strings target/release/omog | grep -c "$HOME"   # should print 0
+```
+
+Cargo's `profile.release.trim-paths` option would do the same from `Cargo.toml`, but it is not stable yet in the installed Cargo, so the script is used instead.
+
 ## Project conventions
 
 - **Plain semantic HTML and custom CSS. No Tailwind CSS.** Use the existing design tokens in `assets/tokens.css` and styles in `assets/app.css`.
