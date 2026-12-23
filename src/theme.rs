@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use tokio::sync::broadcast;
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct ThemePalette {
     pub name: String,
     pub mode: String, // "dark" | "light" | "high-contrast"
@@ -194,6 +194,35 @@ impl ThemePalette {
         }
     }
 
+    /// Terminal ANSI fallback palette used by the TUI on non-Omarchy systems when
+    /// "Follow Omarchy Theme" is selected and no colors.toml is present.
+    pub fn terminal_ansi() -> Self {
+        Self {
+            name: "terminal-ansi".into(),
+            mode: "dark".into(),
+            background: "ansi:reset".into(),
+            dark_background: "ansi:reset".into(),
+            darker_background: "ansi:reset".into(),
+            lighter_background: "ansi:dark_gray".into(),
+            foreground: "ansi:reset".into(),
+            dark_foreground: "ansi:dark_gray".into(),
+            light_foreground: "ansi:gray".into(),
+            bright_foreground: "ansi:white".into(),
+            accent: "ansi:blue".into(),
+            selection: "ansi:dark_gray".into(),
+            muted: "ansi:dark_gray".into(),
+            red: "ansi:red".into(),
+            yellow: "ansi:yellow".into(),
+            orange: "ansi:yellow".into(),
+            green: "ansi:green".into(),
+            cyan: "ansi:cyan".into(),
+            blue: "ansi:blue".into(),
+            magenta: "ansi:magenta".into(),
+            brown: "ansi:yellow".into(),
+            source: "terminal:ansi".into(),
+        }
+    }
+
     /// Parses Omarchy `quattro` named keys directly from `colors.toml`.
     pub fn from_omarchy_toml(toml_str: &str, theme_name: Option<String>, source: String) -> Self {
         let mut p = Self::tokyo_night();
@@ -355,7 +384,23 @@ impl ThemePalette {
     }
 
     pub fn color_rgb(hex_str: &str) -> Color {
-        let s = hex_str.trim().trim_start_matches('#');
+        let raw = hex_str.trim();
+        if let Some(ansi) = raw.strip_prefix("ansi:") {
+            return match ansi {
+                "black" => Color::Black,
+                "red" => Color::Red,
+                "green" => Color::Green,
+                "yellow" => Color::Yellow,
+                "blue" => Color::Blue,
+                "magenta" => Color::Magenta,
+                "cyan" => Color::Cyan,
+                "gray" => Color::Gray,
+                "dark_gray" => Color::DarkGray,
+                "white" => Color::White,
+                _ => Color::Reset,
+            };
+        }
+        let s = raw.trim_start_matches('#');
         if s.len() == 6
             && let (Ok(r), Ok(g), Ok(b)) = (
                 u8::from_str_radix(&s[0..2], 16),
@@ -469,6 +514,9 @@ pub struct ThemeEntry {
     /// For the pinned "auto" entry: the active Omarchy theme name it currently follows.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub follows: Option<String>,
+    /// Full palette tokens so the Web UI Settings 01 Live Preview Panel can render any
+    /// discovered Omarchy/user theme accurately without mutating :root.
+    pub palette: ThemePalette,
 }
 
 #[derive(Debug, Clone)]
@@ -570,6 +618,26 @@ pub fn load_active_omarchy(dirs: &ThemeDirs) -> Option<(String, ThemePalette)> {
 }
 
 /// True when an active Omarchy theme is readable.
+/// Resolves the TUI's active palette according to Settings 01 -> TUI THEME:
+/// - theme_follow_omarchy == true: Follow Omarchy Theme (live colors.toml, or terminal ANSI fallback on non-Omarchy hosts).
+/// - theme_follow_omarchy == false: Follow Selected Omog Theme (mirrors cfg.web_theme).
+pub fn resolve_tui_palette(cfg: &crate::config::OmogConfig) -> ThemePalette {
+    let dirs = ThemeDirs::for_config(cfg);
+    if cfg.theme_follow_omarchy {
+        if omarchy_active_present(&dirs) {
+            ThemePalette::load_for_mode("omarchy", &cfg.omarchy_theme_dir)
+        } else if !cfg.default_theme_mode.eq_ignore_ascii_case("omarchy")
+            && !cfg.default_theme_mode.trim().is_empty()
+        {
+            ThemePalette::load_for_mode(&cfg.default_theme_mode, &cfg.omarchy_theme_dir)
+        } else {
+            ThemePalette::terminal_ansi()
+        }
+    } else {
+        resolve_theme(&cfg.web_theme, &dirs).palette
+    }
+}
+
 pub fn omarchy_active_present(dirs: &ThemeDirs) -> bool {
     dirs.active_omarchy.join("theme/colors.toml").is_file()
 }
@@ -590,6 +658,7 @@ fn discover(dirs: &ThemeDirs) -> Vec<Discovered> {
             swatch: swatch_of(&palette),
             path: path.map(|p| p.to_string_lossy().to_string()),
             follows,
+            palette: palette.clone(),
         };
         out.push(Discovered { entry, palette });
     };
@@ -870,5 +939,26 @@ magenta = "#bb9af7"
         assert_eq!(r.source, "builtin");
         // Unknown selection also falls back safely.
         assert!(resolve_theme("does-not-exist", &dirs).fallback);
+    }
+
+    #[test]
+    fn resolve_tui_palette_respects_follow_omarchy_vs_selected_omog_theme() {
+        let mut cfg = crate::config::OmogConfig::default();
+        cfg.omarchy_theme_dir = PathBuf::from("/nonexistent-omog-test-dir-for-ansi");
+        cfg.default_theme_mode = "omarchy".into();
+        cfg.theme_follow_omarchy = true;
+        cfg.web_theme = "light".into();
+
+        // Non-Omarchy host with Follow Omarchy Theme falls back to terminal ANSI palette.
+        let p_ansi = resolve_tui_palette(&cfg);
+        assert_eq!(p_ansi.name, "terminal-ansi");
+        assert_eq!(ThemePalette::color_rgb(&p_ansi.accent), Color::Blue);
+        assert_eq!(ThemePalette::color_rgb(&p_ansi.background), Color::Reset);
+
+        // Switching to Follow Selected Omog Theme mirrors cfg.web_theme ("light").
+        cfg.theme_follow_omarchy = false;
+        let p_omog = resolve_tui_palette(&cfg);
+        assert_eq!(p_omog.name, "light");
+        assert_eq!(p_omog.mode, "light");
     }
 }

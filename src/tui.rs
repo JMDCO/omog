@@ -378,7 +378,7 @@ pub struct TuiState {
 
 impl TuiState {
     pub fn load(cfg: &OmogConfig, db: &Database) -> Result<Self> {
-        let palette = ThemePalette::load_for_mode(&cfg.default_theme_mode, &cfg.omarchy_theme_dir);
+        let palette = crate::theme::resolve_tui_palette(cfg);
         let mut st = Self {
             tab: Tab::Dashboard,
             scope_filter: "all".into(),
@@ -1080,6 +1080,7 @@ impl TuiState {
 
     fn settings_rows_len(&self) -> usize {
         match self.settings_section {
+            0 => 2,
             1 => VITALS_WIDGETS.len() + 1,
             3 => 1,
             4 => 1,
@@ -1101,6 +1102,18 @@ impl TuiState {
     fn toggle_setting(&mut self, db: &Database) -> Result<()> {
         let row = self.settings_row;
         match self.settings_section {
+            0 => {
+                let follow_omarchy = row == 0;
+                self.cfg.theme_follow_omarchy = follow_omarchy;
+                self.palette = crate::theme::resolve_tui_palette(&self.cfg);
+                let s = self.save_cfg();
+                let msg = if follow_omarchy {
+                    format!("TUI theme · follows Omarchy theme (terminal ANSI palette without Omarchy) · {s}")
+                } else {
+                    format!("TUI theme · follows selected Omog theme ({}) · {s}", self.cfg.web_theme)
+                };
+                self.set_flash(msg);
+            }
             1 if row < VITALS_WIDGETS.len() => {
                 let id = VITALS_WIDGETS[row].to_string();
                 if let Some(pos) = self.cfg.dashboard_vitals.iter().position(|w| *w == id) {
@@ -1275,7 +1288,7 @@ impl TuiState {
             self.cfg = c;
             self.vetting_enabled = self.cfg.vetting_enabled;
         }
-        self.palette = ThemePalette::load_for_mode(&self.cfg.default_theme_mode, &self.cfg.omarchy_theme_dir);
+        self.palette = crate::theme::resolve_tui_palette(&self.cfg);
         self.theme_count = crate::theme::discover_themes(&crate::theme::ThemeDirs::for_config(&self.cfg)).len();
     }
 
@@ -2748,12 +2761,20 @@ fn draw_settings(f: &mut Frame, area: Rect, st: &mut TuiState, pal: &Pal) {
     let mut lines: Vec<Line<'static>> = Vec::new();
     match sec {
         0 => {
-            lines.push(Line::from(format!("TUI palette: follows the active Omarchy terminal theme ({})", st.palette.name)));
-            lines.push(Line::from(format!("Source: {}", st.palette.source)));
-            lines.push(Line::from(format!("Installed / discovered themes: {}", st.theme_count)));
+            let radio = |on: bool| if on { "(●)" } else { "( )" };
+            lines.push(Line::from(Span::styled("TUI THEME", Style::default().fg(pal.fg).add_modifier(Modifier::BOLD))));
+            lines.push(Line::from(Span::styled(
+                format!(" {} Follow Omarchy Theme · inherits live Omarchy / terminal ANSI palette ", radio(st.cfg.theme_follow_omarchy)),
+                sel(0),
+            )));
+            lines.push(Line::from(Span::styled(
+                format!(" {} Follow Selected Omog Theme · mirrors Web UI selection ({}) ", radio(!st.cfg.theme_follow_omarchy), st.cfg.web_theme),
+                sel(1),
+            )));
             lines.push(Line::from(""));
-            lines.push(Line::from("The TUI always inherits the active Omarchy terminal palette (no theme picker)."));
-            lines.push(Line::from("Web UI theme choice lives in the Web UI: Settings → 01 Appearance & Themes."));
+            lines.push(Line::from(format!("Active TUI palette: {} ({})", st.palette.name, st.palette.source)));
+            lines.push(Line::from(format!("Installed / discovered themes: {}", st.theme_count)));
+            lines.push(Line::from("↑↓ select · Enter/Space apply · Web UI theme list & live preview live in Settings → 01"));
         }
         1 => {
             lines.push(Line::from(Span::styled("Vitals widgets · pick which boxes show on Dashboard", Style::default().fg(pal.fg).add_modifier(Modifier::BOLD))));
@@ -2890,7 +2911,7 @@ pub fn run_tui_with_config_path(cfg: &OmogConfig, db: &Database, config_path: Op
 }
 
 pub fn run_setup_wizard_tui(cfg: &mut OmogConfig, db: &Database) -> Result<bool> {
-    let palette = ThemePalette::load_for_mode(&cfg.default_theme_mode, &cfg.omarchy_theme_dir);
+    let palette = crate::theme::resolve_tui_palette(cfg);
     let accent = ThemePalette::color_rgb(&palette.accent);
     let warn = ThemePalette::color_rgb(&palette.yellow);
     let danger = ThemePalette::color_rgb(&palette.red);

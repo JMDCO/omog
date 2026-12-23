@@ -406,35 +406,10 @@
 
       <section class="panel set-pane" aria-label="Settings">
         <div class="set-section" data-set="appearance">
-          <header class="panel-head"><h2>01 Appearance &amp; Themes</h2><span class="count" style="margin-left:auto">changes apply instantly</span></header>
-          <div class="set-body" id="settings-themes-body">
+          <header class="panel-head"><h2>01 Appearance &amp; Themes</h2><span class="count" style="margin-left:auto">preview live · save to apply</span></header>
+          <div class="set-body appearance-body" id="settings-themes-body">
             <div class="empty-state">Loading themes…</div>
           </div>
-          <form class="set-body set-form" id="form-appearance" novalidate>
-            <div class="set-group">
-              <h3>Terminal (TUI) theme</h3>
-              <div class="set-grid">
-                <label class="set-field" for="set-tui-mode"><span>TUI Default Theme Mode</span>
-                  <select id="set-tui-mode">
-                    <option value="omarchy">Follow Omarchy</option>
-                    <option value="omarchy-tokyo-night">Tokyo Night</option>
-                    <option value="omarchy-gruvbox">Gruvbox</option>
-                    <option value="omarchy-catppuccin">Catppuccin</option>
-                    <option value="dark">Dark</option>
-                    <option value="light">Light</option>
-                    <option value="high-contrast">High Contrast</option>
-                  </select>
-                </label>
-                <label class="check set-check"><input type="checkbox" id="set-theme-follow"><span class="box"></span>TUI follows the active Omarchy theme</label>
-                <label class="set-field wide" for="set-omarchy-dir"><span>Omarchy Theme State Directory <em class="restart-tag">restart</em></span><input id="set-omarchy-dir" type="text" spellcheck="false" autocomplete="off"></label>
-              </div>
-            </div>
-            <div class="set-actions">
-              <button class="btn primary" type="submit" id="btn-save-appearance">Save TUI Theme Settings</button>
-              <button class="btn" type="button" id="btn-reset-appearance">Reset Changes</button>
-              <span class="set-status" id="status-appearance" role="status" aria-live="polite"></span>
-            </div>
-          </form>
         </div>
 
         <div class="set-section" data-set="dashboard" hidden>
@@ -590,6 +565,13 @@
                 <label class="set-field wide" for="set-default-trackers"><span>Default Public Trackers (one per line or comma-separated)</span><textarea id="set-default-trackers" rows="4" spellcheck="false" autocomplete="off" placeholder="udp://tracker.opentrackr.org:1337/announce"></textarea></label>
               </div>
               <p class="set-note">BitTorrent port (1024–65535) and UPnP apply on daemon restart. Default trackers apply immediately to newly created <code>.torrent</code> files and magnet URIs (<code>udp://</code>, <code>http://</code>, <code>https://</code>, <code>wss://</code>).</p>
+            </div>
+            <div class="set-group">
+              <h3>Omarchy theme watcher</h3>
+              <div class="set-grid">
+                <label class="set-field wide" for="set-omarchy-dir"><span>Omarchy Theme State Directory <em class="restart-tag">restart</em></span><input id="set-omarchy-dir" type="text" spellcheck="false" autocomplete="off" placeholder="~/.local/state/omarchy/current"></label>
+              </div>
+              <p class="set-note">Directory containing active Omarchy <code>theme/colors.toml</code> and <code>theme.name</code> for live hot-swap. Applies on daemon restart.</p>
             </div>
             <div class="kv" id="settings-daemon-kv"></div>
             <div class="set-actions">

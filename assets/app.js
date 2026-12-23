@@ -260,6 +260,7 @@
   }
 
   function go(tabName, extraHash) {
+    if (state.tab === "settings" && tabName !== "settings") resetStagedTheme(true);
     if (tabName === "onboarding") {
       location.hash = "#view=onboarding";
     } else {
@@ -988,38 +989,284 @@
     }, 6500);
   }
 
+  let savedThemePick = "auto";
+  let stagedThemePick = "auto";
+  let savedTuiFollow = true;
+  let stagedTuiFollow = true;
+
+  function prettySlug(slug) {
+    return String(slug || "").split(/[-_\s]+/).filter(Boolean).map((w) => w.charAt(0).toUpperCase() + w.slice(1)).join(" ");
+  }
+
+  function themeSwatches5(t) {
+    const p = t && t.palette;
+    if (p && p.background) {
+      return [p.background, p.muted || p.dark_foreground || p.foreground, p.accent, p.green, p.yellow];
+    }
+    const sw = (t && t.swatch) || [];
+    if (sw.length >= 5) return sw.slice(0, 5);
+    if (sw.length === 4) return [sw[0], sw[1], sw[1], sw[2], sw[3]];
+    return ["#1a1b26", "#414868", "#7aa2f7", "#9ece6a", "#e0af68"];
+  }
+
+  function themeSourceLabel(source) {
+    if (source === "omarchy_builtin" || source === "omarchy_user" || source === "active_omarchy") return "Omarchy";
+    if (source === "omog_user") return "User";
+    return "built-in";
+  }
+
+  function modeTitle(mode) {
+    if (mode === "light") return "Light";
+    if (mode === "high-contrast") return "High-Contrast";
+    return "Dark";
+  }
+
+  function fallbackDesc(id) {
+    if (id === "dark") return "neutral dark";
+    if (id === "light") return "warm paper";
+    if (id === "high-contrast") return "WCAG AAA · larger type";
+    return "built-in";
+  }
+
+  function isThemeDirty() {
+    return stagedThemePick !== savedThemePick || stagedTuiFollow !== savedTuiFollow;
+  }
+
+  function setThemeStatus(text, kind) {
+    const el = $("#status-theme");
+    if (!el) return;
+    el.textContent = text || "";
+    el.className = "set-status" + (kind ? " " + kind : "");
+  }
+
+  function updateThemeDirtyUi() {
+    const dirty = isThemeDirty();
+    const resetBtn = $("#btn-reset-theme");
+    if (resetBtn) resetBtn.hidden = !dirty;
+    if (dirty) {
+      setThemeStatus("Unsaved changes — click Save Theme Settings to apply", "warn");
+    }
+  }
+
+  function applyPreviewPalette(pv, t) {
+    if (!pv || !t) return;
+    const mode = (t.mode || "dark").toLowerCase();
+    const attr = mode === "high-contrast"
+      ? "high-contrast"
+      : (t.id === "light" || t.id === "dark" ? t.id : (t.id === "auto" ? "omarchy-tokyo-night" : t.id));
+    pv.setAttribute("data-theme", attr);
+    const p = t.palette;
+    const vars = [
+      ["--omarchy-background", p && p.background],
+      ["--omarchy-dark-background", p && p.dark_background],
+      ["--omarchy-darker-background", p && p.darker_background],
+      ["--omarchy-lighter-background", p && p.lighter_background],
+      ["--omarchy-foreground", p && p.foreground],
+      ["--omarchy-dark-foreground", p && p.dark_foreground],
+      ["--omarchy-light-foreground", p && p.light_foreground],
+      ["--omarchy-bright-foreground", p && p.bright_foreground],
+      ["--omarchy-accent", p && p.accent],
+      ["--omarchy-selection", p && p.selection],
+      ["--omarchy-muted", p && p.muted],
+      ["--omarchy-red", p && p.red],
+      ["--omarchy-yellow", p && p.yellow],
+      ["--omarchy-orange", p && p.orange],
+      ["--omarchy-green", p && p.green],
+      ["--omarchy-cyan", p && p.cyan],
+      ["--omarchy-blue", p && p.blue],
+      ["--omarchy-magenta", p && p.magenta],
+      ["--omarchy-brown", p && p.brown],
+    ];
+    vars.forEach(([k, v]) => {
+      if (v) pv.style.setProperty(k, v);
+      else pv.style.removeProperty(k);
+    });
+    pv.style.colorScheme = mode === "light" ? "light" : "dark";
+  }
+
+  function previewTheme(id) {
+    const pv = $("#theme-preview");
+    if (!pv || !state.themes) return;
+    const all = state.themes.themes || [];
+    const targetId = id || stagedThemePick || savedThemePick || "auto";
+    const t = all.find((x) => x.id === targetId) || all.find((x) => x.id === stagedThemePick) || all[0];
+    if (!t) return;
+    applyPreviewPalette(pv, t);
+    const nameEl = $("#tp-name");
+    const modeEl = $("#tp-mode");
+    if (nameEl) {
+      if (t.id === "auto") {
+        nameEl.textContent = t.follows
+          ? prettySlug(t.follows) + " · following Omarchy"
+          : "Dark · fallback (no Omarchy)";
+      } else {
+        nameEl.textContent = t.name;
+      }
+    }
+    if (modeEl) {
+      const m = modeTitle(t.mode);
+      modeEl.textContent = t.source === "builtin" ? (m + " · built-in") : m;
+    }
+    $$('#settings-themes-body .theme-opt[data-theme-pick]').forEach((b) => {
+      b.classList.toggle("is-previewing", b.dataset.themePick === t.id && t.id !== stagedThemePick);
+    });
+  }
+
+  function syncThemeSelectionRadios() {
+    $$('#settings-themes-body .theme-opt[data-theme-pick]').forEach((b) => {
+      b.setAttribute("aria-checked", String(b.dataset.themePick === stagedThemePick));
+    });
+    $$('#settings-themes-body .tui-opt[data-tui-pick]').forEach((b) => {
+      const on = (b.dataset.tuiPick === "omarchy") === stagedTuiFollow;
+      b.setAttribute("aria-checked", String(on));
+    });
+  }
+
+  function syncTuiThemeRadios() {
+    const followOmarchy = !(state.settings && state.settings.config && state.settings.config.theme_follow_omarchy === false);
+    const wasDirty = isThemeDirty();
+    savedTuiFollow = followOmarchy;
+    if (!wasDirty) stagedTuiFollow = followOmarchy;
+    syncThemeSelectionRadios();
+  }
+
+  function resetStagedTheme(clearMsg) {
+    stagedThemePick = savedThemePick;
+    stagedTuiFollow = savedTuiFollow;
+    syncThemeSelectionRadios();
+    previewTheme(savedThemePick);
+    const resetBtn = $("#btn-reset-theme");
+    if (resetBtn) resetBtn.hidden = true;
+    if (clearMsg) setThemeStatus("", "");
+  }
+
   function renderThemesSettings() {
     const wrap = $("#settings-themes-body");
     if (!wrap || !state.themes) return;
     const current = state.themes.web_theme || "auto";
+    const wasDirty = isThemeDirty();
+    savedThemePick = current;
+    if (!wasDirty) stagedThemePick = current;
+    const followOmarchy = !(state.settings && state.settings.config && state.settings.config.theme_follow_omarchy === false);
+    savedTuiFollow = followOmarchy;
+    if (!wasDirty) stagedTuiFollow = followOmarchy;
+
     const all = state.themes.themes || [];
-    const pinned = all.filter((t) => t.id === "auto");
+    const pinned = all.find((t) => t.id === "auto") || all[0];
     const omarchy = all.filter((t) => t.id !== "auto" && t.source !== "builtin");
     const builtins = all.filter((t) => t.source === "builtin" && t.id !== "auto");
 
-    function renderOpt(t, isPinned) {
-      const checked = current === t.id;
-      const dots = (t.swatch || []).map((c) => '<i style="background:' + esc(c) + '"></i>').join("");
-      const desc = isPinned
-        ? (t.follows ? "Following " + t.follows + " · live Omarchy colors.toml hot-swap" : "Omarchy not detected · falls back to Dark preset")
-        : (t.source + " · " + t.mode);
-      return '<button class="theme-opt' + (isPinned ? " pinned follow" : "") + '" type="button" role="radio" data-theme-pick="' + esc(t.id) + '" aria-checked="' + String(checked) + '">'
-        + '<span class="radio"></span>'
-        + '<span><span class="tname">' + esc(t.name) + '</span><span class="tdesc">' + esc(desc) + "</span></span>"
-        + (isPinned ? '<span class="pin">pinned</span>' : '<span class="pill plain">' + esc(t.mode) + "</span>")
-        + '<span class="swatches" aria-hidden="true">' + dots + "</span>"
-        + "</button>";
+    function dotsHtml(t) {
+      return themeSwatches5(t).map((c) => '<i style="background:' + esc(c) + '"></i>').join("");
     }
 
-    wrap.innerHTML = '<div class="set-group"><h3>Pinned</h3><div class="theme-list" role="radiogroup" aria-label="Pinned theme">'
-      + pinned.map((t) => renderOpt(t, true)).join("")
-      + "</div></div>"
-      + '<div class="set-group"><h3>Discovered Omarchy &amp; User Themes · ' + omarchy.length + ' found</h3><div class="theme-grid" role="radiogroup" aria-label="Discovered themes">'
-      + (omarchy.length ? omarchy.map((t) => renderOpt(t, false)).join("") : '<div class="empty-state">No Omarchy themes discovered on this host. Built-in presets below are always available.</div>')
-      + "</div></div>"
-      + '<div class="set-group"><h3>Built-in Fallbacks</h3><div class="theme-grid" role="radiogroup" aria-label="Built-in themes">'
-      + builtins.map((t) => renderOpt(t, false)).join("")
-      + "</div></div>";
+    const pinnedDesc = pinned && pinned.follows
+      ? prettySlug(pinned.follows) + " · read live from ~/.local/state/omarchy/current/theme/colors.toml · hot-swaps on theme-set"
+      : "Omarchy not detected · falls back to Dark preset";
+
+    const pinnedHtml = pinned
+      ? '<button class="theme-opt pinned follow" type="button" role="radio" data-theme-pick="' + esc(pinned.id) + '" aria-checked="' + String(stagedThemePick === pinned.id) + '">'
+        + '<span class="radio"></span>'
+        + '<span class="tmeta"><span class="tname">Follow Active Omarchy Theme</span><span class="tdesc">' + esc(pinnedDesc) + '</span></span>'
+        + '<span class="swatches" aria-hidden="true">' + dotsHtml(pinned) + '</span>'
+        + '</button>'
+      : "";
+
+    const omarchyHtml = omarchy.length
+      ? omarchy.map((t) => {
+          const checked = stagedThemePick === t.id;
+          const desc = modeTitle(t.mode) + " · " + themeSourceLabel(t.source);
+          return '<button class="theme-opt titem" type="button" role="radio" data-theme-pick="' + esc(t.id) + '" aria-checked="' + String(checked) + '">'
+            + '<span class="radio"></span>'
+            + '<span class="tmeta"><span class="tname">' + esc(t.name) + '</span><span class="tdesc">' + esc(desc) + '</span></span>'
+            + '<span class="swatches" aria-hidden="true">' + dotsHtml(t) + '</span>'
+            + '</button>';
+        }).join("")
+      : '<div class="empty-state">No Omarchy themes discovered on this host. Built-in fallbacks below are always available.</div>';
+
+    const fallbacksHtml = builtins.map((t) => {
+      const checked = stagedThemePick === t.id;
+      return '<button class="theme-opt" type="button" role="radio" data-theme-pick="' + esc(t.id) + '" aria-checked="' + String(checked) + '">'
+        + '<span class="radio"></span>'
+        + '<span class="tmeta"><span class="tname">' + esc(t.name) + '</span><span class="tdesc">' + esc(fallbackDesc(t.id)) + '</span></span>'
+        + '<span class="swatches" aria-hidden="true">' + dotsHtml(t) + '</span>'
+        + '</button>';
+    }).join("");
+
+    wrap.innerHTML = ''
+      + '<div class="top-split">'
+        + '<div class="set-group">'
+          + '<h3 id="lbl-default-theme">Default</h3>'
+          + '<div class="theme-list" role="radiogroup" aria-labelledby="lbl-default-theme">' + pinnedHtml + '</div>'
+        + '</div>'
+        + '<div class="set-group">'
+          + '<h3 id="lbl-tui">TUI theme</h3>'
+          + '<div class="tui-card" role="radiogroup" aria-labelledby="lbl-tui">'
+            + '<button class="theme-opt tui-opt" type="button" role="radio" data-tui-pick="omarchy" aria-checked="' + String(stagedTuiFollow) + '">'
+              + '<span class="radio"></span>'
+              + '<span class="tmeta"><span class="tname">Follow Omarchy Theme</span><span class="tdesc">Inherits live Omarchy / terminal ANSI palette</span></span>'
+            + '</button>'
+            + '<button class="theme-opt tui-opt" type="button" role="radio" data-tui-pick="omog" aria-checked="' + String(!stagedTuiFollow) + '">'
+              + '<span class="radio"></span>'
+              + '<span class="tmeta"><span class="tname">Follow Selected Omog Theme</span><span class="tdesc">Mirrors whichever theme is selected below</span></span>'
+            + '</button>'
+          + '</div>'
+        + '</div>'
+      + '</div>'
+      + '<div class="set-group">'
+        + '<div class="theme-split">'
+          + '<div class="split-col">'
+            + '<h3>Choose Other Omarchy Theme - ' + omarchy.length + ' found</h3>'
+            + '<div class="theme-scroll" id="theme-scroll" role="radiogroup" aria-label="Choose other Omarchy theme">' + omarchyHtml + '</div>'
+          + '</div>'
+          + '<div class="split-col">'
+            + '<h3>Preview</h3>'
+            + '<div class="theme-preview" id="theme-preview" data-theme="omarchy-tokyo-night" aria-live="polite" aria-label="Theme preview">'
+              + '<div class="tp-head"><span class="tp-name" id="tp-name">Theme</span><span class="tp-mode" id="tp-mode">Dark</span><span class="tp-live">Live preview</span></div>'
+              + '<div class="tp-topbar"><span class="tp-brand" aria-hidden="true"></span><span class="tp-tabs"><span class="tp-tab on">1 Dashboard</span><span class="tp-tab">2 Search</span></span></div>'
+              + '<div class="tp-grid">'
+                + '<div class="tp-tile"><span class="tp-lbl">Live throughput</span><span class="tp-val">↓ 84.2 / ↑ 22.4 <small>MB/s</small></span><span class="tp-spark" aria-hidden="true"><i style="height:40%"></i><i style="height:65%"></i><i style="height:50%"></i><i style="height:85%"></i><i style="height:60%"></i><i class="u" style="height:35%"></i><i class="u" style="height:55%"></i><i class="u" style="height:45%"></i></span></div>'
+                + '<div class="tp-card"><div class="tp-row"><span class="tag model">Model</span><b>Qwen3-32B-GGUF</b><span class="tp-v">V</span></div><div class="tp-row"><span class="pill ok">Vetted</span><span class="pill endg">Endangered · 3 seeds</span></div><div class="tp-bar"><i style="width:62%"></i></div><div class="tp-row tp-meta"><span>62% · ↓ 6.8 MB/s</span><span>ETA 5 min</span></div></div>'
+              + '</div>'
+              + '<div class="tp-actions"><button class="btn primary" type="button" tabindex="-1">Pull</button><button class="btn" type="button" tabindex="-1">Inspect</button><span class="tp-strong">Strong text</span><span class="tp-muted">Muted text</span></div>'
+              + '<div class="tp-palette" aria-hidden="true"><span><i class="s-bg"></i>bg</span><span><i class="s-surface"></i>surface</span><span><i class="s-text"></i>text</span><span><i class="s-accent"></i>accent</span><span><i class="s-ok"></i>ok</span><span><i class="s-warn"></i>warn</span></div>'
+            + '</div>'
+          + '</div>'
+        + '</div>'
+      + '</div>'
+      + '<div class="set-group">'
+        + '<h3>Built-in fallbacks · work without Omarchy</h3>'
+        + '<div class="theme-grid fallbacks" role="radiogroup" aria-label="Built-in themes">' + fallbacksHtml + '</div>'
+      + '</div>'
+      + '<div class="set-actions appearance-actions">'
+        + '<button class="btn primary" type="button" id="btn-save-theme">Save Theme Settings</button>'
+        + '<button class="btn" type="button" id="btn-reset-theme"' + (isThemeDirty() ? '' : ' hidden') + '>Reset</button>'
+        + '<span class="set-status" id="status-theme" role="status" aria-live="polite"></span>'
+      + '</div>';
+
+    const tpBrand = $(".tp-brand", wrap);
+    const brandSvg = $("#brand-about svg");
+    if (tpBrand && brandSvg) {
+      tpBrand.appendChild(brandSvg.cloneNode(true));
+    } else if (tpBrand) {
+      tpBrand.textContent = "omog";
+    }
+
+    const snapPreview = () => {
+      const ae = document.activeElement;
+      if (ae && wrap.contains(ae) && ae.matches && ae.matches('.theme-opt[data-theme-pick]')) {
+        previewTheme(ae.dataset.themePick);
+      } else {
+        previewTheme(stagedThemePick);
+      }
+    };
+    ["#theme-scroll", ".theme-list", ".fallbacks"].forEach((sel) => {
+      const el = $(sel, wrap);
+      if (el) el.addEventListener("mouseleave", snapPreview);
+    });
+
+    previewTheme(stagedThemePick);
+    if (isThemeDirty()) updateThemeDirtyUi();
   }
 
   function renderSettingsState() {
@@ -1049,6 +1296,7 @@
     $("#foot-vetting").textContent = s.vetting_enabled ? "ON" : "OFF";
 
     renderGiveBackState(!!s.give_back_enabled);
+    syncTuiThemeRadios();
     fillSettingsForms(false);
     if ($("#gb-max-ratio")) $("#gb-max-ratio").value = cfg.give_back_max_ratio || 3.0;
     if ($("#gb-disk-cap")) $("#gb-disk-cap").value = cfg.give_back_disk_cap_gb || 500;
@@ -1676,6 +1924,34 @@
   }
 
   function moveVertical(cur, dir, items) {
+    /* Settings 01 scrollable Omarchy themes list: step item-by-item, escaping cleanly at edges. */
+    if (cur.classList.contains("titem") && cur.closest("#theme-scroll")) {
+      const list = cur.closest("#theme-scroll");
+      const titems = Array.from(list.querySelectorAll(".titem"));
+      const ti = titems.indexOf(cur);
+      if (ti >= 0) {
+        const nextIdx = ti + dir;
+        if (nextIdx >= 0 && nextIdx < titems.length) {
+          const next = titems[nextIdx];
+          next.focus({ preventScroll: true });
+          next.scrollIntoView({ block: "nearest" });
+          previewTheme(next.dataset.themePick);
+          updateFooterHints();
+          return;
+        }
+        const out = dir > 0
+          ? $(".fallbacks .theme-opt")
+          : $(".theme-opt.follow");
+        if (out) {
+          out.focus({ preventScroll: true });
+          out.scrollIntoView({ block: "nearest" });
+          previewTheme(out.dataset.themePick);
+          updateFooterHints();
+          return;
+        }
+      }
+    }
+
     /* Settings left stack: Up/Down walks 01 → 08 and activates each section. */
     if (cur.classList.contains("set-tab")) {
       const tabs = items.filter((el) => el.classList.contains("set-tab"));
@@ -1788,15 +2064,6 @@
 
   /* ---------- Settings direct editing (DBS-41) ---------- */
   const SETTINGS_FORMS = {
-    appearance: {
-      form: "#form-appearance", status: "#status-appearance",
-      fields: {
-        default_theme_mode: "#set-tui-mode",
-        theme_follow_omarchy: "#set-theme-follow",
-        omarchy_theme_dir: "#set-omarchy-dir",
-      },
-      label: "TUI theme settings",
-    },
     storage: {
       form: "#form-storage", status: "#status-storage",
       fields: {
@@ -1823,6 +2090,7 @@
         bt_listen_port: "#set-bt-listen-port",
         bt_upnp_enabled: "#set-bt-upnp-enabled",
         default_trackers: "#set-default-trackers",
+        omarchy_theme_dir: "#set-omarchy-dir",
       },
       numbers: ["bt_listen_port"],
       label: "Daemon settings",
@@ -1947,6 +2215,8 @@
     }
     if (el.classList.contains("ncard") || el.closest(".ncard")) return ["Enter read", "←→↑↓ grid", "r refresh"];
     if (inSettingsPane) {
+      if (el.matches && el.matches('.theme-opt[data-theme-pick]')) return ["Enter select", "↑↓ preview", "← sections"];
+      if (el.classList.contains("tui-opt")) return ["Enter select", "↑↓ switch", "← sections"];
       if (tag === "BUTTON") return ["Enter activate", "↑↓ fields", "← sections"];
       return ["← sections", "↑↓ fields"];
     }
@@ -2312,20 +2582,74 @@
     function openSettingsSection(sec) {
       $$(".set-tab").forEach((x) => x.setAttribute("aria-selected", String(x.dataset.set === sec)));
       $$(".set-section").forEach((s) => { s.hidden = s.dataset.set !== sec; });
+      if (sec !== "appearance") resetStagedTheme(true);
     }
     $$(".set-tab").forEach((b) => b.addEventListener("click", () => openSettingsSection(b.dataset.set)));
 
-    $("#settings-themes-body").addEventListener("click", async (e) => {
+    const themesBody = $("#settings-themes-body");
+    themesBody.addEventListener("mouseover", (e) => {
+      const opt = e.target.closest("[data-theme-pick]");
+      if (opt) previewTheme(opt.dataset.themePick);
+    });
+    themesBody.addEventListener("focusin", (e) => {
+      const opt = e.target.closest("[data-theme-pick]");
+      if (opt) previewTheme(opt.dataset.themePick);
+      updateFooterHints();
+    });
+    themesBody.addEventListener("focusout", (e) => {
+      if (!themesBody.contains(e.relatedTarget)) previewTheme(stagedThemePick);
+    });
+    themesBody.addEventListener("click", async (e) => {
+      const saveBtn = e.target.closest("#btn-save-theme");
+      if (saveBtn) {
+        setThemeStatus("Saving…", "");
+        try {
+          const res = await api("/v1/settings", {
+            method: "POST",
+            body: JSON.stringify({
+              web_theme: stagedThemePick,
+              theme_follow_omarchy: stagedTuiFollow,
+            }),
+          });
+          state.settings = res;
+          savedThemePick = stagedThemePick;
+          savedTuiFollow = stagedTuiFollow;
+          await loadThemes();
+          setThemeStatus("✓ Theme settings saved to config.toml", "ok");
+          const tuiMsg = stagedTuiFollow
+            ? "TUI follows Omarchy"
+            : "TUI follows selected Omog theme";
+          toast("Theme settings saved (" + savedThemePick + " · " + tuiMsg + ")");
+        } catch (err) {
+          setThemeStatus("✕ Not saved: " + err.message, "err");
+          toast("Theme update failed: " + err.message);
+        }
+        return;
+      }
+
+      const resetBtn = e.target.closest("#btn-reset-theme");
+      if (resetBtn) {
+        resetStagedTheme(false);
+        setThemeStatus("Changes reset", "");
+        return;
+      }
+
+      const tuiOpt = e.target.closest("[data-tui-pick]");
+      if (tuiOpt) {
+        stagedTuiFollow = tuiOpt.dataset.tuiPick === "omarchy";
+        syncThemeSelectionRadios();
+        if (isThemeDirty()) updateThemeDirtyUi();
+        else setThemeStatus("", "");
+        return;
+      }
+
       const opt = e.target.closest("[data-theme-pick]");
       if (!opt) return;
-      const pick = opt.dataset.themePick;
-      try {
-        await api("/v1/settings", { method: "POST", body: JSON.stringify({ web_theme: pick }) });
-        await loadThemes();
-        toast("Theme switched to " + pick);
-      } catch (err) {
-        toast("Theme update failed: " + err.message);
-      }
+      stagedThemePick = opt.dataset.themePick;
+      syncThemeSelectionRadios();
+      previewTheme(stagedThemePick);
+      if (isThemeDirty()) updateThemeDirtyUi();
+      else setThemeStatus("", "");
     });
 
     $("#settings-vitals-picks").addEventListener("change", async () => {
