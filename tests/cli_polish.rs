@@ -241,3 +241,175 @@ fn daemon_cold_start_creates_dirs_doctor_ok_and_sigterm_exits_zero() {
     );
 }
 
+
+
+// ---------------------------------------------------------------------------
+// Real RqbitEngine shutdown: SIGTERM/SIGINT must exit 0 promptly and release
+// the BitTorrent listen port, even while a Web UI SSE (/v1/events) client is
+// connected. No downloads are started; Give-Back stays off; UPnP stays off.
+// ---------------------------------------------------------------------------
+
+#[cfg(unix)]
+fn free_bt_port() -> u16 {
+    loop {
+        let p = std::net::TcpListener::bind("0.0.0.0:0")
+            .unwrap()
+            .local_addr()
+            .unwrap()
+            .port();
+        if p != 6881 && p != 7879 {
+            return p;
+        }
+    }
+}
+
+#[cfg(unix)]
+fn bt_port_listening(port: u16) -> bool {
+    std::net::TcpListener::bind(("0.0.0.0", port)).is_err()
+}
+
+#[cfg(unix)]
+fn bt_port_rebindable(port: u16) -> bool {
+    std::net::TcpListener::bind(("0.0.0.0", port)).is_ok()
+}
+
+/// Opens a raw SSE connection to /v1/events and reads the response headers.
+#[cfg(unix)]
+fn open_sse(port: u16) -> std::net::TcpStream {
+    use std::io::{Read, Write};
+    let mut s = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
+    write!(
+        s,
+        "GET /v1/events HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nAccept: text/event-stream\r\n\r\n"
+    )
+    .unwrap();
+    s.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+    let mut buf = Vec::new();
+    let mut byte = [0u8; 1];
+    while !buf.ends_with(b"\r\n\r\n") {
+        let n = s.read(&mut byte).unwrap();
+        assert!(n == 1, "SSE response ended early");
+        buf.push(byte[0]);
+    }
+    let head = String::from_utf8_lossy(&buf).to_string();
+    assert!(head.starts_with("HTTP/1.1 200"), "{head}");
+    assert!(head.to_lowercase().contains("text/event-stream"), "{head}");
+    s
+}
+
+#[cfg(unix)]
+fn rqbit_shutdown_case(signal: &str, with_sse: bool) -> Duration {
+    use std::io::Read;
+    let f = Fresh::new();
+    let http = free_port();
+    let bt = free_bt_port();
+    let root = f.root.display().to_string();
+    let cfg_dir = f.root.join("cfg/omog");
+    std::fs::create_dir_all(&cfg_dir).unwrap();
+    let cfg = cfg_dir.join("config.toml");
+    std::fs::write(
+        &cfg,
+        format!(
+            "bind_addrs = [\"127.0.0.1:{http}\"]\n\
+             staging_dir = \"{root}/staging\"\n\
+             quarantine_dir = \"{root}/quarantine\"\n\
+             state_dir = \"{root}/state\"\n\
+             archive_enabled = false\n\
+             weights_library_dir = \"{root}/library/models\"\n\
+             tools_library_dir = \"{root}/library/tools\"\n\
+             omarchy_theme_dir = \"{root}/omarchy\"\n\
+             bt_listen_port = {bt}\n\
+             bt_upnp_enabled = false\n\
+             give_back_enabled = false\n"
+        ),
+    )
+    .unwrap();
+
+    let log_path = f.root.join("daemon.log");
+    let log = std::fs::File::create(&log_path).unwrap();
+    let mut child = f
+        .cmd(&["--config", cfg.to_str().unwrap(), "daemon"])
+        .stdout(Stdio::null())
+        .stderr(Stdio::from(log))
+        .spawn()
+        .unwrap();
+    let read_log = || std::fs::read_to_string(&log_path).unwrap_or_default();
+
+    let deadline = Instant::now() + Duration::from_secs(30);
+    loop {
+        let http_up = std::net::TcpStream::connect(("127.0.0.1", http)).is_ok();
+        if http_up && bt_port_listening(bt) {
+            break;
+        }
+        if let Some(st) = child.try_wait().unwrap() {
+            panic!("rqbit daemon exited early: {st}\n{}", read_log());
+        }
+        if Instant::now() > deadline {
+            let _ = child.kill();
+            panic!("rqbit daemon did not start\n{}", read_log());
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    assert!(
+        read_log().contains("RqbitEngine started"),
+        "expected real RqbitEngine\n{}",
+        read_log()
+    );
+
+    let mut sse = if with_sse { Some(open_sse(http)) } else { None };
+
+    let t0 = Instant::now();
+    let rc = Command::new("kill")
+        .args([signal, &child.id().to_string()])
+        .status()
+        .unwrap();
+    assert!(rc.success());
+
+    let deadline = t0 + Duration::from_secs(5);
+    let status = loop {
+        if let Some(st) = child.try_wait().unwrap() {
+            break st;
+        }
+        if Instant::now() > deadline {
+            let _ = child.kill();
+            panic!(
+                "rqbit daemon still alive 5s after {signal} (sse={with_sse})\n{}",
+                read_log()
+            );
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    let elapsed = t0.elapsed();
+    use std::os::unix::process::ExitStatusExt;
+    assert_eq!(status.signal(), None, "must not die from the raw signal");
+    assert_eq!(status.code(), Some(0), "log:\n{}", read_log());
+    assert!(
+        bt_port_rebindable(bt),
+        "bt_listen_port {bt} still held after exit\n{}",
+        read_log()
+    );
+
+    if let Some(s) = sse.as_mut() {
+        // The daemon ends the SSE stream on shutdown, so the client sees EOF.
+        s.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+        let mut rest = Vec::new();
+        let _ = s.read_to_end(&mut rest);
+    }
+    eprintln!("rqbit shutdown {signal} sse={with_sse}: exit 0 in {elapsed:?}");
+    elapsed
+}
+
+#[cfg(unix)]
+#[test]
+fn rqbit_daemon_sigterm_with_open_sse_client_exits_zero_and_releases_bt_port() {
+    let e = rqbit_shutdown_case("-TERM", true);
+    assert!(e < Duration::from_secs(5), "{e:?}");
+}
+
+#[cfg(unix)]
+#[test]
+fn rqbit_daemon_sigint_without_clients_exits_zero_and_releases_bt_port() {
+    let e = rqbit_shutdown_case("-INT", false);
+    assert!(e < Duration::from_secs(5), "{e:?}");
+}
+

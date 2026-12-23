@@ -49,4 +49,7 @@ pub trait TorrentEngine: Send + Sync {
     async fn list_transfers(&self) -> Result<Vec<TransferSnapshot>>;
     /// Start seeding a local path from generated .torrent bytes.
     async fn seed_local(&self, req: SeedLocalRequest) -> Result<TransferSnapshot>;
+    /// Stop the engine and release its network listeners (BitTorrent port, UPnP, DHT).
+    /// Must return within a bounded time. Default: nothing to stop (e.g. MockEngine).
+    async fn shutdown(&self) {}
 }

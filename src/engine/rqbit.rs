@@ -10,6 +10,9 @@ use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::sync::Arc;
 
+/// Upper bound for librqbit session shutdown (Session::stop() itself waits ~1s).
+const ENGINE_STOP_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(3);
+
 /// Concrete BitTorrent backend wrapping librqbit 9.1 (rustls, state strictly in state_dir).
 pub struct RqbitEngine {
     session: Arc<Session>,
@@ -184,6 +187,23 @@ impl TorrentEngine for RqbitEngine {
                 .collect::<Vec<_>>()
         });
         Ok(items)
+    }
+
+    async fn shutdown(&self) {
+        // librqbit 9.1 Session::stop() pauses all torrents, cancels the session
+        // CancellationToken (which drops the TCP listener task, the UPnP forwarder and
+        // the DHT tasks spawned via spawn_with_cancel), then sleeps a fixed 1s.
+        // Bound the whole thing so daemon shutdown can never hang on the engine.
+        match tokio::time::timeout(ENGINE_STOP_TIMEOUT, self.session.stop()).await {
+            Ok(()) => tracing::info!("RqbitEngine stopped (librqbit session cancelled)"),
+            Err(_) => {
+                self.session.cancellation_token().cancel();
+                tracing::warn!(
+                    "RqbitEngine stop timed out after {:?}; session cancelled directly",
+                    ENGINE_STOP_TIMEOUT
+                );
+            }
+        }
     }
 
     async fn seed_local(&self, req: SeedLocalRequest) -> Result<TransferSnapshot> {

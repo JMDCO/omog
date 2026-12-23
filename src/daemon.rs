@@ -47,6 +47,9 @@ pub struct AppState {
     pub tools_client: Arc<dyn crate::adapters::github_tools::RepoSearchClient>,
     /// Single-flight lock for tools discovery.
     pub tools_refresh_lock: Arc<tokio::sync::Mutex<()>>,
+    /// Flips to true when the daemon starts shutting down, so long-lived responses
+    /// (the /v1/events SSE stream) end and axum's graceful shutdown can finish.
+    pub shutdown_rx: tokio::sync::watch::Receiver<bool>,
 }
 
 impl AppState {
@@ -66,6 +69,7 @@ impl AppState {
             library_rescan_lock: Arc::new(tokio::sync::Mutex::new(())),
             tools_client: Arc::new(crate::adapters::github_tools::HttpRepoSearchClient::new()),
             tools_refresh_lock: Arc::new(tokio::sync::Mutex::new(())),
+            shutdown_rx: tokio::sync::watch::channel(false).1,
         }
     }
 }
@@ -1051,6 +1055,21 @@ async fn events_handler(
         Ok(data) => Some(Ok(Event::default().data(data))),
         Err(_) => None,
     });
+    // An SSE response never ends on its own. Without this, an open Web UI tab keeps the
+    // connection alive and axum's graceful shutdown waits for it forever, so the daemon
+    // stays alive (still holding the librqbit BitTorrent port) until it is SIGKILLed.
+    let mut stop = st.shutdown_rx.clone();
+    let stream = futures_util::StreamExt::take_until(stream, async move {
+        loop {
+            if *stop.borrow_and_update() {
+                break;
+            }
+            if stop.changed().await.is_err() {
+                // No daemon shutdown signal wired (e.g. tests / MCP HTTP): never end early.
+                std::future::pending::<()>().await;
+            }
+        }
+    });
     Sse::new(stream).keep_alive(KeepAlive::default())
 }
 
@@ -1166,6 +1185,10 @@ pub async fn serve_daemon(
     let mut state = AppState::new(cfg, db, events_tx);
     state.config_path = Some(config_path);
 
+    // Install signal handlers before announcing readiness so an early SIGTERM is handled gracefully.
+    let shutdown = ShutdownSignals::install();
+    state.shutdown_rx = shutdown.subscribe();
+
     if !use_mock_engine {
         let rqbit = crate::engine::rqbit::RqbitEngine::start(
             engine_cfg.staging_dir.clone(),
@@ -1196,10 +1219,8 @@ pub async fn serve_daemon(
         }
     });
 
+    let engine = state.engine.clone();
     let router = build_router(state);
-
-    // Install signal handlers before announcing readiness so an early SIGTERM is handled gracefully.
-    let shutdown = ShutdownSignals::install();
 
     let mut handles = Vec::new();
     for raw in bind_addrs {
@@ -1222,13 +1243,38 @@ pub async fn serve_daemon(
     let signal = shutdown.wait().await;
     tracing::info!("Omog daemon received {signal}; shutting down");
     shutdown.trigger();
-    for h in handles {
-        let _ = h.await;
+
+    // Bounded drain of the HTTP servers. SSE streams end on the shutdown signal above;
+    // this deadline also covers any other stuck in-flight request.
+    let mut servers = handles;
+    let drained = tokio::time::timeout(HTTP_DRAIN_TIMEOUT, async {
+        for h in servers.iter_mut() {
+            let _ = h.await;
+        }
+    })
+    .await
+    .is_ok();
+    if !drained {
+        tracing::warn!(
+            "HTTP connections did not drain within {:?}; closing them now",
+            HTTP_DRAIN_TIMEOUT
+        );
+        for h in &servers {
+            h.abort();
+        }
     }
     watcher_task.abort();
+
+    // Stop the torrent engine so the BitTorrent listen port, UPnP and DHT are released
+    // before the process exits.
+    engine.shutdown().await;
     tracing::info!("Omog daemon stopped");
     Ok(())
 }
+
+/// Max time to wait for HTTP connections to finish after a shutdown signal.
+const HTTP_DRAIN_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(2);
+
 
 /// Creates the daemon's working directories on cold start so a brand-new user who skips
 /// `omog setup` still gets a green `omog doctor`. Existing directories are left as-is.
