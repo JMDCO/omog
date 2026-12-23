@@ -28,6 +28,11 @@
     { keys: ["Enter"], action: "Inspect focused item or open focused News article" },
     { keys: ["Esc"], action: "Close open modal, or clear/blur active search input" },
     { keys: ["?"], action: "Open or close this Keyboard Shortcuts modal" },
+    { keys: ["Ctrl+S", "Cmd+S"], action: "Settings: jump focus to the active panel's Save to Apply button (then Enter saves)" },
+    { keys: ["Alt+↑", "Alt+↓"], action: "Settings 01 theme list: skip 10 themes at a time" },
+    { keys: ["→", "Tab"], action: "Settings 01 theme list: jump down to Built-in Fallbacks (Dark)" },
+    { keys: ["Shift+Tab"], action: "Settings 01 theme list: jump back up to the theme type filter pills" },
+    { keys: ["←", "→"], action: "Settings 01 theme type filters (All / Dark / Light / HC): move across and apply" },
   ];
 
   const $ = (sel, root) => (root || document).querySelector(sel);
@@ -145,9 +150,9 @@
   }
 
   function vetBadge(status) {
-    if (status === "quarantined") return '<span class="vet nv" title="Quarantined">■ Q</span>';
-    if (status === "unvetted") return '<span class="vet nv" title="Not Vetted">□ NV</span>';
-    return '<span class="vet v" title="Vetted">■ V</span>';
+    if (status === "quarantined") return '<span class="vet nv" title="Q · Quarantined" data-tip="Q · Quarantined">■ Q</span>';
+    if (status === "unvetted") return '<span class="vet nv" title="NV · Not vetted" data-tip="NV · Not vetted">□ NV</span>';
+    return '<span class="vet v" title="V · Vetted" data-tip="V · Vetted">■ V</span>';
   }
 
   function kindTag(kind) {
@@ -1140,6 +1145,191 @@
     if (clearMsg) setThemeStatus("", "");
   }
 
+  /* Theme type filter for Settings 01 (All / Dark / Light / HC). Uses the daemon's
+     classification (GET /v1/themes "mode": dark | light | high-contrast, which already
+     marks *-high-contrast Omarchy themes), falling back to the theme name. */
+  let themeTypeFilter = "all";
+
+  function themeTypeOf(t) {
+    const mode = String((t && t.mode) || "").toLowerCase();
+    const name = String((t && (t.id || t.name)) || "").toLowerCase();
+    if (mode === "high-contrast" || mode === "hc" || /high[-_ ]?contrast/.test(name)) return "hc";
+    if (mode === "light") return "light";
+    return "dark";
+  }
+
+  function themeListItems() {
+    return $$("#theme-scroll .titem").filter((el) => !el.hidden);
+  }
+
+  function setThemeRovingTabindex(active) {
+    const items = themeListItems();
+    if (!items.length) return;
+    let target = active && items.includes(active) ? active : items.find((el) => el.getAttribute("aria-checked") === "true");
+    if (!target) target = items[0];
+    $$("#theme-scroll .titem").forEach((el) => el.setAttribute("tabindex", el === target ? "0" : "-1"));
+  }
+
+  function applyThemeTypeFilter(focusAfter) {
+    const scroll = $("#theme-scroll");
+    if (!scroll) return;
+    const all = $$(".titem", scroll);
+    let shown = 0;
+    all.forEach((el) => {
+      const match = themeTypeFilter === "all" || el.dataset.themeMode === themeTypeFilter;
+      el.hidden = !match;
+      if (match) shown++;
+    });
+    let empty = $("#theme-filter-empty", scroll);
+    if (!shown && all.length) {
+      if (!empty) {
+        empty = document.createElement("div");
+        empty.id = "theme-filter-empty";
+        empty.className = "empty-state theme-filter-empty";
+        scroll.appendChild(empty);
+      }
+      const label = { dark: "Dark", light: "Light", hc: "High-Contrast" }[themeTypeFilter] || "";
+      empty.textContent = "No " + label + " Omarchy themes found. Choose All to see every theme.";
+      empty.hidden = false;
+    } else if (empty) {
+      empty.hidden = true;
+    }
+    const pill = $("#theme-found-pill");
+    if (pill) pill.textContent = shown + " found";
+    $$("#theme-filter-row .theme-filter-pill").forEach((b) => {
+      const on = b.dataset.themeFilter === themeTypeFilter;
+      b.setAttribute("aria-checked", String(on));
+      b.setAttribute("tabindex", on ? "0" : "-1");
+    });
+    setThemeRovingTabindex(null);
+    if (focusAfter) {
+      const b = $('#theme-filter-row .theme-filter-pill[data-theme-filter="' + themeTypeFilter + '"]');
+      if (b) b.focus({ preventScroll: true });
+    }
+  }
+
+  function focusFirstFallback() {
+    const fb = $(".fallbacks .theme-opt");
+    if (!fb) return false;
+    fb.focus({ preventScroll: true });
+    fb.scrollIntoView({ block: "nearest" });
+    if (fb.dataset.themePick) previewTheme(fb.dataset.themePick);
+    updateFooterHints();
+    return true;
+  }
+
+  function focusThemeFilterPills() {
+    const b = $('#theme-filter-row .theme-filter-pill[data-theme-filter="' + themeTypeFilter + '"]') || $("#theme-filter-row .theme-filter-pill");
+    if (!b) return false;
+    b.focus({ preventScroll: true });
+    updateFooterHints();
+    return true;
+  }
+
+  function bindThemeFilterPills() {
+    const body = $("#settings-themes-body");
+    if (!body) return;
+    body.addEventListener("click", (e) => {
+      const b = e.target.closest("[data-theme-filter]");
+      if (!b) return;
+      themeTypeFilter = b.dataset.themeFilter;
+      applyThemeTypeFilter(true);
+    });
+    body.addEventListener("focusin", (e) => {
+      const it = e.target.closest("#theme-scroll .titem");
+      if (it) setThemeRovingTabindex(it);
+    });
+  }
+
+  /* Theme list keyboard shortcuts: Alt+Up/Down ±10, Right/Tab -> fallbacks, Shift+Tab -> filter pills. */
+  function themeListKey(e) {
+    const active = document.activeElement;
+    if (!active || anyModalOpen()) return false;
+    const inList = !!(active.classList && active.classList.contains("titem") && active.closest("#theme-scroll"));
+    const inPills = !!(active.classList && active.classList.contains("theme-filter-pill"));
+    if (inPills) {
+      const pills = $$("#theme-filter-row .theme-filter-pill");
+      const i = pills.indexOf(active);
+      if ((e.key === "ArrowLeft" || e.key === "ArrowRight") && !e.altKey && !e.ctrlKey && !e.metaKey) {
+        e.preventDefault();
+        const n = Math.max(0, Math.min(pills.length - 1, i + (e.key === "ArrowRight" ? 1 : -1)));
+        themeTypeFilter = pills[n].dataset.themeFilter;
+        applyThemeTypeFilter(true);
+        return true;
+      }
+      if (e.key === "ArrowDown" && !e.altKey) {
+        const items = themeListItems();
+        if (items.length) {
+          e.preventDefault();
+          const target = items.find((el) => el.getAttribute("tabindex") === "0") || items[0];
+          target.focus({ preventScroll: true });
+          target.scrollIntoView({ block: "nearest" });
+          previewTheme(target.dataset.themePick);
+          updateFooterHints();
+          return true;
+        }
+      }
+      if (e.key === "Tab" && !e.shiftKey) {
+        const items = themeListItems();
+        if (items.length) {
+          e.preventDefault();
+          const target = items.find((el) => el.getAttribute("tabindex") === "0") || items[0];
+          target.focus({ preventScroll: true });
+          target.scrollIntoView({ block: "nearest" });
+          return true;
+        }
+      }
+      return false;
+    }
+    if (!inList) return false;
+    if (e.altKey && !e.ctrlKey && !e.metaKey && (e.key === "ArrowDown" || e.key === "ArrowUp")) {
+      e.preventDefault();
+      const items = themeListItems();
+      const i = items.indexOf(active);
+      const n = Math.max(0, Math.min(items.length - 1, i + (e.key === "ArrowDown" ? 10 : -10)));
+      const next = items[n];
+      if (next) {
+        setThemeRovingTabindex(next);
+        next.focus({ preventScroll: true });
+        next.scrollIntoView({ block: "nearest" });
+        previewTheme(next.dataset.themePick);
+        updateFooterHints();
+      }
+      return true;
+    }
+    if (e.key === "ArrowRight" && !e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey) {
+      e.preventDefault();
+      focusFirstFallback();
+      return true;
+    }
+    if (e.key === "Tab") {
+      e.preventDefault();
+      if (e.shiftKey) {
+        if (!focusThemeFilterPills()) return true;
+      } else {
+        focusFirstFallback();
+      }
+      return true;
+    }
+    return false;
+  }
+
+  /* Ctrl/Cmd+S in Settings jumps focus to the active panel's Save to Apply button. */
+  function settingsSaveShortcut(e) {
+    if (!(e.ctrlKey || e.metaKey) || e.altKey || String(e.key || "").toLowerCase() !== "s") return false;
+    if (state.tab !== "settings" || anyModalOpen()) return false;
+    const sec = $('.set-section:not([hidden])');
+    if (!sec) return false;
+    e.preventDefault();
+    const btn = $(".appearance-head-actions .btn.primary", sec) || $$("button", sec).find((b) => /save to apply/i.test(b.textContent));
+    if (btn && !btn.disabled) {
+      btn.focus({ preventScroll: true });
+      btn.scrollIntoView({ block: "nearest" });
+      updateFooterHints();
+    }
+    return true;
+  }
+
   function renderThemesSettings() {
     const wrap = $("#settings-themes-body");
     if (!wrap || !state.themes) return;
@@ -1176,7 +1366,7 @@
       ? omarchy.map((t) => {
           const checked = stagedThemePick === t.id;
           const desc = modeTitle(t.mode) + " · " + themeSourceLabel(t.source);
-          return '<button class="theme-opt titem" type="button" role="radio" data-theme-pick="' + esc(t.id) + '" aria-checked="' + String(checked) + '">'
+          return '<button class="theme-opt titem" type="button" role="radio" tabindex="-1" data-theme-mode="' + esc(themeTypeOf(t)) + '" data-theme-pick="' + esc(t.id) + '" aria-checked="' + String(checked) + '">'
             + '<span class="radio"></span>'
             + '<span class="tmeta"><span class="tname">' + esc(t.name) + '</span><span class="tdesc">' + esc(desc) + '</span></span>'
             + '<span class="swatches" aria-hidden="true">' + dotsHtml(t) + '</span>'
@@ -1217,12 +1407,16 @@
         + '<div class="theme-split">'
           + '<div class="split-col">'
             + '<h3 class="theme-list-head"><span class="theme-list-title">Choose Other Omarchy Theme</span><span class="count-pill" id="theme-found-pill">' + omarchy.length + ' found</span></h3>'
+            + '<div class="theme-filter-row" id="theme-filter-row" role="radiogroup" aria-label="Filter Omarchy themes by type">'
+              + [["all", "All", "All themes"], ["dark", "Dark", "Dark themes"], ["light", "Light", "Light themes"], ["hc", "HC", "High-Contrast themes"]].map((f) =>
+                  '<button class="theme-filter-pill" type="button" role="radio" data-theme-filter="' + f[0] + '" aria-checked="' + String(themeTypeFilter === f[0]) + '" title="' + f[2] + '" tabindex="' + (themeTypeFilter === f[0] ? "0" : "-1") + '">' + f[1] + '</button>').join("")
+            + '</div>'
             + '<div class="theme-scroll" id="theme-scroll" role="radiogroup" aria-label="Choose other Omarchy theme">' + omarchyHtml + '</div>'
           + '</div>'
           + '<div class="split-col">'
-            + '<h3>Preview</h3>'
+            + '<h3 class="theme-preview-head">Live Preview</h3>'
             + '<div class="theme-preview" id="theme-preview" data-theme="omarchy-tokyo-night" aria-live="polite" aria-label="Theme preview">'
-              + '<div class="tp-head"><span class="tp-name" id="tp-name">Theme</span><span class="tp-mode" id="tp-mode">Dark</span><span class="tp-live">Live preview</span></div>'
+              + '<div class="tp-head"><span class="tp-name" id="tp-name">Theme</span><span class="tp-mode" id="tp-mode">Dark</span></div>'
               + '<div class="tp-topbar"><span class="tp-brand" aria-hidden="true"></span><span class="tp-tabs"><span class="tp-tab on">1 Dashboard</span><span class="tp-tab">2 Search</span></span></div>'
               + '<div class="tp-grid">'
                 + '<div class="tp-tile"><span class="tp-lbl">Live throughput</span><span class="tp-val">↓ 84.2 / ↑ 22.4 <small>MB/s</small></span><span class="tp-spark" aria-hidden="true"><i style="height:40%"></i><i style="height:65%"></i><i style="height:50%"></i><i style="height:85%"></i><i style="height:60%"></i><i class="u" style="height:35%"></i><i class="u" style="height:55%"></i><i class="u" style="height:45%"></i></span></div>'
@@ -1261,6 +1455,7 @@
       if (el) el.addEventListener("mouseleave", snapPreview);
     });
 
+    applyThemeTypeFilter(false);
     previewTheme(stagedThemePick);
     const resetBtnAfterRender = $("#btn-reset-theme");
     if (resetBtnAfterRender) resetBtnAfterRender.hidden = !isThemeDirty();
@@ -1470,6 +1665,8 @@
       cat.textContent = it.item_type || "model";
       const vet = $("#insp-vet");
       vet.className = "vetpill " + (it.vetting_status === "vetted" ? "v" : "nv");
+      vet.setAttribute("data-tip", it.vetting_status === "vetted" ? "V · Vetted" : "NV · Not vetted");
+      vet.setAttribute("title", it.vetting_status === "vetted" ? "V · Vetted" : "NV · Not vetted");
       vet.textContent = it.vetting_status === "vetted" ? "■ V · Vetted" : "□ NV · " + (it.vetting_status || "Unvetted");
       $("#insp-meta").textContent = (it.license || "") + (it.release_ts ? " · " + fmtAge(it.release_ts) : "");
       $("#insp-title").textContent = it.repo_id || it.name || itemId;
@@ -1522,6 +1719,8 @@
     }
     const vet = $("#insp-vet");
     vet.className = "vetpill " + (e.vetting_status === "vetted" ? "v" : "nv");
+    vet.setAttribute("data-tip", e.vetting_status === "vetted" ? "V · Vetted" : "NV · Not vetted");
+    vet.setAttribute("title", e.vetting_status === "vetted" ? "V · Vetted" : "NV · Not vetted");
     vet.textContent = e.vetting_status === "vetted" ? "■ V · Vetted" : "□ NV · " + (e.vetting_status || "Unvetted");
     $("#insp-meta").textContent = (e.category || "") + (e.added_ts ? " · added " + fmtAge(e.added_ts) : "");
     $("#insp-title").textContent = e.id;
@@ -2618,7 +2817,7 @@
     const type = tag === "INPUT" ? String(el.type || "text").toLowerCase() : "";
     const inSettingsPane = !!el.closest(".set-section");
     if (el.closest(".tabbar")) return ["←→ tabs", "↓ content", "1-5/6 jump"];
-    if (el.id === "btn-save-storage" || el.id === "btn-reset-storage") return ["Enter activate", "←→ header buttons", "↓ fields", "← sections"];
+    if (el.closest && el.closest(".appearance-head-actions")) return ["Enter activate", "←→ header buttons", "↓ fields", "← sections"];
     if (el.classList.contains("browse-btn")) return ["Enter browse folders", "← path input", "↑↓ fields", "← sections"];
     if (el.id === "btn-save-theme" || el.id === "btn-reset-theme") return ["Enter activate", "←→ header buttons", "↓ themes", "← sections"];
     if (el.classList.contains("set-tab")) return ["↑↓ sections", "→ edit pane", "↑ back to tabs"];
@@ -2632,7 +2831,9 @@
     }
     if (el.classList.contains("ncard") || el.closest(".ncard")) return ["Enter read", "←→↑↓ grid", "r refresh"];
     if (inSettingsPane) {
-      if (el.matches && el.matches('.theme-opt[data-theme-pick]')) return ["Enter select", "↑↓ preview", "← sections"];
+      if (el.classList.contains("theme-filter-pill")) return ["←→ filter", "Enter apply", "↓ themes", "Tab themes"];
+      if (el.classList.contains("titem") && el.closest("#theme-scroll")) return ["↑↓ theme", "Alt+↑↓ ±10", "→/Tab fallbacks", "Ctrl/Cmd+S save"];
+      if (el.matches && el.matches('.theme-opt[data-theme-pick]')) return ["Enter select", "↑↓ preview", "← sections", "Ctrl/Cmd+S save"];
       if (el.classList.contains("tui-opt")) return ["Enter select", "↑↓ switch", "← sections"];
       if (tag === "BUTTON") return ["Enter activate", "↑↓ fields", "← sections"];
       return ["← sections", "↑↓ fields"];
@@ -2649,11 +2850,61 @@
     return (tabHints[tab] || ["↑↓←→ nav"]).concat(["r refresh"]);
   }
 
+  /* Styled hover/focus tooltips for [data-tip] (legend moved out of the footer). */
+  let tipEl = null;
+  let tipTarget = null;
+  function showTip(target) {
+    if (!target) return;
+    if (!tipEl) {
+      tipEl = document.createElement("div");
+      tipEl.className = "omog-tip";
+      tipEl.id = "omog-tip";
+      tipEl.setAttribute("role", "tooltip");
+      tipEl.hidden = true;
+      document.body.appendChild(tipEl);
+    }
+    const text = target.getAttribute("data-tip");
+    if (!text) return;
+    tipTarget = target;
+    tipEl.textContent = text;
+    tipEl.hidden = false;
+    const r = target.getBoundingClientRect();
+    const tw = tipEl.offsetWidth;
+    const th = tipEl.offsetHeight;
+    let left = r.left + r.width / 2 - tw / 2;
+    left = Math.max(6, Math.min(left, window.innerWidth - tw - 6));
+    let top = r.top - th - 8;
+    if (top < 6) top = r.bottom + 8;
+    if (top + th > window.innerHeight - 6) top = Math.max(6, window.innerHeight - th - 6);
+    tipEl.style.left = Math.round(left) + "px";
+    tipEl.style.top = Math.round(top) + "px";
+  }
+  function hideTip(target) {
+    if (!tipEl) return;
+    if (target && tipTarget && target !== tipTarget) return;
+    tipEl.hidden = true;
+    tipTarget = null;
+  }
+  function bindTips() {
+    const find = (e) => (e.target && e.target.closest ? e.target.closest("[data-tip]") : null);
+    document.addEventListener("mouseover", (e) => { const t = find(e); if (t) showTip(t); });
+    document.addEventListener("mouseout", (e) => { const t = find(e); if (t) hideTip(t); });
+    document.addEventListener("focusin", (e) => { const t = find(e); if (t && t.matches(":focus-visible")) showTip(t); else hideTip(); });
+    document.addEventListener("focusout", () => hideTip());
+    window.addEventListener("scroll", () => hideTip(), true);
+    window.addEventListener("resize", () => hideTip());
+  }
+
   function updateFooterHints() {
     const out = $("#foot-hints");
     if (!out) return;
     const active = document.activeElement;
-    const html = hintParts(footerHintParts(active)) + " · " + hintParts(["? keys"]);
+    let parts = footerHintParts(active);
+    const saveSec = active && active.closest && state.tab === "settings" && !anyModalOpen() ? active.closest(".set-section") : null;
+    if (saveSec && $(".appearance-head-actions .btn.primary", saveSec) && !parts.some((x) => x.includes("Ctrl/Cmd+S"))) {
+      parts = parts.concat(["Ctrl/Cmd+S save"]);
+    }
+    const html = hintParts(parts) + " · " + hintParts(["? keys"]);
     if (out.innerHTML !== html) out.innerHTML = html;
   }
 
@@ -3383,6 +3634,8 @@
     bindSettingsForms();
     bindFolderPicker();
     bindFooterHints();
+    bindThemeFilterPills();
+    bindTips();
 
     /* Setup Wizard controls */
     $("#wiz-exit").addEventListener("click", () => go("dashboard"));
@@ -3477,6 +3730,9 @@
       const plainArrow = ["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"].includes(e.key) && !e.altKey && !e.ctrlKey && !e.metaKey;
 
       if (folderModalOpen() && e.key !== "Escape" && e.key !== "Tab" && folderModalKey(e)) return;
+
+      if (settingsSaveShortcut(e)) return;
+      if (themeListKey(e)) return;
 
       if (e.key === "Escape") {
         if (closeAnyModal()) { e.preventDefault(); return; }

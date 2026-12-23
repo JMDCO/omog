@@ -2355,3 +2355,60 @@ select:focus-visible, .chip-select:focus-visible {
 .split-col > h3.theme-list-head { align-items: baseline; }
 .count-pill { line-height: 1.2; }
 
+
+/* ===== Final polish (Dec 23): footer cleanup + tooltips, LIVE PREVIEW heading, theme type filters ===== */
+.footer { justify-content: space-between; }
+.footer .status { margin-left: 0; margin-right: auto; }
+.footer .grp.hints { margin-left: auto; justify-content: flex-end; text-align: right; }
+.footer .grp.hints #foot-hints { min-width: 0; }
+@media (max-width: 720px) {
+  .footer .grp.hints { margin-left: 0; justify-content: flex-start; text-align: left; }
+}
+
+.omog-tip {
+  position: fixed;
+  z-index: 60;
+  max-width: min(320px, calc(100vw - 12px));
+  padding: 5px 9px;
+  border: var(--omog-border-w) solid var(--omog-border-strong);
+  border-radius: var(--omog-radius-1);
+  background: var(--omog-bg-deep);
+  color: var(--omog-text-strong);
+  font-family: var(--font-mono);
+  font-size: var(--omog-fs-xs);
+  line-height: 1.35;
+  box-shadow: 0 4px 14px color-mix(in srgb, var(--omog-bg-deep) 60%, transparent);
+  pointer-events: none;
+  overflow-wrap: anywhere;
+}
+.omog-tip[hidden] { display: none; }
+
+.theme-filter-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 0 0 8px;
+  min-width: 0;
+}
+.theme-filter-pill {
+  padding: 2px 11px;
+  border: var(--omog-border-w) solid var(--omog-border-strong);
+  border-radius: 999px;
+  background: var(--omog-bg);
+  color: var(--omog-text);
+  font-family: var(--font-mono);
+  font-size: var(--omog-fs-xs);
+  font-weight: 600;
+  letter-spacing: var(--omog-track-label);
+  text-transform: uppercase;
+  line-height: 1.5;
+}
+.theme-filter-pill:hover { border-color: var(--omog-accent); color: var(--omog-text-strong); }
+.theme-filter-pill[aria-checked="true"] {
+  border-color: var(--omog-accent);
+  background: var(--omog-accent-soft);
+  color: var(--omog-text-strong);
+}
+.theme-scroll .titem[hidden] { display: none; }
+.theme-filter-empty { padding: 10px; }
+.split-col > h3.theme-preview-head { white-space: nowrap; }

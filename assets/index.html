@@ -85,7 +85,7 @@
           </div>
         </section>
         <aside class="attn" id="attn" aria-label="Need attention" hidden>
-          <div class="head"><span class="bang" aria-hidden="true">!</span><span class="eyebrow">NEED ATTN.</span></div>
+          <div class="head"><span class="bang" aria-hidden="true" title="! · Attention" data-tip="! · Attention: items needing your review">!</span><span class="eyebrow">NEED ATTN.</span></div>
           <div class="body" id="attn-body"></div>
         </aside>
       </div>
@@ -103,9 +103,9 @@
               <span class="count" id="dash-dl-count">0</span>
               <div class="right">
                 <div class="avnv" data-group="dash-dl" role="group" aria-label="Vetting filter">
-                  <button type="button" data-mode="A" aria-pressed="false" title="All">A</button>
-                  <button type="button" data-mode="V" aria-pressed="true" title="Vetted">V</button>
-                  <button type="button" data-mode="NV" aria-pressed="false" title="Not Vetted">NV</button>
+                  <button type="button" data-mode="A" aria-pressed="false" title="All · vetted and not vetted" data-tip="All · vetted and not vetted">A</button>
+                  <button type="button" data-mode="V" aria-pressed="true" title="V · Vetted" data-tip="V · Vetted">V</button>
+                  <button type="button" data-mode="NV" aria-pressed="false" title="NV · Not vetted" data-tip="NV · Not vetted">NV</button>
                 </div>
               </div>
             </header>
@@ -118,9 +118,9 @@
               <span class="count" id="dash-ul-count">0</span>
               <div class="right">
                 <div class="avnv" data-group="dash-ul" role="group" aria-label="Vetting filter">
-                  <button type="button" data-mode="A" aria-pressed="false" title="All">A</button>
-                  <button type="button" data-mode="V" aria-pressed="true" title="Vetted">V</button>
-                  <button type="button" data-mode="NV" aria-pressed="false" title="Not Vetted">NV</button>
+                  <button type="button" data-mode="A" aria-pressed="false" title="All · vetted and not vetted" data-tip="All · vetted and not vetted">A</button>
+                  <button type="button" data-mode="V" aria-pressed="true" title="V · Vetted" data-tip="V · Vetted">V</button>
+                  <button type="button" data-mode="NV" aria-pressed="false" title="NV · Not vetted" data-tip="NV · Not vetted">NV</button>
                 </div>
               </div>
             </header>
@@ -178,9 +178,9 @@
             <span class="fdiv" aria-hidden="true"></span>
             <span class="avnv-label">VETTING</span>
             <div class="avnv" data-group="search" role="group" aria-label="Vetting filter">
-              <button type="button" data-mode="A" aria-pressed="false" title="All">A</button>
-              <button type="button" data-mode="V" aria-pressed="true" title="Vetted">V</button>
-              <button type="button" data-mode="NV" aria-pressed="false" title="Not Vetted">NV</button>
+              <button type="button" data-mode="A" aria-pressed="false" title="All · vetted and not vetted" data-tip="All · vetted and not vetted">A</button>
+              <button type="button" data-mode="V" aria-pressed="true" title="V · Vetted" data-tip="V · Vetted">V</button>
+              <button type="button" data-mode="NV" aria-pressed="false" title="NV · Not vetted" data-tip="NV · Not vetted">NV</button>
             </div>
           </div>
         </div>
@@ -255,9 +255,9 @@
           <span class="fdiv" aria-hidden="true"></span>
           <span class="avnv-label">VETTING</span>
           <div class="avnv" data-group="traffic" role="group" aria-label="Vetting filter">
-            <button type="button" data-mode="A" aria-pressed="false" title="All">A</button>
-            <button type="button" data-mode="V" aria-pressed="true" title="Vetted">V</button>
-            <button type="button" data-mode="NV" aria-pressed="false" title="Not Vetted">NV</button>
+            <button type="button" data-mode="A" aria-pressed="false" title="All · vetted and not vetted" data-tip="All · vetted and not vetted">A</button>
+            <button type="button" data-mode="V" aria-pressed="true" title="V · Vetted" data-tip="V · Vetted">V</button>
+            <button type="button" data-mode="NV" aria-pressed="false" title="NV · Not vetted" data-tip="NV · Not vetted">NV</button>
           </div>
         </div>
       </div>
@@ -334,9 +334,9 @@
           <span class="fdiv" aria-hidden="true"></span>
           <span class="avnv-label">VETTING</span>
           <div class="avnv" data-group="library" role="group" aria-label="Vetting filter">
-            <button type="button" data-mode="A" aria-pressed="false" title="All">A</button>
-            <button type="button" data-mode="V" aria-pressed="true" title="Vetted">V</button>
-            <button type="button" data-mode="NV" aria-pressed="false" title="Not Vetted">NV</button>
+            <button type="button" data-mode="A" aria-pressed="false" title="All · vetted and not vetted" data-tip="All · vetted and not vetted">A</button>
+            <button type="button" data-mode="V" aria-pressed="true" title="V · Vetted" data-tip="V · Vetted">V</button>
+            <button type="button" data-mode="NV" aria-pressed="false" title="NV · Not vetted" data-tip="NV · Not vetted">NV</button>
           </div>
         </div>
       </div>
@@ -715,13 +715,6 @@
 
   <!-- ============ Shared footer ============ -->
   <footer class="footer">
-    <div class="grp">
-      <span class="lbl">Legend</span>
-      <span class="lg"><span class="mk v">V</span> Vetted</span>
-      <span class="lg"><span class="mk nv">NV</span> Not vetted</span>
-      <span class="lg"><span class="mk att">!</span> Attention</span>
-    </div>
-    <span class="sep"></span>
     <div class="grp status">
       <span class="lbl">Status</span>
       <span><span class="dot"></span>daemon <b id="foot-daemon">running</b></span>
@@ -729,8 +722,7 @@
       <span>give-back <b id="foot-giveback">OFF</b></span>
       <span class="foot-msg" id="foot-status-msg"></span>
     </div>
-    <span class="sep"></span>
-    <div class="grp">
+    <div class="grp hints">
       <span class="lbl">Hints</span>
       <span id="foot-hints"><kbd>1-5</kbd> <kbd>6</kbd> tabs · <kbd>↑↓←→</kbd> nav · <kbd>r</kbd> refresh · <kbd>Shift+R</kbd> all · <kbd>/</kbd> search · <kbd>?</kbd> keys</span>
     </div>
@@ -744,7 +736,7 @@
       <div class="modal-title">
         <div class="modal-kicker">
           <span class="tag model" id="insp-cat">Model</span>
-          <span class="vetpill v" id="insp-vet">■ V · Vetted</span>
+          <span class="vetpill v" id="insp-vet" title="V · Vetted" data-tip="V · Vetted">■ V · Vetted</span>
           <span class="mono muted" id="insp-meta"></span>
         </div>
         <h2 id="insp-title">Inspect</h2>
