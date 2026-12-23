@@ -2515,3 +2515,58 @@ select:focus-visible, .chip-select:focus-visible {
 @media (prefers-reduced-motion: reduce) {
   .news-refresh-spin { animation-duration: 2.4s; }
 }
+
+/* ===== Checkbox spacing polish (Dec 23): comfortable whitespace on every checkbox card/pill =====
+   Reference: the News story-type filters render 41.8px tall on desktop (stretched to the search box).
+   Plain .check labels had padding: 0 14px, so their border sat ~1px from the 18px box (20.8px tall). */
+.check {
+  min-height: 42px;
+  padding-top: 8px;
+  padding-bottom: 8px;
+  line-height: 1.3;
+}
+.vital-picks { grid-auto-rows: minmax(42px, auto); }
+.vital-picks .check { align-items: center; }
+
+/* Feed (06) & tracker (07) row toggles: label-less square checkboxes inside padded rows.
+   Give the box breathing room while keeping it square; the row card keeps its own padding. */
+.feed-row .row-check,
+.tracker-row .row-check {
+  justify-content: center;
+  min-width: 34px;
+  min-height: 34px;
+  padding: 6px;
+}
+
+/* Setup Wizard step 3 uses native checkboxes: give each option the same padded card treatment. */
+.wizard-field label:has(> input[type="checkbox"]) {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 42px;
+  padding: 8px 14px;
+  border: var(--omog-border-w) solid var(--omog-border-strong);
+  background: var(--omog-bg);
+  font-size: var(--omog-fs-sm);
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  cursor: pointer;
+  user-select: none;
+}
+.wizard-field label:has(> input[type="checkbox"]:checked) {
+  color: var(--omog-text-strong);
+  background: var(--omog-accent-soft);
+  border-color: var(--omog-accent);
+}
+.wizard-field label > input[type="checkbox"] {
+  flex: none;
+  width: 18px;
+  height: 18px;
+  margin: 0;
+  padding: 0;
+  accent-color: var(--omog-accent);
+}
+.wizard-field label:has(> input[type="checkbox"]:focus-visible) {
+  outline: 3px solid var(--omog-focus);
+  outline-offset: 2px;
+}
