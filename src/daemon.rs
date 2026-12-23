@@ -3148,12 +3148,15 @@ mod v2_phase2_tests {
         assert!(html.contains("data-cat=\"policy\""));
         assert!(html.contains("01 Appearance &amp; Themes"));
         assert!(html.contains("02 Dashboard &amp; Vitals"));
-        assert!(html.contains("08 Keybinds"));
+        assert!(html.contains("07 Daemon &amp; Setup Wizard"));
+        assert!(!html.contains("08 Keybinds"));
+        assert!(!html.contains("settings-keybinds-body"));
         assert!(html.contains("id=\"about-backdrop\""));
         assert!(html.contains("id=\"inspect-backdrop\""));
         assert!(html.contains("id=\"news-backdrop\""));
         assert!(html.contains("id=\"keybinds-backdrop\""));
-        assert!(html.contains("<kbd>?</kbd> keys"));
+        assert!(html.contains("<kbd>?</kbd> keybinds"));
+        assert!(!html.contains("<kbd>?</kbd> keys"));
         assert!(!html.contains("tailwindcss"));
         assert!(!html.contains("cdn.tailwind"));
 

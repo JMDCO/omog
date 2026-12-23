@@ -13,7 +13,7 @@ All notable changes to Omog are recorded here.
 - News poller with 28 curated RSS/Atom feeds and opt-in `Policy & Access` (zero policy network calls while off), with ETag / Last-Modified conditional requests.
 - Opt-in Give-Back Seeding.
 - Context-aware `r` refresh per tab and `Shift+R` global refresh.
-- `?` Keybinds modal and Settings → 08 Keybinds, driven by one shared keybind table.
+- `?` Keybinds modal, driven by one shared keybind table.
 - Starter catalogs: curated tools, 15 datasets, and 28 news feeds.
 - MCP server over stdio and localhost HTTP `/mcp`; 4-step Setup Wizard (`omog setup`, alias `omog init`).
 

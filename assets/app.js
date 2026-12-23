@@ -16,7 +16,7 @@
     onboarding: "Refresh Setup Wizard (r · Shift+R all)",
   };
 
-  /* Single authoritative keybinds table rendered in BOTH ? modal and Settings 08 */
+  /* Single authoritative keybinds table rendered in the ? Keybinds modal */
   const KEYBINDS = [
     { keys: ["1", "2", "3", "4", "5"], action: "Switch main tabs (Dashboard, Search, Traffic, Library, News)" },
     { keys: ["6", "S"], action: "Open Settings" },
@@ -202,9 +202,7 @@
 
   function initKeybindsTables() {
     const html = renderKeybindsHtml();
-    const sBody = $("#settings-keybinds-body");
     const mBody = $("#keybinds-modal-body");
-    if (sBody) sBody.innerHTML = html;
     if (mBody) mBody.innerHTML = html;
   }
 
@@ -2304,7 +2302,7 @@
       }
     }
 
-    /* Settings left stack: Up/Down walks 01 → 08 and activates each section. */
+    /* Settings left stack: Up/Down walks 01 → 07 and activates each section. */
     if (cur.classList.contains("set-tab")) {
       const tabs = items.filter((el) => el.classList.contains("set-tab"));
       const i = tabs.indexOf(cur);
@@ -2401,7 +2399,7 @@
     }
     if (cur.classList.contains("ncard") && newsGridNav(e, cur, items)) return;
     /* Settings: ArrowDown from anywhere in the top bar lands on the active left-stack section
-       (01–08), falling back to 01, instead of jumping into the right-hand content pane. */
+       (01–07), falling back to 01, instead of jumping into the right-hand content pane. */
     if (key === "ArrowDown" && state.tab === "settings" && cur.closest(".tabbar")) {
       const tabs = items.filter((el) => el.classList.contains("set-tab"));
       const target = tabs.find((el) => el.getAttribute("aria-selected") === "true") || tabs[0];
@@ -2951,7 +2949,7 @@
     if (saveSec && $(".appearance-head-actions .btn.primary", saveSec) && !parts.some((x) => x.includes("Ctrl/Cmd+S"))) {
       parts = parts.concat(["Ctrl/Cmd+S save"]);
     }
-    const html = hintParts(parts) + " · " + hintParts(["? keys"]);
+    const html = hintParts(parts) + " · " + hintParts(["? keybinds"]);
     if (out.innerHTML !== html) out.innerHTML = html;
   }
 
@@ -3584,6 +3582,8 @@
 
     /* Settings nav & controls */
     function openSettingsSection(sec) {
+      // Removed sections (e.g. the old 08 Keybinds) fall back cleanly to 01 Appearance.
+      if (!$(`.set-tab[data-set="${sec}"]`)) sec = "appearance";
       $$(".set-tab").forEach((x) => x.setAttribute("aria-selected", String(x.dataset.set === sec)));
       $$(".set-section").forEach((s) => { s.hidden = s.dataset.set !== sec; });
       if (sec !== "appearance") resetStagedTheme(true);

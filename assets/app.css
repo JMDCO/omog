@@ -1557,7 +1557,7 @@ a.btn.news-read-more[aria-disabled="true"] { opacity: 0.45; cursor: not-allowed;
   font-size: var(--omog-fs-xs);
 }
 
-/* Shared Keybinds table (Settings 08 + ? modal) */
+/* Keybinds table (? Keybinds modal) */
 .keybinds-table {
   width: 100%;
   border-collapse: collapse;

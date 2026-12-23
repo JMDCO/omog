@@ -22,7 +22,7 @@ Omog is a clean-room, single-binary Rust peer-to-peer client and hub for open-so
 - **MCP server:** stdio (`omog mcp`) and localhost HTTP (`omog mcp --http 127.0.0.1:7879`).
 - **Setup Wizard:** 4-step first-run wizard (`omog setup`, alias `omog init`).
 - **Context-aware refresh:** `r` refreshes the active tab; `Shift+R` runs a global refresh.
-- **Keybinds:** `?` opens the Keybinds modal from any tab; the same table is listed read-only in Settings → 08 Keybinds.
+- **Keybinds:** `?` opens the Keybinds modal from any tab; Settings lists sections 01–07 only.
 - **Storage pipeline:** staging, quarantine, and state are kept separate from the library; verification checks NTFS path safety, `O_NOFOLLOW`, SHA-256, and GGUF / SafeTensors / tool headers before promotion.
 
 ## Default locations

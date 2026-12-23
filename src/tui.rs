@@ -36,7 +36,7 @@ pub const NEWS_COOLDOWN_SECS: u64 = 90;
 pub const NARROW_COLS: u16 = 100;
 
 // ---------------------------------------------------------------------------
-// Shared keybind table: drives the ? Keybinds modal AND Settings -> 08 Keybinds.
+// Shared keybind table: drives the ? Keybinds modal (Settings has sections 01–07 only).
 // ---------------------------------------------------------------------------
 
 #[derive(Debug, Clone, Copy)]
@@ -166,7 +166,7 @@ enum InputTarget {
 
 pub const TRAFFIC_SUBS: [&str; 5] = ["Models", "Tools", "Datasets", "Quarantine", "Give-Back"];
 pub const LIBRARY_SUBS: [&str; 3] = ["Models", "Tools", "Datasets"];
-pub const SETTINGS_SECTIONS: [&str; 8] = [
+pub const SETTINGS_SECTIONS: [&str; 7] = [
     "01 Appearance & Themes",
     "02 Dashboard & Vitals",
     "03 Storage & Paths",
@@ -174,7 +174,6 @@ pub const SETTINGS_SECTIONS: [&str; 8] = [
     "05 Give-Back Seeding",
     "06 News & Feeds",
     "07 Daemon & Setup Wizard",
-    "08 Keybinds",
 ];
 
 fn type_letter(item_type: &str) -> &'static str {
@@ -1771,7 +1770,7 @@ fn footer_hints(tab: Tab) -> String {
         Tab::News => "/ filter · 7/8/9 categories · Enter read",
         Tab::Settings => "[ ] section · ↑↓ rows · Enter/Space toggle/edit",
     };
-    format!("HINTS  1-6 tabs · ↑↓ nav · {specific} · r refresh · Shift+R all · / search · ? keys")
+    format!("HINTS  1-6 tabs · ↑↓ nav · {specific} · r refresh · Shift+R all · / search · ? keybinds")
 }
 
 fn render_footer(f: &mut Frame, area: Rect, st: &TuiState, pal: &Pal) {
@@ -2726,16 +2725,18 @@ fn draw_settings(f: &mut Frame, area: Rect, st: &mut TuiState, pal: &Pal) {
         let c = Layout::default().direction(Direction::Horizontal).constraints([Constraint::Length(30), Constraint::Min(20)]).split(area);
         (c[0], c[1])
     };
+    // Unknown / removed section (e.g. the old 08 Keybinds) falls back cleanly to 01 Appearance.
+    let sec = if st.settings_section < SETTINGS_SECTIONS.len() { st.settings_section } else { 0 };
     if narrow {
         let mut spans = Vec::new();
-        spans.extend(sub_spans(SETTINGS_SECTIONS.iter().map(|s| s.to_string()).collect(), st.settings_section, pal));
+        spans.extend(sub_spans(SETTINGS_SECTIONS.iter().map(|s| s.to_string()).collect(), sec, pal));
         f.render_widget(Paragraph::new(Line::from(spans)).wrap(Wrap { trim: false }).block(block("Settings", false, pal)), left);
     } else {
         let lines: Vec<Line<'static>> = SETTINGS_SECTIONS
             .iter()
             .enumerate()
             .map(|(i, s)| {
-                let on = i == st.settings_section;
+                let on = i == sec;
                 Line::from(Span::styled(
                     format!("{} {s} ", if on { "▸" } else { " " }),
                     if on {
@@ -2749,7 +2750,6 @@ fn draw_settings(f: &mut Frame, area: Rect, st: &mut TuiState, pal: &Pal) {
         f.render_widget(Paragraph::new(lines).block(block("Settings", false, pal)), left);
     }
 
-    let sec = st.settings_section;
     let row = st.settings_row;
     let sel = |i: usize| {
         if i == row {
@@ -2820,9 +2820,8 @@ fn draw_settings(f: &mut Frame, area: Rect, st: &mut TuiState, pal: &Pal) {
             lines.push(Line::from(format!("Setup completed: {}", if st.cfg.setup_completed { "yes" } else { "no" })));
             lines.push(Line::from("Re-run the 4-step Setup Wizard with: omog setup"));
         }
-        _ => {
-            lines.extend(keybind_lines(pal));
-        }
+        // Out-of-range sections are mapped to 01 above; nothing else to render.
+        _ => {}
     }
     lines.push(Line::from(""));
     lines.push(Line::from(Span::styled("changes apply instantly", Style::default().fg(pal.fg))));
@@ -3715,7 +3714,7 @@ mod tests {
         }
         assert!(screen.contains("VETTING: ON"), "{screen}");
         assert!(screen.contains("GIVE-BACK: OFF"), "{screen}");
-        assert!(screen.contains("? keys"), "footer hints end with ? keys\n{screen}");
+        assert!(screen.contains("? keybinds"), "footer hints end with ? keybinds\n{screen}");
         for (key, tab) in [('2', Tab::Search), ('3', Tab::Traffic), ('4', Tab::Library), ('5', Tab::News), ('6', Tab::Settings), ('1', Tab::Dashboard)] {
             press(&mut st, &db, KeyCode::Char(key));
             assert_eq!(st.tab, tab);
@@ -3834,14 +3833,16 @@ mod tests {
         press(&mut st, &db, KeyCode::Char('?'));
         assert!(!st.keybinds_open);
 
-        // Settings 08 Keybinds renders the same table.
+        // Settings lists sections 01–07 only; keybinds live in the ? modal.
         st.tab = Tab::Settings;
+        let screen = draw_sized(&mut t, &mut st);
+        assert!(screen.contains("07 Daemon & Setup Wizard"), "{screen}");
+        assert!(!screen.contains("08 Keybinds"), "{screen}");
+        // A stale removed section index (old 08) falls back to 01 Appearance.
         st.settings_section = 7;
         let screen = draw_sized(&mut t, &mut st);
-        for kb in KEYBINDS {
-            assert!(screen.contains(kb.keys), "{}\n{screen}", kb.keys);
-        }
-        assert!(screen.contains("Read-only for beta"), "{screen}");
+        assert!(screen.contains("01 Appearance & Themes"), "{screen}");
+        assert!(screen.contains("TUI THEME"), "{screen}");
     }
 
     #[test]
