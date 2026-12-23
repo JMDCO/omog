@@ -1823,7 +1823,8 @@ async fn news_refresh_handler(State(st): State<AppState>) -> Response {
     }
 }
 
-async fn news_read_handler(State(st): State<AppState>, AxumPath(id): AxumPath<String>) -> Response {
+/// POST /v1/news/{id}/read with no body (or {"read": true}) marks read; {"read": false} marks unread.
+async fn news_read_handler(State(st): State<AppState>, AxumPath(id): AxumPath<String>, body: axum::body::Bytes) -> Response {
     let policy_enabled = st.cfg.read().expect("cfg lock").news_policy_enabled;
     if let Ok(item) = st.db.get_news_item(&id)
         && item.kind == "policy"
@@ -1831,7 +1832,22 @@ async fn news_read_handler(State(st): State<AppState>, AxumPath(id): AxumPath<St
     {
         return json_error(StatusCode::NOT_FOUND, format!("news item '{id}'"));
     }
-    match st.db.mark_news_read(&id) {
+    let mut want_read = true;
+    if !body.is_empty() {
+        match serde_json::from_slice::<serde_json::Value>(&body) {
+            Ok(v) => {
+                if let Some(b) = v.get("read") {
+                    match b.as_bool() {
+                        Some(b) => want_read = b,
+                        None => return json_error(StatusCode::BAD_REQUEST, "'read' must be a boolean".to_string()),
+                    }
+                }
+            }
+            Err(e) => return json_error(StatusCode::BAD_REQUEST, format!("invalid JSON body: {e}")),
+        }
+    }
+    let result = if want_read { st.db.mark_news_read(&id) } else { st.db.mark_news_unread(&id) };
+    match result {
         Ok(item) => Json(json!({ "item": item })).into_response(),
         Err(OmogError::NotFound(m)) => json_error(StatusCode::NOT_FOUND, m),
         Err(e) => json_error(StatusCode::INTERNAL_SERVER_ERROR, e),
@@ -2669,6 +2685,30 @@ mod v2_phase1_tests {
         assert!(ids(&v).is_empty());
     }
 
+    #[tokio::test]
+    async fn news_read_endpoint_can_mark_unread_and_persists() {
+        let st = state();
+        seed_news(&st.db);
+        let app = build_router(st.clone());
+        let (code, body) = call(&app, "POST", "/v1/news/m1/read", None).await;
+        assert_eq!(code, StatusCode::OK);
+        assert!(j(&body)["item"]["read_at"].is_string());
+        // Mark unread via {"read": false}; persisted in SQLite.
+        let (code, body) = call(&app, "POST", "/v1/news/m1/read", Some(r#"{"read":false}"#)).await;
+        assert_eq!(code, StatusCode::OK);
+        assert!(j(&body)["item"]["read_at"].is_null());
+        assert!(st.db.get_news_item("m1").unwrap().read_at.is_none());
+        // Explicit {"read": true} marks read again.
+        let (code, body) = call(&app, "POST", "/v1/news/m1/read", Some(r#"{"read":true}"#)).await;
+        assert_eq!(code, StatusCode::OK);
+        assert!(j(&body)["item"]["read_at"].is_string());
+        let (code, _) = call(&app, "POST", "/v1/news/m1/read", Some(r#"{"read":"no"}"#)).await;
+        assert_eq!(code, StatusCode::BAD_REQUEST);
+        let (code, _) = call(&app, "POST", "/v1/news/missing/read", Some(r#"{"read":false}"#)).await;
+        assert_eq!(code, StatusCode::NOT_FOUND);
+    }
+
+
     const RSS: &str = r#"<?xml version="1.0"?><rss version="2.0"><channel><title>Feed</title>
 <item><title>Model &amp; release</title><link>https://example.invalid/a</link><description>&lt;p&gt;Hello model&lt;/p&gt;</description><pubDate>Mon, 21 Dec 2026 10:00:00 +0000</pubDate></item>
 <item><title><![CDATA[Second story]]></title><link>https://example.invalid/b</link><description>Body</description><pubDate>Sun, 20 Dec 2026 10:00:00 GMT</pubDate></item>
@@ -3271,14 +3311,15 @@ mod v2_phase2_tests {
             assert!(!html.contains(needle), "index.html still contains stub marker {needle}");
             assert!(!js.contains(needle), "app.js still contains stub marker {needle}");
         }
-        assert!(html.contains("id=\"news-pull\" type=\"button\" title="));
-        assert!(html.contains("id=\"news-inspect\""));
+        // Beta: Pull (and the pull-only Inspect) removed from the News Article modal.
+        assert!(!html.contains("id=\"news-pull\""));
+        assert!(!html.contains("id=\"news-inspect\""));
         assert!(html.contains("id=\"news-read-more\""));
         assert!(!html.contains("id=\"news-ext\""));
         assert!(html.contains("id=\"tick-open-news\""));
         assert!(html.contains("id=\"traffic-filter-status\""));
         assert!(html.contains("id=\"library-seeding-only\""));
-        assert!(js.contains("/pull\", { method: \"POST\" }"));
+        assert!(!js.contains("/pull\", { method: \"POST\" }"));
         assert!(js.contains("/v1/tools/refresh"));
         assert!(js.contains("data-copy-path"));
         assert!(js.contains("data-review-quarantine"));

@@ -696,7 +696,11 @@ main { min-height: 0; min-width: 0; position: relative; }
 .set-tab:hover { border-color: var(--omog-border-strong); color: var(--omog-text-strong); }
 .set-tab[aria-selected="true"] { border-color: var(--omog-accent); background: var(--omog-accent-soft); color: var(--omog-text-strong); font-weight: 600; box-shadow: inset 3px 0 0 var(--omog-accent); }
 .set-tab[aria-selected="true"] .n { color: var(--omog-accent); }
-.set-pane { min-height: 0; overflow-y: auto; overflow-x: hidden; }
+/* position: relative makes the scrolling pane the containing block for absolutely
+   positioned descendants (hidden .check inputs, .sr-only text). Otherwise they are
+   placed against <main>, escape the pane's overflow clipping, and stretch the whole
+   page (outer scrollbar + blank space below the footer on tall panes like 06/07). */
+.set-pane { position: relative; min-height: 0; overflow-y: auto; overflow-x: hidden; }
 .set-section { display: block; min-width: 0; }
 .set-section[hidden] { display: none; }
 .set-pane .panel-head {
@@ -1103,7 +1107,6 @@ button.brand:focus-visible { outline: 2px solid var(--omog-focus); outline-offse
 .news-article .item-line { display: flex; align-items: center; gap: 10px; padding: 10px 12px; border: 1px solid var(--omog-border); border-radius: 7px; background: var(--omog-surface-2); font-family: var(--font-mono); color: var(--omog-text-strong); }
 a.btn.news-read-more { text-decoration: none; }
 a.btn.news-read-more[aria-disabled="true"] { opacity: 0.45; cursor: not-allowed; }
-.news-modal .btn[aria-disabled="true"] { opacity: 0.45; cursor: not-allowed; }
 .news-read-note { color: var(--omog-ok); }
 .news-modal .modal-foot { flex-wrap: wrap; }
 
@@ -1435,9 +1438,27 @@ a.btn.news-read-more[aria-disabled="true"] { opacity: 0.45; cursor: not-allowed;
   font-size: var(--omog-fs-sm);
 }
 
-/* Unread indicator on News card */
+/* Read News cards: dimmed, brightening back up on hover / keyboard focus.
+   High-Contrast mode keeps read cards fully crisp (no dimming) for WCAG AAA legibility. */
 .ncard.read {
-  opacity: 0.78;
+  opacity: 0.62;
+  background: var(--omog-bg-sunken);
+  transition: opacity 140ms ease, background 140ms ease, border-color 140ms ease;
+}
+.ncard.read:hover,
+.ncard.read:focus-visible,
+.ncard.read:focus-within {
+  opacity: 1;
+  background: var(--omog-surface);
+}
+[data-theme="high-contrast"] .ncard.read,
+[data-theme="high-contrast"] .ncard.read:hover,
+[data-theme="high-contrast"] .ncard.read:focus-visible {
+  opacity: 1;
+  border-style: dashed;
+}
+@media (prefers-reduced-motion: reduce) {
+  .ncard.read { transition: none; }
 }
 
 /* Terms-gated notice */
@@ -1708,11 +1729,6 @@ html, body, .app {
   }
 }
 
-/* News Article modal: linked item + Pull status (high contrast) */
-.news-linked { padding: 8px 20px; color: var(--omog-text, inherit); font-weight: 600; }
-.news-pull-status { margin: 0 20px 12px; padding: 8px 12px; border: 2px solid currentColor; border-radius: 8px; font-weight: 600; }
-.news-pull-status.ok { color: var(--omog-ok); }
-.news-pull-status.warn { color: var(--omog-warn); }
 
 /* ==========================================================================
    DBS-37 · laptop/narrow width fit: toolbars wrap, theme cards fluid, footer wraps
@@ -2415,3 +2431,31 @@ select:focus-visible, .chip-select:focus-visible {
 .theme-scroll .titem[hidden] { display: none; }
 .theme-filter-empty { padding: 10px; }
 .split-col > h3.theme-preview-head { white-space: nowrap; }
+
+/* ===== Morning polish (Dec 23): ? Keybinds modal bounded + keyboard-scrollable ===== */
+.keybinds-modal {
+  width: min(92vw, 680px);
+  max-height: min(90vh, calc(100vh - 48px));
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+.keybinds-modal .modal-head,
+.keybinds-modal .modal-foot { flex: 0 0 auto; }
+.keybinds-modal .keybinds-modal-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  overscroll-behavior: contain;
+  padding: 14px 20px;
+  scroll-behavior: smooth;
+}
+.keybinds-modal .keybinds-modal-body:focus-visible { outline-offset: -3px; }
+@media (prefers-reduced-motion: reduce) {
+  .keybinds-modal .keybinds-modal-body { scroll-behavior: auto; }
+}
+
+/* News tab: All / Unread / Read filter pills */
+.news-read-filter { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; min-width: 0; }
+.news-read-pill { align-self: center; }

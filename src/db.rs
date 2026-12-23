@@ -1829,6 +1829,18 @@ impl Database {
         self.get_news_item(id)
     }
 
+    /// Marks a news item unread (clears read_at) so it shows as unread again after reload.
+    pub fn mark_news_unread(&self, id: &str) -> Result<NewsItem> {
+        {
+            let conn = self.conn.lock().expect("db lock poisoned");
+            let n = conn.execute("UPDATE news_items SET read_at = NULL WHERE id = ?1", params![id])?;
+            if n == 0 {
+                return Err(OmogError::NotFound(format!("news item '{id}'")));
+            }
+        }
+        self.get_news_item(id)
+    }
+
     pub fn get_news_feed_cache(&self, feed_id: &str) -> Result<Option<(Option<String>, Option<String>)>> {
         let conn = self.conn.lock().expect("db lock poisoned");
         let row = conn

@@ -32,6 +32,7 @@
     { keys: ["Alt+↑", "Alt+↓"], action: "Settings 01 theme list: skip 10 themes at a time" },
     { keys: ["→", "Tab"], action: "Settings 01 theme list: jump down to Built-in Fallbacks (Dark)" },
     { keys: ["Shift+Tab"], action: "Settings 01 theme list: jump back up to the theme type filter pills" },
+    { keys: ["↑", "↓", "PgUp", "PgDn", "Home", "End"], action: "? Keybinds modal: scroll the shortcuts list" },
     { keys: ["←", "→"], action: "Settings 01 theme type filters (All / Dark / Light / HC): move across and apply" },
   ];
 
@@ -84,7 +85,7 @@
     libSeedingOnly: false,
     libSort: "name",
     newsItem: null,
-    newsLinked: null,
+    newsReadFilter: "all",
   };
 
   function esc(s) {
@@ -959,7 +960,16 @@
     // Re-rendering replaces the cards; keep the News modal's Esc return target pointing at the live card.
     const ret = state.modalReturn;
     const retNewsId = ret && ret.classList && ret.classList.contains("ncard") ? ret.dataset.newsId : null;
-    grid.innerHTML = state.news.map((item) => {
+    const rf = state.newsReadFilter || "all";
+    const shown = state.news.filter((item) => rf === "all" || (rf === "read" ? !!item.read_at : !item.read_at));
+    if (!shown.length) {
+      grid.innerHTML = '<div class="empty-state" style="grid-column:1/-1">' + (rf === "unread"
+        ? "No unread stories match the current filters."
+        : "No read stories match the current filters.") + "</div>";
+      if (retNewsId && !document.contains(ret)) state.modalReturn = $('#news-read-filter .news-read-pill[aria-checked="true"]');
+      return;
+    }
+    grid.innerHTML = shown.map((item) => {
       return '<article class="ncard' + (item.read_at ? " read" : "") + '" tabindex="0" role="button" data-news-id="' + esc(item.id) + '">'
         + '<div class="ntop">' + kindTag(item.kind) + '<span class="mono muted nsrc">' + esc(item.source) + '</span><span class="mono muted nage">' + esc(fmtAge(item.published_ts)) + "</span></div>"
         + "<h3>" + esc(item.title) + "</h3>"
@@ -1749,18 +1759,9 @@
     openBackdrop("inspect-backdrop", trigger, ".modal-x");
   }
 
-  function setNewsPullStatus(msg, kind) {
-    const el = $("#news-pull-status");
-    if (!el) return;
-    el.hidden = !msg;
-    el.textContent = msg || "";
-    el.className = "news-pull-status mono" + (kind ? " " + kind : "");
-  }
-
   async function openNewsModal(item, trigger) {
     if (!item) return;
     state.newsItem = item;
-    state.newsLinked = null;
     const cat = $("#news-cat");
     cat.className = "tag " + (item.kind === "tools" ? "tool" : item.kind === "datasets" ? "dataset" : item.kind === "policy" ? "policy" : "model");
     cat.textContent = item.kind || "models";
@@ -1771,23 +1772,10 @@
     setNewsReadMore(item.url);
     const note = $("#news-read-note");
     if (note) note.hidden = !item.read_at;
-    setNewsPullStatus("", "");
-    $("#news-linked").hidden = true;
-    $("#news-inspect").hidden = true;
-    const pull = $("#news-pull");
-    // Policy stories are general/non-downloadable: no Pull (spec §9.2).
-    const policy = String(item.kind || "").toLowerCase() === "policy";
-    pull.hidden = policy;
-    pull.disabled = false;
-    pull.removeAttribute("aria-disabled");
-    pull.removeAttribute("data-tip");
-    pull.textContent = "Pull";
-    pull.title = "Checking whether this story links to a pullable catalog item…";
-    state.newsPullPreview = null;
+    syncNewsMarkUnread(item);
     openBackdrop("news-backdrop", trigger, ".modal-x");
     updateFooterHints();
     await markNewsRead(item);
-    if (!policy) await previewNewsPull(item);
   }
 
   /* Read More: a real link to the source article (new tab). Without a valid http(s)
@@ -1820,118 +1808,60 @@
     }
   }
 
-  /* Ask the daemon (read-only GET) whether Pull can queue a catalog item for this story,
-     so Pull shows a clear enabled/disabled state before it is pressed. */
-  async function previewNewsPull(item) {
-    const pull = $("#news-pull");
-    try {
-      const res = await api("/v1/news/" + encodeURIComponent(item.id) + "/pull");
-      if (state.newsItem !== item || $("#news-backdrop").hidden) return;
-      state.newsPullPreview = res;
-      applyNewsPullPreview(res);
-    } catch (_) {
-      if (state.newsItem !== item) return;
-      // Preview unavailable: keep Pull active; pressing it still resolves via POST and reports the outcome.
-      pull.title = "Queue the linked catalog item for approval";
-    }
-  }
-
-  function setPullUnavailable(pull, why) {
-    pull.setAttribute("aria-disabled", "true");
-    pull.title = why;
-    pull.setAttribute("data-tip", why);
-  }
-
-  function applyNewsPullPreview(res) {
-    const pull = $("#news-pull");
-    pull.removeAttribute("data-tip");
-    if (res.item_id && res.action !== "unpullable") showNewsLinked(res.item_id, res.item_id);
-    if (res.action === "pullable") {
-      pull.removeAttribute("aria-disabled");
-      pull.textContent = "Pull";
-      pull.title = res.message || "Queue the linked catalog item for approval";
-    } else if (res.action === "already_queued") {
-      pull.removeAttribute("aria-disabled");
-      pull.textContent = "Queued ✓";
-      pull.title = res.message || "Already in the Agent Queue";
-    } else if (res.action === "terms_locked") {
-      pull.removeAttribute("aria-disabled");
-      pull.textContent = "Pull";
-      pull.title = res.message || "Terms-gated · opens Inspect";
-      setNewsPullStatus("▣ " + res.message, "warn");
-    } else if (res.action === "policy") {
-      pull.hidden = true;
-    } else {
-      const why = res.message || "No pullable catalog item is linked to this story";
-      setPullUnavailable(pull, why);
-      setNewsPullStatus("□ " + why, "warn");
-    }
-  }
-
   async function markNewsRead(item) {
     if (!item) return;
     try {
       await api("/v1/news/" + encodeURIComponent(item.id) + "/read", { method: "POST" });
       item.read_at = item.read_at || new Date().toISOString();
       const note = $("#news-read-note");
-      if (note && state.newsItem === item && !$("#news-backdrop").hidden) note.hidden = false;
+      if (note && state.newsItem === item && !$("#news-backdrop").hidden) { note.hidden = false; note.textContent = "✓ marked read"; }
+      syncNewsMarkUnread(item);
       renderNews();
     } catch (_) { /* ignore read mark errors */ }
   }
 
-  function showNewsLinked(itemId, label) {
-    state.newsLinked = itemId;
-    const linked = $("#news-linked");
-    linked.hidden = false;
-    linked.innerHTML = "◆ linked item · " + esc(label || itemId);
-    $("#news-inspect").hidden = false;
+  function syncNewsMarkUnread(item) {
+    const btn = $("#news-mark-unread");
+    if (!btn) return;
+    const unread = !(item && item.read_at);
+    btn.disabled = unread;
+    btn.textContent = unread ? "Marked unread" : "Mark unread";
+    btn.title = unread ? "This story is unread" : "Mark this story unread again";
   }
 
-  async function pullFromNews() {
-    const item = state.newsItem;
-    if (!item) return;
-    const btn = $("#news-pull");
-    if (btn.getAttribute("aria-disabled") === "true") {
-      // Clearly unavailable: explain instead of doing nothing.
-      const why = btn.title || "No pullable catalog item is linked to this story";
-      setNewsPullStatus("□ " + why, "warn");
-      setFootStatus(why);
-      toast(why);
-      return;
-    }
-    btn.setAttribute("aria-busy", "true");
-    setNewsPullStatus("Resolving story against the local catalog…", "");
+  /* News Article modal: Mark unread (POST /v1/news/{id}/read {"read": false}, persisted in SQLite). */
+  async function markNewsUnread(item) {
+    if (!item || !item.read_at) return;
     try {
-      const res = await api("/v1/news/" + encodeURIComponent(item.id) + "/pull", { method: "POST" });
-      if (res.action === "queued" || res.action === "already_queued") {
-        if (res.item_id) showNewsLinked(res.item_id, res.item_id);
-        setNewsPullStatus("■ " + res.message, "ok");
-        setFootStatus(res.message);
-        toast(res.message);
-        btn.textContent = "Queued ✓";
-        btn.title = res.message;
-        loadQueue().catch(() => {});
-      } else if (res.action === "terms_locked") {
-        if (res.item_id) showNewsLinked(res.item_id, res.item_id);
-        setNewsPullStatus("▣ " + res.message, "warn");
-        setFootStatus(res.message);
-        toast(res.message);
-        btn.removeAttribute("aria-busy");
-        if (res.item_id) openInspect(res.item_id, btn);
-      } else {
-        // No pullable catalog item: stay in the article and say so (never a silent no-op).
-        btn.removeAttribute("aria-busy");
-        const why = "No pullable catalog item is linked to this story" + (res.message && res.message.includes("(") ? " " + res.message.slice(res.message.indexOf("(")) : "");
-        setPullUnavailable(btn, why);
-        setNewsPullStatus("□ " + why, "warn");
-        setFootStatus(why);
-        toast(why);
-      }
+      const res = await api("/v1/news/" + encodeURIComponent(item.id) + "/read", { method: "POST", body: JSON.stringify({ read: false }) });
+      item.read_at = (res && res.item && res.item.read_at) || null;
+      const stored = state.news.find((n) => n.id === item.id);
+      if (stored && stored !== item) stored.read_at = item.read_at;
+      const note = $("#news-read-note");
+      if (note && state.newsItem === item && !$("#news-backdrop").hidden) { note.hidden = false; note.textContent = "○ marked unread"; }
+      syncNewsMarkUnread(item);
+      renderNews();
+      setFootStatus("Marked unread · " + (item.title || "article"));
+      const btn = $("#news-mark-unread");
+      // Button is now disabled; keep keyboard focus inside the modal ring.
+      if (btn && document.activeElement === btn) $("#news-read-more").focus({ preventScroll: true });
+      updateFooterHints();
     } catch (err) {
-      setNewsPullStatus("Pull failed: " + err.message, "warn");
-      toast("Pull failed: " + err.message);
-      btn.removeAttribute("aria-busy");
+      toast("Could not mark unread: " + err.message);
     }
+  }
+
+  /* News tab: All / Unread / Read filter pills (client-side over the loaded stories). */
+  function setNewsReadFilter(value, focus) {
+    state.newsReadFilter = value;
+    $$("#news-read-filter .news-read-pill").forEach((b) => {
+      const on = b.dataset.readFilter === value;
+      b.setAttribute("aria-checked", String(on));
+      b.tabIndex = on ? 0 : -1;
+      if (on && focus) b.focus({ preventScroll: true });
+    });
+    renderNews();
+    updateFooterHints();
   }
 
   /* ---------- Setup Wizard (#view=onboarding) ---------- */
@@ -2890,7 +2820,8 @@
       const a = document.activeElement;
       if (a && a.id === "news-read-more") return a.getAttribute("aria-disabled") === "true"
         ? ["↑↓←→ action", "No source link", "Esc close"] : ["Enter/Space open article", "↑↓←→ action", "Esc close"];
-      if (a && a.id === "news-pull" && a.getAttribute("aria-disabled") === "true") return ["↑↓←→ action", "Pull unavailable", "Esc close"];
+      if (a && a.id === "news-mark-unread") return a.disabled
+        ? ["↑↓←→ action", "Already unread", "Esc close"] : ["Enter mark unread", "↑↓←→ action", "Esc close"];
       if (a && a.id === "news-close") return ["↑↓←→ action", "Enter close", "Esc close"];
       return ["↑↓←→ action", "Enter activate", "Esc close"];
     }
@@ -2900,6 +2831,7 @@
       if (a && a.classList && a.classList.contains("folder-entry")) return ["Enter open", "↑↓ folders", "Backspace up", "Esc close"];
       return ["Enter activate", "↑↓ folders", "←→ toolbar", "Backspace up", "Esc close"];
     }
+    if (keybindsModalOpen()) return ["↑↓ scroll", "PgUp/PgDn jump", "Home/End top/bottom", "Esc close"];
     if (anyModalOpen()) return ["Esc close", "Tab/↑↓ move"];
     const tab = state.tab;
     const tabHints = {
@@ -2931,6 +2863,7 @@
       return ["Type filter", "↓ results", "Esc exit"];
     }
     if (el.classList.contains("ncard") || el.closest(".ncard")) return ["Enter read", "←→↑↓ grid", "r refresh"];
+    if (el.classList && el.classList.contains("news-read-pill")) return ["←→ All/Unread/Read", "Enter apply", "↑↓ categories/cards"];
     if (inSettingsPane) {
       if (el.classList.contains("theme-filter-pill")) return ["←→ filter", "Enter apply", "↓ themes", "Tab themes"];
       if (el.classList.contains("titem") && el.closest("#theme-scroll")) return ["↑↓ theme", "Alt+↑↓ ±10", "→/Tab fallbacks", "Ctrl/Cmd+S save"];
@@ -3023,14 +2956,14 @@
 
   /* ---------- News Article modal keyboard navigation ----------
      Arrow keys used to be ignored while any modal was open, so focus stayed on ×.
-     Inside the News modal, ↑↓←→ walk a ring: × → Read More → Inspect → Pull → ×. */
+     Inside the News modal, ↑↓←→ walk a ring: × → Mark unread → Read More ↗ → ×. */
   function newsModalOpen() {
     const bd = $("#news-backdrop");
     return !!(bd && !bd.hidden);
   }
 
   function newsModalRing() {
-    return ["news-close", "news-read-more", "news-inspect", "news-pull"]
+    return ["news-close", "news-mark-unread", "news-read-more"]
       .map((id) => document.getElementById(id))
       .filter((el) => el && !el.hidden && !el.disabled && !el.closest("[hidden]"));
   }
@@ -3070,6 +3003,36 @@
       return true;
     }
     return false;
+  }
+
+  /* ---------- ? Keybinds modal keyboard scrolling ----------
+     Arrow keys used to sit on × while the shortcuts list ran past the modal bottom.
+     ↑/↓ scroll the bounded list body, PgUp/PgDn jump ~80% of its height, Home/End go
+     to the top/bottom. Esc / ? still close via the shared modal handling. */
+  function keybindsModalOpen() {
+    const bd = $("#keybinds-backdrop");
+    return !!(bd && !bd.hidden);
+  }
+
+  function keybindsModalKey(e) {
+    if (!keybindsModalOpen() || e.altKey || e.ctrlKey || e.metaKey) return false;
+    const body = $("#keybinds-modal-body");
+    if (!body) return false;
+    const reduce = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    const behavior = reduce ? "auto" : "smooth";
+    const page = Math.max(80, Math.round(body.clientHeight * 0.8));
+    let top = null;
+    if (e.key === "ArrowDown") top = body.scrollTop + 72;
+    else if (e.key === "ArrowUp") top = body.scrollTop - 72;
+    else if (e.key === "PageDown") top = body.scrollTop + page;
+    else if (e.key === "PageUp") top = body.scrollTop - page;
+    else if (e.key === "Home") top = 0;
+    else if (e.key === "End") top = body.scrollHeight;
+    if (top === null) return false;
+    e.preventDefault();
+    const max = Math.max(0, body.scrollHeight - body.clientHeight);
+    body.scrollTo({ top: Math.max(0, Math.min(max, top)), behavior });
+    return true;
   }
 
   function folderModalOpen() {
@@ -3821,15 +3784,29 @@
       }
     });
 
-    /* News Article modal: Read More (source link) / Inspect / Pull */
-    $("#news-pull").addEventListener("click", () => pullFromNews());
+    /* News Article modal: Read More (source link) + Mark unread */
+    $("#news-mark-unread").addEventListener("click", () => markNewsUnread(state.newsItem));
+    const readFilter = $("#news-read-filter");
+    if (readFilter) {
+      readFilter.addEventListener("click", (e) => {
+        const b = e.target.closest(".news-read-pill");
+        if (b) setNewsReadFilter(b.dataset.readFilter, false);
+      });
+      readFilter.addEventListener("keydown", (e) => {
+        if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(e.key) || e.altKey || e.ctrlKey || e.metaKey) return;
+        const pills = $$("#news-read-filter .news-read-pill");
+        const i = pills.indexOf(document.activeElement);
+        if (i < 0) return;
+        e.preventDefault();
+        e.stopPropagation();
+        let n = e.key === "Home" ? 0 : e.key === "End" ? pills.length - 1 : (i + (e.key === "ArrowRight" ? 1 : -1) + pills.length) % pills.length;
+        setNewsReadFilter(pills[n].dataset.readFilter, true);
+      });
+    }
     $("#news-read-more").addEventListener("click", (e) => {
       if (e.currentTarget.getAttribute("aria-disabled") === "true") { e.preventDefault(); return; }
       const msg = "Opened source article in a new tab · " + ((state.newsItem && state.newsItem.title) || "article");
       setFootStatus(msg);
-    });
-    $("#news-inspect").addEventListener("click", (e) => {
-      if (state.newsLinked) openInspect(state.newsLinked, e.currentTarget);
     });
 
     /* Modal close & actions */
@@ -3882,6 +3859,7 @@
 
       if (folderModalOpen() && e.key !== "Escape" && e.key !== "Tab" && folderModalKey(e)) return;
       if (newsModalOpen() && newsModalKey(e)) return;
+      if (keybindsModalOpen() && keybindsModalKey(e)) return;
 
       if (settingsSaveShortcut(e)) return;
       if (themeListKey(e)) return;
