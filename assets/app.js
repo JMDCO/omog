@@ -1216,7 +1216,7 @@
       + '<div class="set-group">'
         + '<div class="theme-split">'
           + '<div class="split-col">'
-            + '<h3>Choose Other Omarchy Theme - ' + omarchy.length + ' found</h3>'
+            + '<h3 class="theme-list-head"><span class="theme-list-title">Choose Other Omarchy Theme</span><span class="count-pill" id="theme-found-pill">' + omarchy.length + ' found</span></h3>'
             + '<div class="theme-scroll" id="theme-scroll" role="radiogroup" aria-label="Choose other Omarchy theme">' + omarchyHtml + '</div>'
           + '</div>'
           + '<div class="split-col">'

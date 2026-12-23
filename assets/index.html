@@ -443,15 +443,16 @@
             <p class="set-note storage-note" id="storage-path-note">Paths must be absolute (start with <code>/</code> or <code>~/</code>). Folders are created by Omog when needed.</p>
             <div class="set-group">
               <h3>Storage mode</h3>
-              <div class="set-grid">
-                <label class="set-field wide" for="set-storage-mode"><span>Storage Mode</span>
-                  <select id="set-storage-mode" name="storage_mode">
+              <div class="storage-mode-row">
+                <div class="set-field storage-mode-select">
+                  <select id="set-storage-mode" name="storage_mode" aria-label="Storage Mode">
                     <option value="two_tier">Two-Tier (NVMe Staging → Archive)</option>
                     <option value="single_drive">Single Drive (Fast rename to Library)</option>
                     <option value="staging_only">Staging Only (No separate Archive)</option>
                   </select>
-                </label>
-                <label class="check set-check wide" id="set-separate-tools-wrap"><input type="checkbox" id="set-separate-tools"><span class="box"></span><span>Keep AI tools in a separate tools folder <span class="muted" id="set-separate-tools-hint"></span></span></label>
+                </div>
+                <label class="check set-check" id="set-separate-tools-wrap"><input type="checkbox" id="set-separate-tools"><span class="box"></span><span class="sep-tools-text">Keep AI tools in a separate tools folder</span></label>
+                <span class="muted storage-mode-hint" id="set-separate-tools-hint"></span>
               </div>
             </div>
             <div class="set-group">

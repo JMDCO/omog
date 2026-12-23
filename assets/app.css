@@ -2292,3 +2292,66 @@ select:focus-visible, .chip-select:focus-visible {
   .folder-tools { padding: 8px 12px; }
   .folder-list { margin: 8px 12px 12px; }
 }
+
+
+/* ===== Visual polish (Dec 22): Storage Mode row, Give-Back full-width inputs, theme count pill ===== */
+.storage-mode-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px 20px;
+  min-width: 0;
+}
+.storage-mode-row .storage-mode-select { flex: 1 1 220px; min-width: 0; max-width: 560px; }
+.storage-mode-row #set-separate-tools-wrap { flex: 0 1 auto; min-width: 0; }
+.storage-mode-row .sep-tools-text { white-space: nowrap; }
+@media (max-width: 640px) {
+  .storage-mode-row .storage-mode-select { flex-basis: 100%; max-width: none; }
+  .storage-mode-row #set-separate-tools-wrap { white-space: normal; }
+}
+
+.gb-form { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.gb-field { min-width: 0; }
+.gb-field input { width: 100%; min-width: 0; box-sizing: border-box; }
+@media (max-width: 640px) {
+  .gb-form { grid-template-columns: minmax(0, 1fr); }
+}
+
+.split-col > h3.theme-list-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: nowrap;
+  white-space: nowrap;
+  min-width: 0;
+  overflow-wrap: normal;
+  min-height: 21px;
+}
+.theme-list-head .theme-list-title { flex: none; white-space: nowrap; }
+.count-pill {
+  flex: none;
+  display: inline-block;
+  padding: 0 7px;
+  border: 1px solid var(--omog-accent-line);
+  border-radius: 999px;
+  background: var(--omog-accent-soft);
+  color: var(--omog-text-strong);
+  font-family: var(--font-mono);
+  font-size: var(--omog-fs-xs);
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  text-transform: none;
+  line-height: 1.4;
+  white-space: nowrap;
+}
+@media (min-width: 901px) {
+  .theme-split { grid-template-columns: minmax(320px, 340px) minmax(0, 1fr); }
+}
+@media (max-width: 420px) {
+  .split-col > h3.theme-list-head { flex-wrap: wrap; white-space: normal; }
+}
+.storage-mode-hint { font-size: var(--omog-fs-xs); flex: 0 0 auto; white-space: nowrap; }
+.storage-mode-hint:empty { display: none; }
+.split-col > h3.theme-list-head { align-items: baseline; }
+.count-pill { line-height: 1.2; }
+
