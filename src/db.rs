@@ -492,6 +492,9 @@ impl Database {
 
         // Idempotent upgrades for existing Milestone 1 SQLite databases
         ensure_column(&conn, "catalog_items", "item_type", "TEXT NOT NULL DEFAULT 'model'");
+        ensure_column(&conn, "news_feed_cache", "last_status", "TEXT NOT NULL DEFAULT 'ok'");
+        ensure_column(&conn, "news_feed_cache", "last_error", "TEXT");
+        ensure_column(&conn, "news_feed_cache", "last_items", "INTEGER NOT NULL DEFAULT 0");
         ensure_column(&conn, "catalog_items", "slug", "TEXT NOT NULL DEFAULT ''");
         ensure_column(&conn, "catalog_items", "category", "TEXT NOT NULL DEFAULT 'llm'");
         ensure_column(&conn, "catalog_items", "repo_id", "TEXT NOT NULL DEFAULT ''");
@@ -1650,6 +1653,15 @@ impl Database {
     }
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct NewsFeedStatusRow {
+    pub feed_id: String,
+    pub fetched_ts: String,
+    pub last_status: String,
+    pub last_error: Option<String>,
+    pub last_items: usize,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct NewsItem {
     pub id: String,
@@ -1882,11 +1894,54 @@ impl Database {
     pub fn set_news_feed_cache(&self, feed_id: &str, etag: Option<&str>, last_modified: Option<&str>) -> Result<()> {
         let conn = self.conn.lock().expect("db lock poisoned");
         conn.execute(
-            "INSERT INTO news_feed_cache (feed_id, etag, last_modified, fetched_ts) VALUES (?1, ?2, ?3, ?4)
-             ON CONFLICT(feed_id) DO UPDATE SET etag = excluded.etag, last_modified = excluded.last_modified, fetched_ts = excluded.fetched_ts",
+            "INSERT INTO news_feed_cache (feed_id, etag, last_modified, fetched_ts, last_status, last_error) VALUES (?1, ?2, ?3, ?4, 'ok', NULL)
+             ON CONFLICT(feed_id) DO UPDATE SET etag = excluded.etag, last_modified = excluded.last_modified, fetched_ts = excluded.fetched_ts, last_status = 'ok', last_error = NULL",
             params![feed_id, etag, last_modified, Utc::now().to_rfc3339()],
         )?;
         Ok(())
+    }
+
+    pub fn record_news_feed_status(
+        &self,
+        feed_id: &str,
+        status: &str,
+        error: Option<&str>,
+        items: usize,
+    ) -> Result<()> {
+        let conn = self.conn.lock().expect("db lock poisoned");
+        conn.execute(
+            "INSERT INTO news_feed_cache (feed_id, etag, last_modified, fetched_ts, last_status, last_error, last_items)
+             VALUES (?1, NULL, NULL, ?2, ?3, ?4, ?5)
+             ON CONFLICT(feed_id) DO UPDATE SET
+               fetched_ts = excluded.fetched_ts,
+               last_status = excluded.last_status,
+               last_error = excluded.last_error,
+               last_items = excluded.last_items",
+            params![feed_id, Utc::now().to_rfc3339(), status, error, items as i64],
+        )?;
+        Ok(())
+    }
+
+    pub fn list_news_feed_statuses(&self) -> Result<std::collections::HashMap<String, NewsFeedStatusRow>> {
+        let conn = self.conn.lock().expect("db lock poisoned");
+        let mut stmt = conn.prepare(
+            "SELECT feed_id, fetched_ts, COALESCE(last_status, 'ok'), last_error, COALESCE(last_items, 0) FROM news_feed_cache",
+        )?;
+        let rows = stmt.query_map([], |r| {
+            Ok(NewsFeedStatusRow {
+                feed_id: r.get(0)?,
+                fetched_ts: r.get(1)?,
+                last_status: r.get(2)?,
+                last_error: r.get(3)?,
+                last_items: r.get::<_, i64>(4)?.max(0) as usize,
+            })
+        })?;
+        let mut out = std::collections::HashMap::new();
+        for row in rows {
+            let row = row?;
+            out.insert(row.feed_id.clone(), row);
+        }
+        Ok(out)
     }
 }
 

@@ -1321,19 +1321,138 @@
     }
   }
 
-  function renderNewsFeedsSettings(data) {
-    const feeds = data.feeds || [];
-    const polled = new Set(data.polled_feed_ids || []);
-    $("#settings-feeds-summary").textContent = polled.size + " active / " + feeds.length + " total";
-    $("#settings-feeds-list").innerHTML = feeds.map((f) => {
-      const active = polled.has(f.id);
-      return '<div class="feed-row">'
-        + kindTag(f.kind)
-        + '<span class="fname">' + esc(f.name) + "</span>"
-        + '<span class="furl">' + esc(f.url) + "</span>"
-        + '<span class="pill ' + (active ? "ok" : "off") + '">' + (active ? "■ active" : "□ off") + "</span>"
+  let newsFeedsServer = null;
+  let newsFeedsDraft = null;
+
+  function fmtFeedUpdated(iso) {
+    if (!iso) return { text: "Never", title: "Not fetched yet" };
+    const d = new Date(iso);
+    if (isNaN(d.getTime())) return { text: "Never", title: String(iso) };
+    const diffSec = Math.max(0, Math.floor((Date.now() - d.getTime()) / 1000));
+    let rel;
+    if (diffSec < 60) rel = "just now";
+    else if (diffSec < 3600) rel = Math.floor(diffSec / 60) + "m ago";
+    else if (diffSec < 86400) rel = Math.floor(diffSec / 3600) + "h ago";
+    else rel = Math.floor(diffSec / 86400) + "d ago";
+    const clock = d.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+    return { text: rel + " · " + clock, title: d.toLocaleString() };
+  }
+
+  function cloneNewsFeedsDraft(data) {
+    const feeds = (data && data.feeds ? data.feeds : []).map((f) => Object.assign({}, f));
+    return {
+      policy_enabled: !!(data && data.policy_enabled),
+      feeds,
+    };
+  }
+
+  function updateNewsDirtyUi() {
+    const reset = $("#btn-reset-news");
+    if (reset) reset.hidden = !settingsDirty.news;
+  }
+
+  function setNewsStatus(text, kind) {
+    const el = $("#status-news");
+    if (!el) return;
+    el.textContent = text || "";
+    el.className = "set-status" + (kind ? " " + kind : "");
+  }
+
+  function renderNewsFeedsDraft() {
+    const listEl = $("#settings-feeds-list");
+    const sumEl = $("#settings-feeds-summary");
+    if (!listEl || !newsFeedsDraft) return;
+    const policyOn = !!(state.settings ? state.settings.news_policy_enabled : newsFeedsDraft.policy_enabled);
+    const feeds = newsFeedsDraft.feeds || [];
+    let activeCount = 0;
+    const html = feeds.map((f, idx) => {
+      const active = !!f.enabled && (f.kind !== "policy" || policyOn);
+      if (active) activeCount++;
+      let statusCode = f.status || "pending";
+      if (!active) statusCode = "disabled";
+      else if (statusCode === "disabled") statusCode = f.last_updated_ts ? (f.last_error ? "error" : "ok") : "pending";
+      let pillClass = "off";
+      let pillText = "○ Pending";
+      if (statusCode === "ok") { pillClass = "ok"; pillText = "■ OK"; }
+      else if (statusCode === "error") { pillClass = "danger"; pillText = "✕ Error"; }
+      else if (statusCode === "disabled") { pillClass = "off"; pillText = "□ Disabled"; }
+      else { pillClass = "warn"; pillText = "○ Pending"; }
+      const upd = fmtFeedUpdated(f.last_updated_ts);
+      const statusTitle = statusCode === "error" && f.last_error
+        ? "Error: " + f.last_error + " · Last check: " + upd.title
+        : (f.kind === "policy" && !policyOn ? "Policy opt-in is OFF above · " : "") + "Last updated: " + upd.title;
+      const fmtLabel = (f.format || "auto").toUpperCase();
+      return '<div class="feed-row' + (active ? "" : " is-off") + '" data-feed-idx="' + idx + '">'
+        + '<label class="check row-check" title="Enable or disable this feed"><input type="checkbox" data-feed-toggle="' + esc(f.id) + '"' + (f.enabled ? " checked" : "") + ' aria-label="Enable ' + esc(f.name) + '"><span class="box"></span></label>'
+        + '<div class="feed-main">'
+          + '<div class="feed-title-line">'
+            + kindTag(f.kind)
+            + '<span class="feed-fmt">' + esc(fmtLabel) + "</span>"
+            + '<span class="fname">' + esc(f.name) + "</span>"
+            + (f.builtin ? "" : '<span class="feed-fmt">CUSTOM</span>')
+          + "</div>"
+          + '<div class="furl">' + esc(f.url) + "</div>"
+        + "</div>"
+        + '<div class="feed-meta-right">'
+          + '<div class="feed-status-col" title="' + esc(statusTitle) + '">'
+            + '<span class="pill ' + pillClass + '">' + pillText + "</span>"
+            + '<span class="feed-updated">' + esc(upd.text) + "</span>"
+          + "</div>"
+          + (f.builtin ? "" : '<button class="btn danger row-remove-btn" type="button" data-feed-remove="' + esc(f.id) + '" aria-label="Remove ' + esc(f.name) + '">Remove</button>')
+        + "</div>"
         + "</div>";
     }).join("");
+    if (sumEl) sumEl.textContent = activeCount + " active / " + feeds.length + " total";
+    listEl.innerHTML = html || '<div class="empty-state">No news feeds configured.</div>';
+  }
+
+  function renderNewsFeedsSettings(data) {
+    newsFeedsServer = data;
+    if (!settingsDirty.news || !newsFeedsDraft) {
+      newsFeedsDraft = cloneNewsFeedsDraft(data);
+      settingsDirty.news = false;
+      updateNewsDirtyUi();
+    } else {
+      newsFeedsDraft.policy_enabled = !!(data && data.policy_enabled);
+    }
+    renderNewsFeedsDraft();
+  }
+
+  function buildNewsFeedsPayload() {
+    const overrides = {};
+    const custom = [];
+    if (!newsFeedsDraft) return { news_feed_overrides: overrides, custom_news_feeds: custom };
+    (newsFeedsDraft.feeds || []).forEach((f) => {
+      if (f.builtin) {
+        overrides[f.id] = !!f.enabled;
+      } else {
+        custom.push({
+          id: f.id || "",
+          name: f.name,
+          url: f.url,
+          kind: f.kind,
+          format: f.format || "auto",
+          enabled: !!f.enabled,
+          poll_interval_minutes: Number(f.poll_interval_minutes || 60),
+        });
+      }
+    });
+    return { news_feed_overrides: overrides, custom_news_feeds: custom };
+  }
+
+  async function saveNewsFeedsSettings() {
+    setNewsStatus("Saving…", "");
+    try {
+      await api("/v1/settings", { method: "POST", body: JSON.stringify(buildNewsFeedsPayload()) });
+      settingsDirty.news = false;
+      updateNewsDirtyUi();
+      await Promise.all([loadSettings(), loadNewsFeeds(), loadNews()]);
+      setNewsStatus("✓ Saved to config.toml", "ok");
+      toast("News & Policy feeds saved to config.toml");
+    } catch (err) {
+      setNewsStatus("✕ Not saved: " + err.message, "err");
+      toast("Feeds not saved: " + err.message);
+    }
   }
 
   /* ---------- Inspect & News Modals ---------- */
@@ -2065,8 +2184,7 @@
     storage: {
       form: "#form-storage", status: "#status-storage",
       fields: {
-        storage_layout: "#set-layout",
-        archive_enabled: "#set-archive-enabled",
+        storage_mode: "#set-storage-mode",
         separate_tools_dir: "#set-separate-tools",
         staging_dir: "#set-staging",
         quarantine_dir: "#set-quarantine",
@@ -2087,7 +2205,6 @@
         bind_interface: "#set-bind-interface",
         bt_listen_port: "#set-bt-listen-port",
         bt_upnp_enabled: "#set-bt-upnp-enabled",
-        default_trackers: "#set-default-trackers",
         omarchy_theme_dir: "#set-omarchy-dir",
       },
       numbers: ["bt_listen_port"],
@@ -2095,6 +2212,97 @@
     },
   };
   const settingsDirty = {};
+  let daemonTrackersDraft = [];
+
+  function trackerScheme(url) {
+    if (url.startsWith("udp://")) return "UDP";
+    if (url.startsWith("https://")) return "HTTPS";
+    if (url.startsWith("http://")) return "HTTP";
+    if (url.startsWith("wss://")) return "WSS";
+    return "URL";
+  }
+
+  function validateTrackerUrlClient(raw) {
+    const t = String(raw || "").trim();
+    if (!t) return { ok: false, error: "Enter a tracker URL (udp://, http://, https://, or wss://)." };
+    if (/\s/.test(t)) return { ok: false, error: "Tracker URL cannot contain spaces." };
+    const m = t.match(/^(udp|http|https|wss):\/\/([^/\s]+)/);
+    if (!m || !m[2] || m[2].startsWith(":")) {
+      return { ok: false, error: "Tracker URL must start with udp://, http://, https://, or wss:// and include a host." };
+    }
+    return { ok: true, url: t };
+  }
+
+  function updateDaemonDirtyUi() {
+    const reset = $("#btn-reset-daemon");
+    if (reset) reset.hidden = !settingsDirty.daemon;
+  }
+
+  function markDaemonDirty() {
+    settingsDirty.daemon = true;
+    setSettingsStatus("daemon", "Unsaved changes · Save to Apply", "warn");
+    updateDaemonDirtyUi();
+  }
+
+  function renderTrackersSettings() {
+    const listEl = $("#settings-trackers-list");
+    const sumEl = $("#settings-trackers-summary");
+    if (!listEl) return;
+    let activeCount = 0;
+    const html = daemonTrackersDraft.map((t, idx) => {
+      if (t.enabled) activeCount++;
+      const scheme = trackerScheme(t.url);
+      let label = t.name || "";
+      if (!label) {
+        const m = t.url.match(/^[a-z]+:\/\/([^/:]+)/);
+        label = m ? m[1] : t.url;
+      }
+      return '<div class="tracker-row' + (t.enabled ? "" : " is-off") + '" data-tracker-idx="' + idx + '">'
+        + '<label class="check row-check" title="Enable or disable this tracker"><input type="checkbox" data-tracker-toggle="' + idx + '"' + (t.enabled ? " checked" : "") + ' aria-label="Enable ' + esc(label) + '"><span class="box"></span></label>'
+        + '<div class="tracker-main">'
+          + '<div class="tracker-title-line">'
+            + '<span class="tracker-scheme">' + esc(scheme) + "</span>"
+            + '<span class="tname">' + esc(label) + "</span>"
+            + (t.builtin ? "" : '<span class="tracker-scheme">CUSTOM</span>')
+          + "</div>"
+          + '<div class="turl">' + esc(t.url) + "</div>"
+        + "</div>"
+        + '<div class="tracker-meta-right">'
+          + '<span class="pill ' + (t.enabled ? "ok" : "off") + '">' + (t.enabled ? "■ active" : "□ off") + "</span>"
+          + (t.builtin ? "" : '<button class="btn danger row-remove-btn" type="button" data-tracker-remove="' + idx + '" aria-label="Remove ' + esc(label) + '">Remove</button>')
+        + "</div>"
+        + "</div>";
+    }).join("");
+    if (sumEl) sumEl.textContent = activeCount + " active / " + daemonTrackersDraft.length + " total";
+    listEl.innerHTML = html || '<div class="empty-state">No trackers configured. Add one below.</div>';
+  }
+
+  function syncStorageModeUi() {
+    const modeEl = $("#set-storage-mode");
+    const sepEl = $("#set-separate-tools");
+    if (!modeEl || !sepEl) return;
+    const archiveOff = modeEl.value === "staging_only";
+    const toolsOff = archiveOff || !sepEl.checked;
+
+    const setDisabledGroup = (wrapId, inputId, disabled) => {
+      const wrap = $(wrapId);
+      const inp = $(inputId);
+      if (wrap) wrap.classList.toggle("is-disabled", disabled);
+      if (inp) inp.disabled = disabled;
+      const browse = document.querySelector('.browse-btn[data-browse-for="' + inputId.slice(1) + '"]');
+      if (browse) browse.disabled = disabled;
+    };
+
+    setDisabledGroup("#set-weights-wrap", "#set-weights", archiveOff);
+    setDisabledGroup("#set-free-floor-wrap", "#set-free-floor", archiveOff);
+    setDisabledGroup("#set-tools-wrap", "#set-tools", toolsOff);
+
+    const sepWrap = $("#set-separate-tools-wrap");
+    const sepHint = $("#set-separate-tools-hint");
+    if (sepWrap) sepWrap.classList.toggle("is-disabled", archiveOff);
+    sepEl.disabled = archiveOff;
+    if (sepHint) sepHint.textContent = archiveOff ? "(disabled while Staging Only is selected)" : "";
+  }
 
   function fillSettingsForms(force) {
     if (!state.settings) return;
@@ -2107,14 +2315,27 @@
         const el = $(spec.fields[key]);
         if (!el) return;
         let v = cfg[key];
+        if (key === "storage_mode") {
+          v = !cfg.archive_enabled ? "staging_only" : (cfg.storage_layout === "single_drive" ? "single_drive" : "two_tier");
+        }
         if (key === "bind_addrs") v = (cfg.bind_addrs || []).join(", ");
         if (key === "bind_interface") v = cfg.bind_interface || "";
-        if (key === "default_trackers") v = (cfg.default_trackers || []).join("\n");
         if (el.type === "checkbox") el.checked = !!v;
         else el.value = v === undefined || v === null ? "" : String(v);
       });
+      if (name === "daemon") {
+        const resolved = state.settings.resolved_trackers || [];
+        daemonTrackersDraft = resolved.map((t) => ({
+          url: t.url,
+          name: t.name || null,
+          enabled: !!t.enabled,
+          builtin: !!t.builtin,
+        }));
+        renderTrackersSettings();
+      }
       settingsDirty[name] = false;
-      if (name === "storage") updateStorageDirtyUi();
+      if (name === "storage") { updateStorageDirtyUi(); syncStorageModeUi(); }
+      if (name === "daemon") updateDaemonDirtyUi();
     });
   }
 
@@ -2131,12 +2352,35 @@
     Object.keys(spec.fields).forEach((key) => {
       const el = $(spec.fields[key]);
       if (!el) return;
-      if (el.type === "checkbox") body[key] = el.checked;
-      else if (key === "bind_addrs") body[key] = el.value.split(",").map((x) => x.trim()).filter(Boolean);
-      else if (key === "default_trackers") body[key] = el.value.split(/[\n,]+/).map((x) => x.trim()).filter(Boolean);
-      else if ((spec.numbers || []).includes(key)) body[key] = el.value.trim() === "" ? -1 : Number(el.value);
-      else body[key] = el.value;
+      if (key === "storage_mode") {
+        if (el.value === "staging_only") {
+          body.storage_layout = "single_drive";
+          body.archive_enabled = false;
+        } else if (el.value === "single_drive") {
+          body.storage_layout = "single_drive";
+          body.archive_enabled = true;
+        } else {
+          body.storage_layout = "two_tier";
+          body.archive_enabled = true;
+        }
+      } else if (el.type === "checkbox") {
+        body[key] = el.checked;
+      } else if (key === "bind_addrs") {
+        body[key] = el.value.split(",").map((x) => x.trim()).filter(Boolean);
+      } else if ((spec.numbers || []).includes(key)) {
+        body[key] = el.value.trim() === "" ? -1 : Number(el.value);
+      } else {
+        body[key] = el.value;
+      }
     });
+    if (name === "daemon") {
+      body.trackers = daemonTrackersDraft.map((t) => ({
+        url: t.url,
+        name: t.name || null,
+        enabled: !!t.enabled,
+        builtin: !!t.builtin,
+      }));
+    }
     return body;
   }
 
@@ -2147,16 +2391,16 @@
       const res = await api("/v1/settings", { method: "POST", body: JSON.stringify(readSettingsForm(name)) });
       settingsDirty[name] = false;
       if (name === "storage") updateStorageDirtyUi();
+      if (name === "daemon") updateDaemonDirtyUi();
       await Promise.all([loadSettings(), loadHealth()]);
       fillSettingsForms(true);
-      if (name === "storage") updateStorageDirtyUi();
       const restart = (res && res.restart_required) || [];
-      let msg = (name === "storage" ? "Saved to config.toml" : spec.label + " saved to config.toml");
+      let msg = "Saved to config.toml";
       if (restart.length) {
-        msg += " · takes effect after daemon restart: " + restart.map((r) => r.field).join(", ");
+        msg += " · restart for: " + restart.map((r) => r.field).join(", ");
       }
       setSettingsStatus(name, "✓ " + msg, restart.length ? "warn" : "ok");
-      toast(msg);
+      toast(spec.label + " saved to config.toml");
       if (name === "appearance") loadThemes().catch(() => {});
     } catch (err) {
       setSettingsStatus(name, "✕ Not saved: " + err.message, "err");
@@ -2169,17 +2413,175 @@
       const spec = SETTINGS_FORMS[name];
       const form = $(spec.form);
       if (!form) return;
-      const markDirty = () => {
+      const markDirty = (e) => {
+        // Ignore typing in the Add Tracker inputs until user clicks Add Tracker
+        if (e && e.target && (e.target.id === "add-tracker-url" || e.target.id === "add-tracker-name")) return;
         settingsDirty[name] = true;
-        if (name === "storage") { setSettingsStatus(name, "Unsaved changes · Save to Apply", "warn"); updateStorageDirtyUi(); }
-        else setSettingsStatus(name, "Unsaved changes", "");
+        setSettingsStatus(name, "Unsaved changes · Save to Apply", "warn");
+        if (name === "storage") { updateStorageDirtyUi(); syncStorageModeUi(); }
+        if (name === "daemon") updateDaemonDirtyUi();
       };
       form.addEventListener("input", markDirty);
       form.addEventListener("change", markDirty);
       form.addEventListener("submit", (e) => { e.preventDefault(); saveSettingsForm(name); });
       const reset = $("#btn-reset-" + name);
-      if (reset) reset.addEventListener("click", () => { fillSettingsForms(true); setSettingsStatus(name, "Changes reset", ""); if (name === "storage") updateStorageDirtyUi(); });
+      if (reset) {
+        reset.addEventListener("click", () => {
+          fillSettingsForms(true);
+          setSettingsStatus(name, "Changes reset", "");
+          if (name === "storage") { updateStorageDirtyUi(); syncStorageModeUi(); }
+          if (name === "daemon") updateDaemonDirtyUi();
+        });
+      }
     });
+
+    // Trackers list toggle/remove + Add Tracker in Settings 07
+    const tList = $("#settings-trackers-list");
+    if (tList) {
+      tList.addEventListener("change", (e) => {
+        const cb = e.target.closest("input[data-tracker-toggle]");
+        if (!cb) return;
+        const idx = Number(cb.dataset.trackerToggle);
+        if (daemonTrackersDraft[idx]) {
+          daemonTrackersDraft[idx].enabled = !!cb.checked;
+          renderTrackersSettings();
+          markDaemonDirty();
+        }
+      });
+      tList.addEventListener("click", (e) => {
+        const rm = e.target.closest("button[data-tracker-remove]");
+        if (!rm) return;
+        const idx = Number(rm.dataset.trackerRemove);
+        if (daemonTrackersDraft[idx] && !daemonTrackersDraft[idx].builtin) {
+          daemonTrackersDraft.splice(idx, 1);
+          renderTrackersSettings();
+          markDaemonDirty();
+        }
+      });
+    }
+    const addTrackerBtn = $("#btn-add-tracker");
+    if (addTrackerBtn) {
+      addTrackerBtn.addEventListener("click", () => {
+        const urlEl = $("#add-tracker-url");
+        const nameEl = $("#add-tracker-name");
+        const errEl = $("#add-tracker-err");
+        if (errEl) errEl.textContent = "";
+        const check = validateTrackerUrlClient(urlEl ? urlEl.value : "");
+        if (!check.ok) {
+          if (errEl) errEl.textContent = check.error;
+          return;
+        }
+        if (daemonTrackersDraft.some((t) => t.url === check.url)) {
+          if (errEl) errEl.textContent = "That tracker URL is already in the list.";
+          return;
+        }
+        const label = nameEl ? nameEl.value.trim() : "";
+        daemonTrackersDraft.push({
+          url: check.url,
+          name: label || null,
+          enabled: true,
+          builtin: false,
+        });
+        if (urlEl) urlEl.value = "";
+        if (nameEl) nameEl.value = "";
+        renderTrackersSettings();
+        markDaemonDirty();
+      });
+    }
+
+    // News Feeds toggle/remove + Add Feed + Save/Reset in Settings 06
+    const fList = $("#settings-feeds-list");
+    if (fList) {
+      fList.addEventListener("change", (e) => {
+        const cb = e.target.closest("input[data-feed-toggle]");
+        if (!cb || !newsFeedsDraft) return;
+        const id = cb.dataset.feedToggle;
+        const f = newsFeedsDraft.feeds.find((x) => x.id === id);
+        if (f) {
+          f.enabled = !!cb.checked;
+          settingsDirty.news = true;
+          updateNewsDirtyUi();
+          setNewsStatus("Unsaved changes · Save to Apply", "warn");
+          renderNewsFeedsDraft();
+        }
+      });
+      fList.addEventListener("click", (e) => {
+        const rm = e.target.closest("button[data-feed-remove]");
+        if (!rm || !newsFeedsDraft) return;
+        const id = rm.dataset.feedRemove;
+        const idx = newsFeedsDraft.feeds.findIndex((x) => x.id === id && !x.builtin);
+        if (idx >= 0) {
+          newsFeedsDraft.feeds.splice(idx, 1);
+          settingsDirty.news = true;
+          updateNewsDirtyUi();
+          setNewsStatus("Unsaved changes · Save to Apply", "warn");
+          renderNewsFeedsDraft();
+        }
+      });
+    }
+    const addFeedBtn = $("#btn-add-feed");
+    if (addFeedBtn) {
+      addFeedBtn.addEventListener("click", () => {
+        const errEl = $("#add-feed-err");
+        if (errEl) errEl.textContent = "";
+        const name = ($("#add-feed-name") ? $("#add-feed-name").value : "").trim();
+        const url = ($("#add-feed-url") ? $("#add-feed-url").value : "").trim();
+        const kind = $("#add-feed-kind") ? $("#add-feed-kind").value : "models";
+        const format = $("#add-feed-format") ? $("#add-feed-format").value : "auto";
+        const interval = Number($("#add-feed-interval") ? $("#add-feed-interval").value : 60);
+        if (!name) {
+          if (errEl) errEl.textContent = "Enter a feed name.";
+          return;
+        }
+        if (!/^https?:\/\/[^/\s]+/.test(url) || /\s/.test(url)) {
+          if (errEl) errEl.textContent = "Feed URL must start with http:// or https:// and include a host.";
+          return;
+        }
+        if (!Number.isFinite(interval) || interval < 5 || interval > 1440) {
+          if (errEl) errEl.textContent = "Poll interval must be between 5 and 1440 minutes.";
+          return;
+        }
+        if (!newsFeedsDraft) newsFeedsDraft = { policy_enabled: false, feeds: [] };
+        if (newsFeedsDraft.feeds.some((f) => f.url === url)) {
+          if (errEl) errEl.textContent = "That feed URL is already configured.";
+          return;
+        }
+        const slug = "custom-" + name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") + "-" + (Date.now() % 10000);
+        newsFeedsDraft.feeds.push({
+          id: slug,
+          name,
+          url,
+          kind,
+          format,
+          enabled: true,
+          active: true,
+          builtin: false,
+          poll_interval_minutes: Math.round(interval),
+          status: "pending",
+          last_updated_ts: null,
+          last_error: null,
+          last_items: 0,
+        });
+        if ($("#add-feed-name")) $("#add-feed-name").value = "";
+        if ($("#add-feed-url")) $("#add-feed-url").value = "";
+        settingsDirty.news = true;
+        updateNewsDirtyUi();
+        setNewsStatus("Unsaved changes · Save to Apply", "warn");
+        renderNewsFeedsDraft();
+      });
+    }
+    const saveNewsBtn = $("#btn-save-news");
+    if (saveNewsBtn) saveNewsBtn.addEventListener("click", () => saveNewsFeedsSettings());
+    const resetNewsBtn = $("#btn-reset-news");
+    if (resetNewsBtn) {
+      resetNewsBtn.addEventListener("click", () => {
+        settingsDirty.news = false;
+        newsFeedsDraft = cloneNewsFeedsDraft(newsFeedsServer);
+        updateNewsDirtyUi();
+        setNewsStatus("Changes reset", "");
+        renderNewsFeedsDraft();
+      });
+    }
   }
 
   /* ---------- Context-aware footer HINTS (DBS-41 polish) ---------- */
@@ -2959,8 +3361,12 @@
           }),
         });
         await Promise.all([loadSettings(), loadSwarm()]);
+        const stGb = $("#status-giveback");
+        if (stGb) { stGb.textContent = "✓ Saved to config.toml"; stGb.className = "set-status ok"; }
         toast("Give-Back Seeding " + (enabled ? "ON" : "OFF"));
       } catch (err) {
+        const stGb = $("#status-giveback");
+        if (stGb) { stGb.textContent = "✕ Not saved: " + err.message; stGb.className = "set-status err"; }
         toast("Failed to save Give-Back: " + err.message);
       }
     }

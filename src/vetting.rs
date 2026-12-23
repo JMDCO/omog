@@ -428,7 +428,8 @@ pub async fn seed_library_item(
     let client_identity = outgoing_client_identity(unvetted);
 
     // Build the .torrent (local hashing only) and stamp unvetted metadata when applicable.
-    let (mut torrent, magnet_uri) = generate_torrent(&path, &cfg.default_trackers).await?;
+    let active_trackers = cfg.active_trackers();
+    let (mut torrent, magnet_uri) = generate_torrent(&path, &active_trackers).await?;
     if unvetted {
         torrent = stamp_torrent_metadata(
             &torrent,

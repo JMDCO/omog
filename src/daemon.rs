@@ -1279,6 +1279,8 @@ fn settings_json(cfg: &OmogConfig) -> serde_json::Value {
         "vetting_enabled": cfg.vetting_enabled,
         "give_back_enabled": cfg.give_back_enabled,
         "default_vetting_filter": crate::db::DEFAULT_VETTING_FILTER,
+        "storage_mode": cfg.storage_mode(),
+        "resolved_trackers": cfg.resolved_trackers(),
         "config": cfg,
     })
 }
@@ -1349,6 +1351,12 @@ struct SettingsBody {
     bt_upnp_enabled: Option<bool>,
     #[serde(default)]
     default_trackers: Option<Vec<String>>,
+    #[serde(default)]
+    trackers: Option<Vec<crate::config::TrackerEntry>>,
+    #[serde(default)]
+    news_feed_overrides: Option<std::collections::BTreeMap<String, bool>>,
+    #[serde(default)]
+    custom_news_feeds: Option<Vec<crate::config::CustomNewsFeed>>,
 }
 
 /// Settings fields whose new value only takes effect after the daemon restarts.
@@ -1387,6 +1395,9 @@ struct DirectSettings {
     bt_listen_port: Option<u16>,
     bt_upnp_enabled: Option<bool>,
     default_trackers: Option<Vec<String>>,
+    trackers: Option<Vec<crate::config::TrackerEntry>>,
+    news_feed_overrides: Option<std::collections::BTreeMap<String, bool>>,
+    custom_news_feeds: Option<Vec<crate::config::CustomNewsFeed>>,
 }
 
 fn expand_home(raw: &str) -> PathBuf {
@@ -1541,9 +1552,19 @@ fn validate_direct_settings(body: &SettingsBody) -> std::result::Result<DirectSe
         d.bt_listen_port = Some(port);
     }
     d.bt_upnp_enabled = body.bt_upnp_enabled;
-    if let Some(trackers) = &body.default_trackers {
+    if let Some(trackers) = &body.trackers {
+        let norm = crate::config::normalize_tracker_entries(trackers).map_err(|e| e.to_string())?;
+        d.trackers = Some(norm);
+    } else if let Some(trackers) = &body.default_trackers {
         let norm = crate::config::normalize_trackers(trackers).map_err(|e| e.to_string())?;
         d.default_trackers = Some(norm);
+    }
+    if let Some(overrides) = &body.news_feed_overrides {
+        d.news_feed_overrides = Some(overrides.clone());
+    }
+    if let Some(custom) = &body.custom_news_feeds {
+        let norm = crate::config::normalize_custom_news_feeds(custom).map_err(|e| e.to_string())?;
+        d.custom_news_feeds = Some(norm);
     }
     Ok(d)
 }
@@ -1571,7 +1592,19 @@ fn apply_direct_settings(cfg: &mut OmogConfig, d: &DirectSettings) {
     if let Some(v) = &d.bind_interface { cfg.bind_interface = v.clone(); }
     if let Some(v) = d.bt_listen_port { cfg.bt_listen_port = v; }
     if let Some(v) = d.bt_upnp_enabled { cfg.bt_upnp_enabled = v; }
-    if let Some(v) = &d.default_trackers { cfg.default_trackers = v.clone(); }
+    if let Some(v) = &d.trackers {
+        cfg.trackers = v.clone();
+        cfg.default_trackers = cfg.active_trackers();
+    } else if let Some(v) = &d.default_trackers {
+        cfg.default_trackers = v.clone();
+        cfg.trackers.clear();
+    }
+    if let Some(v) = &d.news_feed_overrides {
+        cfg.news_feed_overrides = v.clone();
+    }
+    if let Some(v) = &d.custom_news_feeds {
+        cfg.custom_news_feeds = v.clone();
+    }
 }
 
 async fn post_settings_handler(State(st): State<AppState>, Json(body): Json<SettingsBody>) -> Response {
@@ -1658,7 +1691,8 @@ async fn post_settings_handler(State(st): State<AppState>, Json(body): Json<Sett
         let _ = st.events_tx.send(theme_changed_payload(&st, "settings"));
         let _ = st.events_tx.send("theme:changed".into());
     }
-    if policy_changed
+    let feeds_changed = body.news_feed_overrides.is_some() || body.custom_news_feeds.is_some();
+    if (policy_changed || feeds_changed)
         && let Ok(mut guard) = st.news_last_refresh.lock()
     {
         *guard = None;
@@ -1748,7 +1782,8 @@ async fn news_ticker_handler(State(st): State<AppState>) -> Response {
 }
 
 async fn news_refresh_handler(State(st): State<AppState>) -> Response {
-    let policy_enabled = st.cfg.read().expect("cfg lock").news_policy_enabled;
+    let cfg = st.cfg.read().expect("cfg lock").clone();
+    let policy_enabled = cfg.news_policy_enabled;
     if st.news_cooldown_secs > 0
         && let Ok(guard) = st.news_last_refresh.lock()
         && let Some(last) = *guard
@@ -1756,8 +1791,8 @@ async fn news_refresh_handler(State(st): State<AppState>) -> Response {
         let elapsed = last.elapsed().as_secs();
         if elapsed < st.news_cooldown_secs {
             let rem = st.news_cooldown_secs - elapsed;
-            let feeds = crate::news::starter_feeds();
-            let skipped = feeds.len().saturating_sub(crate::news::feeds_to_poll(&feeds, policy_enabled).len());
+            let resolved = crate::news::resolve_feeds_for_config(&cfg);
+            let skipped = resolved.iter().filter(|r| !r.active).count();
             return Json(json!({
                 "policy_enabled": policy_enabled,
                 "feeds": [],
@@ -1770,7 +1805,7 @@ async fn news_refresh_handler(State(st): State<AppState>) -> Response {
             .into_response();
         }
     }
-    let poller = crate::news::NewsPoller::with_starter_feeds(st.news_fetcher.clone());
+    let poller = crate::news::NewsPoller::for_config(&cfg, st.news_fetcher.clone());
     match poller.refresh(&st.db, policy_enabled).await {
         Ok(report) => {
             if let Ok(mut guard) = st.news_last_refresh.lock() {
@@ -1804,13 +1839,52 @@ async fn news_read_handler(State(st): State<AppState>, AxumPath(id): AxumPath<St
 }
 
 async fn news_feeds_handler(State(st): State<AppState>) -> Response {
-    let policy_enabled = st.cfg.read().expect("cfg lock").news_policy_enabled;
-    let feeds = crate::news::starter_feeds();
-    let polled = crate::news::feeds_to_poll(&feeds, policy_enabled);
+    let cfg = st.cfg.read().expect("cfg lock").clone();
+    let policy_enabled = cfg.news_policy_enabled;
+    let resolved = crate::news::resolve_feeds_for_config(&cfg);
+    let statuses = st.db.list_news_feed_statuses().unwrap_or_default();
+    let mut feeds_json: Vec<serde_json::Value> = Vec::with_capacity(resolved.len());
+    let mut polled_ids: Vec<String> = Vec::new();
+    for r in &resolved {
+        if r.active {
+            polled_ids.push(r.config.id.clone());
+        }
+        let st_row = statuses.get(&r.config.id);
+        let status = if !r.active {
+            "disabled"
+        } else if let Some(row) = st_row {
+            if row.last_status == "error" { "error" } else { "ok" }
+        } else {
+            "pending"
+        };
+        let format_str = match r.config.format {
+            crate::news::FeedFormat::Rss => "rss",
+            crate::news::FeedFormat::Atom => "atom",
+            crate::news::FeedFormat::Json => "json",
+            crate::news::FeedFormat::Auto => "auto",
+        };
+        feeds_json.push(json!({
+            "id": r.config.id,
+            "name": r.config.name,
+            "url": r.config.url,
+            "kind": r.config.kind.as_str(),
+            "format": format_str,
+            "enabled": r.user_enabled,
+            "active": r.active,
+            "builtin": r.builtin,
+            "poll_interval_minutes": r.config.poll_interval_minutes,
+            "status": status,
+            "last_updated_ts": st_row.map(|row| row.fetched_ts.clone()),
+            "last_error": st_row.and_then(|row| row.last_error.clone()),
+            "last_items": st_row.map(|row| row.last_items).unwrap_or(0),
+        }));
+    }
     Json(json!({
-        "feeds": feeds,
+        "feeds": feeds_json,
         "policy_enabled": policy_enabled,
-        "polled_feed_ids": polled.iter().map(|f| f.id.clone()).collect::<Vec<_>>(),
+        "polled_feed_ids": polled_ids,
+        "news_feed_overrides": cfg.news_feed_overrides,
+        "custom_news_feeds": cfg.custom_news_feeds,
     }))
     .into_response()
 }
@@ -3850,5 +3924,124 @@ mod fs_dirs_tests {
             fn geteuid() -> u32;
         }
         unsafe { geteuid() }
+    }
+    #[tokio::test]
+    async fn settings_trackers_and_news_feeds_persist_and_poll_respects_overrides() {
+        use crate::news::{FeedFetcher, FetchRequest, FetchResponse};
+        use std::sync::Mutex;
+
+        struct RecordingFetcher {
+            urls: Mutex<Vec<String>>,
+        }
+        #[async_trait::async_trait]
+        impl FeedFetcher for RecordingFetcher {
+            async fn fetch(&self, req: &FetchRequest) -> crate::error::Result<FetchResponse> {
+                self.urls.lock().unwrap().push(req.url.clone());
+                if req.url.contains("fail.example") {
+                    return Err(crate::error::OmogError::Io(std::io::Error::other("simulated HTTP 503")));
+                }
+                let rss = r#"<?xml version="1.0"?><rss version="2.0"><channel><title>Custom</title><item><title>Open Model 9B Release</title><link>https://custom.example/post-1</link><description>Weights out now</description></item></channel></rss>"#;
+                Ok(FetchResponse::Body {
+                    body: rss.into(),
+                    etag: Some("v1".into()),
+                    last_modified: None,
+                })
+            }
+        }
+
+        async fn req_json(app: &Router, method: &str, uri: &str, body: Option<&str>) -> (StatusCode, serde_json::Value) {
+            let mut b = Request::builder().method(method).uri(uri);
+            if body.is_some() {
+                b = b.header("content-type", "application/json");
+            }
+            let req = b.body(body.map(|s| Body::from(s.to_string())).unwrap_or(Body::empty())).unwrap();
+            let resp = app.clone().oneshot(req).await.unwrap();
+            let status = resp.status();
+            let bytes = axum::body::to_bytes(resp.into_body(), 1 << 22).await.unwrap();
+            (status, serde_json::from_slice(&bytes).unwrap_or_else(|_| json!({})))
+        }
+
+        let tmp = tempfile::tempdir().unwrap();
+        let cfg_path = tmp.path().join("config.toml");
+        let db = Database::open_in_memory().unwrap();
+        let cfg = OmogConfig::default();
+        cfg.save(Some(&cfg_path)).unwrap();
+        let fetcher = Arc::new(RecordingFetcher { urls: Mutex::new(Vec::new()) });
+        let (tx, _) = broadcast::channel(32);
+        let mut st = AppState::new(cfg, db, tx);
+        st.config_path = Some(cfg_path.clone());
+        st.news_fetcher = fetcher.clone();
+        st.news_cooldown_secs = 0;
+        let app = build_router(st);
+
+        // 1. Update structured trackers via POST /v1/settings
+        let (code, resp) = req_json(
+            &app,
+            "POST",
+            "/v1/settings",
+            Some(r#"{"trackers":[{"url":"udp://tracker.opentrackr.org:1337/announce","name":"OpenTrackr","enabled":false,"builtin":true},{"url":"https://custom.tracker.test/announce","name":"Lab Tracker","enabled":true,"builtin":false}]}"#),
+        ).await;
+        assert_eq!(code, StatusCode::OK, "{resp}");
+        assert_eq!(resp["config"]["default_trackers"].as_array().unwrap().len(), 1);
+        assert_eq!(resp["config"]["default_trackers"][0], "https://custom.tracker.test/announce");
+
+        // 2. Disable all starter feeds, add two custom feeds (one ok, one error)
+        let mut overrides = serde_json::Map::new();
+        for f in crate::news::starter_feeds() {
+            overrides.insert(f.id, json!(false));
+        }
+        let body = json!({
+            "news_feed_overrides": overrides,
+            "custom_news_feeds": [
+                {
+                    "name": "Lab Models Feed",
+                    "url": "https://custom.example/rss.xml",
+                    "kind": "models",
+                    "format": "rss",
+                    "enabled": true,
+                    "poll_interval_minutes": 30
+                },
+                {
+                    "name": "Flaky Feed",
+                    "url": "https://fail.example/rss.xml",
+                    "kind": "tools",
+                    "format": "auto",
+                    "enabled": true,
+                    "poll_interval_minutes": 60
+                }
+            ]
+        });
+        let (code, resp) = req_json(&app, "POST", "/v1/settings", Some(&body.to_string())).await;
+        assert_eq!(code, StatusCode::OK, "{resp}");
+
+        // 3. Refresh news -> should poll ONLY the two enabled custom feeds
+        let (code, _) = req_json(&app, "POST", "/v1/news/refresh", None).await;
+        assert_eq!(code, StatusCode::OK);
+        let polled = fetcher.urls.lock().unwrap().clone();
+        assert_eq!(polled.len(), 2, "expected only the 2 custom feeds to be polled, got {polled:?}");
+        assert!(polled.contains(&"https://custom.example/rss.xml".to_string()));
+        assert!(polled.contains(&"https://fail.example/rss.xml".to_string()));
+
+        // 4. GET /v1/news/feeds should report status (ok / error / disabled) + last_updated_ts
+        let (code, feeds_resp) = req_json(&app, "GET", "/v1/news/feeds", None).await;
+        assert_eq!(code, StatusCode::OK);
+        let feeds = feeds_resp["feeds"].as_array().unwrap();
+        let ok_feed = feeds.iter().find(|f| f["url"] == "https://custom.example/rss.xml").unwrap();
+        assert_eq!(ok_feed["status"], "ok");
+        assert!(ok_feed["last_updated_ts"].as_str().is_some());
+        assert_eq!(ok_feed["builtin"], false);
+
+        let err_feed = feeds.iter().find(|f| f["url"] == "https://fail.example/rss.xml").unwrap();
+        assert_eq!(err_feed["status"], "error");
+        assert!(err_feed["last_updated_ts"].as_str().is_some());
+        assert!(err_feed["last_error"].as_str().unwrap_or("").contains("503"));
+
+        let disabled_starter = feeds.iter().find(|f| f["id"] == "hf-blog").unwrap();
+        assert_eq!(disabled_starter["status"], "disabled");
+
+        // 5. Verify persistence to disk
+        let reloaded = OmogConfig::load(Some(&cfg_path)).unwrap();
+        assert_eq!(reloaded.custom_news_feeds.len(), 2);
+        assert_eq!(reloaded.news_feed_overrides.get("hf-blog"), Some(&false));
     }
 }

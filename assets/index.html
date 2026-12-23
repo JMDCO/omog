@@ -442,17 +442,16 @@
           <form class="set-body set-form" id="form-storage" novalidate>
             <p class="set-note storage-note" id="storage-path-note">Paths must be absolute (start with <code>/</code> or <code>~/</code>). Folders are created by Omog when needed.</p>
             <div class="set-group">
-              <h3>Storage layout</h3>
+              <h3>Storage mode</h3>
               <div class="set-grid">
-                <label class="set-field" for="set-layout"><span>Storage Layout</span>
-                  <select id="set-layout" name="storage_layout">
-                    <option value="two_tier">Two-Tier (NVMe Staging + Archive)</option>
-                    <option value="single_drive">Single Drive</option>
-                    <option value="custom">Custom Paths</option>
+                <label class="set-field wide" for="set-storage-mode"><span>Storage Mode</span>
+                  <select id="set-storage-mode" name="storage_mode">
+                    <option value="two_tier">Two-Tier (NVMe Staging → Archive)</option>
+                    <option value="single_drive">Single Drive (Fast rename to Library)</option>
+                    <option value="staging_only">Staging Only (No separate Archive)</option>
                   </select>
                 </label>
-                <label class="check set-check"><input type="checkbox" id="set-archive-enabled"><span class="box"></span>Archive tier enabled <span class="muted">(off = verified items stay in staging/verified)</span></label>
-                <label class="check set-check"><input type="checkbox" id="set-separate-tools"><span class="box"></span>Keep AI tools in a separate tools folder</label>
+                <label class="check set-check wide" id="set-separate-tools-wrap"><input type="checkbox" id="set-separate-tools"><span class="box"></span><span>Keep AI tools in a separate tools folder <span class="muted" id="set-separate-tools-hint"></span></span></label>
               </div>
             </div>
             <div class="set-group">
@@ -461,15 +460,15 @@
                 <div class="set-field wide path-field"><label for="set-staging"><span>Staging Directory <em class="restart-tag">restart</em></span></label><div class="path-row"><input id="set-staging" type="text" spellcheck="false" autocomplete="off"><button class="btn browse-btn" type="button" data-browse-for="set-staging" data-browse-label="Staging Directory" aria-label="Browse for Staging Directory" title="Browse folders on the daemon host">Browse</button></div></div>
                 <div class="set-field wide path-field"><label for="set-quarantine"><span>Quarantine Directory</span></label><div class="path-row"><input id="set-quarantine" type="text" spellcheck="false" autocomplete="off"><button class="btn browse-btn" type="button" data-browse-for="set-quarantine" data-browse-label="Quarantine Directory" aria-label="Browse for Quarantine Directory" title="Browse folders on the daemon host">Browse</button></div></div>
                 <div class="set-field wide path-field"><label for="set-state"><span>State / Database Directory <em class="restart-tag">restart</em></span></label><div class="path-row"><input id="set-state" type="text" spellcheck="false" autocomplete="off"><button class="btn browse-btn" type="button" data-browse-for="set-state" data-browse-label="State / Database Directory" aria-label="Browse for State / Database Directory" title="Browse folders on the daemon host">Browse</button></div></div>
-                <div class="set-field wide path-field"><label for="set-weights"><span>Models / Weights Archive Directory</span></label><div class="path-row"><input id="set-weights" type="text" spellcheck="false" autocomplete="off"><button class="btn browse-btn" type="button" data-browse-for="set-weights" data-browse-label="Models / Weights Archive Directory" aria-label="Browse for Models / Weights Archive Directory" title="Browse folders on the daemon host">Browse</button></div></div>
-                <div class="set-field wide path-field"><label for="set-tools"><span>AI Tools Directory</span></label><div class="path-row"><input id="set-tools" type="text" spellcheck="false" autocomplete="off"><button class="btn browse-btn" type="button" data-browse-for="set-tools" data-browse-label="AI Tools Directory" aria-label="Browse for AI Tools Directory" title="Browse folders on the daemon host">Browse</button></div></div>
+                <div class="set-field wide path-field" id="set-weights-wrap"><label for="set-weights"><span>Models / Weights Archive Directory</span></label><div class="path-row"><input id="set-weights" type="text" spellcheck="false" autocomplete="off"><button class="btn browse-btn" type="button" data-browse-for="set-weights" data-browse-label="Models / Weights Archive Directory" aria-label="Browse for Models / Weights Archive Directory" title="Browse folders on the daemon host">Browse</button></div></div>
+                <div class="set-field wide path-field" id="set-tools-wrap"><label for="set-tools"><span>AI Tools Directory</span></label><div class="path-row"><input id="set-tools" type="text" spellcheck="false" autocomplete="off"><button class="btn browse-btn" type="button" data-browse-for="set-tools" data-browse-label="AI Tools Directory" aria-label="Browse for AI Tools Directory" title="Browse folders on the daemon host">Browse</button></div></div>
               </div>
             </div>
             <div class="set-group">
               <h3>Quotas &amp; hardware budget</h3>
               <div class="set-grid">
                 <label class="set-field" for="set-nvme-quota"><span>NVMe Seeding Quota (GB)</span><input id="set-nvme-quota" type="number" min="1" step="10"></label>
-                <label class="set-field" for="set-free-floor"><span>Archive Free Floor (GB)</span><input id="set-free-floor" type="number" min="0" step="10"></label>
+                <label class="set-field" id="set-free-floor-wrap" for="set-free-floor"><span>Archive Free Floor (GB)</span><input id="set-free-floor" type="number" min="0" step="10"></label>
                 <label class="set-field" for="set-vram"><span>Rig VRAM / Unified Memory (GB)</span><input id="set-vram" type="number" min="1" step="1"></label>
               </div>
             </div>
@@ -505,7 +504,7 @@
         </div>
 
         <div class="set-section" data-set="giveback" hidden>
-          <header class="panel-head"><h2>05 Give-Back Seeding</h2></header>
+          <header class="panel-head appearance-head"><h2>05 Give-Back Seeding</h2><div class="appearance-head-actions"><span class="set-status" id="status-giveback" role="status" aria-live="polite"></span><button class="btn primary" type="button" id="btn-save-giveback">Save to Apply</button></div></header>
           <div class="set-body">
             <div class="toggle-row">
               <div class="txt">
@@ -518,13 +517,12 @@
               <label class="gb-field">Max Ratio<input type="number" step="0.5" min="0.5" id="gb-max-ratio" value="3.0"></label>
               <label class="gb-field">Disk Cap (GB)<input type="number" step="10" min="10" id="gb-disk-cap" value="500"></label>
               <label class="gb-field">Endangered &lt; Seeds<input type="number" step="1" min="1" id="gb-rare-thresh" value="5"></label>
-              <button class="btn primary" type="button" id="btn-save-giveback">Save Give-Back Caps</button>
             </div>
           </div>
         </div>
 
         <div class="set-section" data-set="news" hidden>
-          <header class="panel-head"><h2>06 News &amp; Policy Feeds</h2></header>
+          <header class="panel-head appearance-head"><h2>06 News &amp; Policy Feeds</h2><div class="appearance-head-actions"><span class="set-status" id="status-news" role="status" aria-live="polite"></span><button class="btn" type="button" id="btn-reset-news" hidden>Reset</button><button class="btn primary" type="button" id="btn-save-news">Save to Apply</button></div></header>
           <div class="set-body">
             <div class="toggle-row">
               <div class="txt">
@@ -533,16 +531,46 @@
               </div>
               <button class="switch" type="button" role="switch" id="sw-news-policy" aria-checked="false" aria-label="Policy &amp; Access News Feeds"><span class="st">OFF</span></button>
             </div>
-            <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;margin-top:6px">
-              <span class="eyebrow">Configured Feeds</span>
-              <span class="mono muted" id="settings-feeds-summary" style="font-size:var(--omog-fs-xs)">0 feeds</span>
+            <div class="set-group">
+              <div class="list-head-row">
+                <h3>Configured Feeds</h3>
+                <span class="mono muted" id="settings-feeds-summary" style="font-size:var(--omog-fs-xs)">0 feeds</span>
+              </div>
+              <div class="feed-list" id="settings-feeds-list"></div>
             </div>
-            <div class="feed-list" id="settings-feeds-list"></div>
+            <div class="set-group add-item-box" aria-label="Add custom news feed">
+              <h3>Add Feed</h3>
+              <div class="set-grid add-feed-grid">
+                <label class="set-field" for="add-feed-format"><span>Type / Format</span>
+                  <select id="add-feed-format">
+                    <option value="auto">Auto-detect (RSS / Atom / JSON)</option>
+                    <option value="rss">RSS</option>
+                    <option value="atom">Atom</option>
+                    <option value="json">JSON Feed</option>
+                  </select>
+                </label>
+                <label class="set-field" for="add-feed-kind"><span>Category</span>
+                  <select id="add-feed-kind">
+                    <option value="models">Models</option>
+                    <option value="tools">Tools</option>
+                    <option value="datasets">Datasets</option>
+                    <option value="policy">Policy</option>
+                  </select>
+                </label>
+                <label class="set-field" for="add-feed-name"><span>Name</span><input id="add-feed-name" type="text" placeholder="e.g. Local Lab Releases" autocomplete="off"></label>
+                <label class="set-field" for="add-feed-interval"><span>Poll Interval (min)</span><input id="add-feed-interval" type="number" min="5" max="1440" step="5" value="60"></label>
+                <label class="set-field wide" for="add-feed-url"><span>Feed URL</span><input id="add-feed-url" type="url" spellcheck="false" autocomplete="off" placeholder="https://example.org/feed.xml"></label>
+              </div>
+              <div class="add-item-actions">
+                <button class="btn" type="button" id="btn-add-feed">Add Feed</button>
+                <span class="set-status err" id="add-feed-err" role="alert" aria-live="polite"></span>
+              </div>
+            </div>
           </div>
         </div>
 
         <div class="set-section" data-set="daemon" hidden>
-          <header class="panel-head"><h2>07 Daemon &amp; Setup Wizard</h2><span class="count" style="margin-left:auto">edit directly · Save applies</span></header>
+          <header class="panel-head appearance-head"><h2>07 Daemon &amp; Setup Wizard</h2><div class="appearance-head-actions"><span class="set-status" id="status-daemon" role="status" aria-live="polite"></span><button class="btn" type="button" id="btn-reset-daemon" hidden>Reset</button><button class="btn primary" type="submit" form="form-daemon" id="btn-save-daemon">Save to Apply</button></div></header>
           <form class="set-body set-form" id="form-daemon" novalidate>
             <div class="set-group">
               <h3>Control plane network</h3>
@@ -553,27 +581,40 @@
               <p class="set-note">Comma-separated <code>IP:port</code> list. Only loopback or Tailscale addresses are allowed; <code>0.0.0.0</code> is refused. Leave the interface blank for any interface.</p>
             </div>
             <div class="set-group">
-              <h3>BitTorrent engine &amp; default trackers</h3>
+              <h3>BitTorrent engine</h3>
               <div class="set-grid">
                 <label class="set-field" for="set-bt-listen-port"><span>BitTorrent Listen Port <em class="restart-tag">restart</em></span><input id="set-bt-listen-port" type="number" min="1024" max="65535" step="1" placeholder="6881"></label>
-                <label class="set-check" for="set-bt-upnp-enabled"><input id="set-bt-upnp-enabled" type="checkbox"><span>Enable UPnP port forwarding <em class="restart-tag">restart</em></span></label>
-                <label class="set-field wide" for="set-default-trackers"><span>Default Public Trackers (one per line or comma-separated)</span><textarea id="set-default-trackers" rows="4" spellcheck="false" autocomplete="off" placeholder="udp://tracker.opentrackr.org:1337/announce"></textarea></label>
+                <label class="check set-check" for="set-bt-upnp-enabled"><input id="set-bt-upnp-enabled" type="checkbox"><span class="box"></span><span>Enable UPnP port forwarding <em class="restart-tag">restart</em></span></label>
               </div>
-              <p class="set-note">BitTorrent port (1024–65535) and UPnP apply on daemon restart. Default trackers apply immediately to newly created <code>.torrent</code> files and magnet URIs (<code>udp://</code>, <code>http://</code>, <code>https://</code>, <code>wss://</code>).</p>
+              <p class="set-note">BitTorrent port (1024–65535) and UPnP apply on daemon restart.</p>
+            </div>
+            <div class="set-group">
+              <div class="list-head-row">
+                <h3>Trackers</h3>
+                <span class="mono muted" id="settings-trackers-summary" style="font-size:var(--omog-fs-xs)">0 active</span>
+              </div>
+              <p class="set-note" style="margin-bottom:8px">Enabled trackers are embedded immediately into newly created <code>.torrent</code> files and magnet URIs (<code>udp://</code>, <code>http://</code>, <code>https://</code>, <code>wss://</code>).</p>
+              <div class="tracker-list" id="settings-trackers-list"></div>
+              <div class="add-item-box" style="margin-top:10px" aria-label="Add custom tracker">
+                <h4 class="sub-eyebrow">Add Tracker</h4>
+                <div class="set-grid add-tracker-grid">
+                  <label class="set-field wide" for="add-tracker-url"><span>Tracker URL</span><input id="add-tracker-url" type="text" spellcheck="false" autocomplete="off" placeholder="udp://tracker.example.org:1337/announce"></label>
+                  <label class="set-field" for="add-tracker-name"><span>Label (optional)</span><input id="add-tracker-name" type="text" autocomplete="off" placeholder="e.g. Community Tracker"></label>
+                </div>
+                <div class="add-item-actions">
+                  <button class="btn" type="button" id="btn-add-tracker">Add Tracker</button>
+                  <span class="set-status err" id="add-tracker-err" role="alert" aria-live="polite"></span>
+                </div>
+              </div>
             </div>
             <div class="set-group">
               <h3>Omarchy theme watcher</h3>
               <div class="set-grid">
-                <label class="set-field wide" for="set-omarchy-dir"><span>Omarchy Theme State Directory <em class="restart-tag">restart</em></span><input id="set-omarchy-dir" type="text" spellcheck="false" autocomplete="off" placeholder="~/.local/state/omarchy/current"></label>
+                <div class="set-field wide path-field"><label for="set-omarchy-dir"><span>Omarchy Theme State Directory <em class="restart-tag">restart</em></span></label><div class="path-row"><input id="set-omarchy-dir" type="text" spellcheck="false" autocomplete="off" placeholder="~/.local/state/omarchy/current"><button class="btn browse-btn" type="button" data-browse-for="set-omarchy-dir" data-browse-label="Omarchy Theme State Directory" aria-label="Browse for Omarchy Theme State Directory" title="Browse folders on the daemon host">Browse</button></div></div>
               </div>
               <p class="set-note">Directory containing active Omarchy <code>theme/colors.toml</code> and <code>theme.name</code> for live hot-swap. Applies on daemon restart.</p>
             </div>
             <div class="kv" id="settings-daemon-kv"></div>
-            <div class="set-actions">
-              <button class="btn primary" type="submit" id="btn-save-daemon">Save Daemon Settings</button>
-              <button class="btn" type="button" id="btn-reset-daemon">Reset Changes</button>
-              <span class="set-status" id="status-daemon" role="status" aria-live="polite"></span>
-            </div>
             <div class="set-group">
               <h3>Optional first-run onboarding</h3>
               <p class="set-note">Every setting can be changed directly in Settings 01–07. The Setup Wizard is optional and only needed for guided first-run onboarding.</p>

@@ -228,6 +228,69 @@ pub fn starter_feeds() -> Vec<NewsFeedConfig> {
         .collect()
 }
 
+/// Resolved feed entry combining built-in starter feeds, per-feed overrides, and user custom feeds.
+#[derive(Debug, Clone)]
+pub struct ResolvedNewsFeed {
+    pub config: NewsFeedConfig,
+    pub builtin: bool,
+    /// User's per-feed enabled toggle (independent of global news_policy_enabled gate).
+    pub user_enabled: bool,
+    /// Effective active state used by the poller (policy feeds require BOTH user_enabled AND policy_enabled).
+    pub active: bool,
+}
+
+/// Resolves all configured feeds (starter + custom) against OmogConfig overrides.
+pub fn resolve_feeds_for_config(cfg: &crate::config::OmogConfig) -> Vec<ResolvedNewsFeed> {
+    let mut out: Vec<ResolvedNewsFeed> = Vec::new();
+    for mut f in starter_feeds() {
+        let base_user_enabled = if f.kind == NewsKind::Policy { true } else { f.enabled };
+        let user_enabled = cfg
+            .news_feed_overrides
+            .get(&f.id)
+            .copied()
+            .unwrap_or(base_user_enabled);
+        let active = user_enabled && (f.kind != NewsKind::Policy || cfg.news_policy_enabled);
+        f.enabled = active;
+        out.push(ResolvedNewsFeed {
+            config: f,
+            builtin: true,
+            user_enabled,
+            active,
+        });
+    }
+    for c in &cfg.custom_news_feeds {
+        let Some(kind) = NewsKind::parse(&c.kind) else { continue };
+        let format = match c.format.trim().to_ascii_lowercase().as_str() {
+            "rss" => FeedFormat::Rss,
+            "atom" => FeedFormat::Atom,
+            "json" => FeedFormat::Json,
+            _ => FeedFormat::Auto,
+        };
+        let active = c.enabled && (kind != NewsKind::Policy || cfg.news_policy_enabled);
+        let mut fc = NewsFeedConfig::new(&c.id, &c.name, &c.url, kind);
+        fc.format = format;
+        fc.enabled = active;
+        fc.poll_interval_minutes = c.poll_interval_minutes.max(5);
+        out.push(ResolvedNewsFeed {
+            config: fc,
+            builtin: false,
+            user_enabled: c.enabled,
+            active,
+        });
+    }
+    out
+}
+
+/// Returns only the feeds that are enabled and permitted by cfg (skipping disabled feeds and
+/// skipping all policy feeds when cfg.news_policy_enabled == false).
+pub fn feeds_to_poll_for_config(cfg: &crate::config::OmogConfig) -> Vec<NewsFeedConfig> {
+    resolve_feeds_for_config(cfg)
+        .into_iter()
+        .filter(|r| r.active)
+        .map(|r| r.config)
+        .collect()
+}
+
 /// Returns the feeds the poller is allowed to contact. Policy feeds are removed
 /// entirely when the policy opt-in is off, so no request is ever made to them.
 pub fn feeds_to_poll(feeds: &[NewsFeedConfig], policy_enabled: bool) -> Vec<NewsFeedConfig> {
@@ -751,6 +814,21 @@ impl NewsPoller {
         Self::new(starter_feeds(), fetcher)
     }
 
+    /// Poller configured from OmogConfig (respects per-feed enable/disable overrides and custom feeds).
+    /// Keeps user-enabled policy feeds in the list so refresh() accurately reports policy_feeds_skipped
+    /// while still enforcing zero network calls when policy_enabled == false.
+    pub fn for_config(cfg: &crate::config::OmogConfig, fetcher: Arc<dyn FeedFetcher>) -> Self {
+        let feeds: Vec<NewsFeedConfig> = resolve_feeds_for_config(cfg)
+            .into_iter()
+            .filter(|r| r.user_enabled)
+            .map(|mut r| {
+                r.config.enabled = true;
+                r.config
+            })
+            .collect();
+        Self::new(feeds, fetcher)
+    }
+
     /// Polls every allowed feed once, using stored ETags / Last-Modified validators.
     pub async fn refresh(&self, db: &Database, policy_enabled: bool) -> Result<RefreshReport> {
         let allowed = feeds_to_poll(&self.feeds, policy_enabled);
@@ -773,13 +851,16 @@ impl NewsPoller {
             };
             let kind = feed.kind.as_str();
             match self.fetcher.fetch(&req).await {
-                Ok(FetchResponse::NotModified) => results.push(FeedRefreshResult {
-                    feed_id: feed.id.clone(),
-                    kind: kind.into(),
-                    status: "not_modified".into(),
-                    items: 0,
-                    error: None,
-                }),
+                Ok(FetchResponse::NotModified) => {
+                    let _ = db.record_news_feed_status(&feed.id, "ok", None, 0);
+                    results.push(FeedRefreshResult {
+                        feed_id: feed.id.clone(),
+                        kind: kind.into(),
+                        status: "not_modified".into(),
+                        items: 0,
+                        error: None,
+                    });
+                }
                 Ok(FetchResponse::Body { body, etag, last_modified }) => {
                     let now = Utc::now().to_rfc3339();
                     let entries = parse_feed(&body);
@@ -801,6 +882,7 @@ impl NewsPoller {
                         n += 1;
                     }
                     db.set_news_feed_cache(&feed.id, etag.as_deref(), last_modified.as_deref())?;
+                    let _ = db.record_news_feed_status(&feed.id, "ok", None, n);
                     results.push(FeedRefreshResult {
                         feed_id: feed.id.clone(),
                         kind: kind.into(),
@@ -809,13 +891,17 @@ impl NewsPoller {
                         error: None,
                     });
                 }
-                Err(e) => results.push(FeedRefreshResult {
-                    feed_id: feed.id.clone(),
-                    kind: kind.into(),
-                    status: "error".into(),
-                    items: 0,
-                    error: Some(e.to_string()),
-                }),
+                Err(e) => {
+                    let msg = e.to_string();
+                    let _ = db.record_news_feed_status(&feed.id, "error", Some(&msg), 0);
+                    results.push(FeedRefreshResult {
+                        feed_id: feed.id.clone(),
+                        kind: kind.into(),
+                        status: "error".into(),
+                        items: 0,
+                        error: Some(msg),
+                    });
+                }
             }
         }
         Ok(RefreshReport {

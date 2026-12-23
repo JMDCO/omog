@@ -1267,7 +1267,7 @@ impl TuiState {
             .list_news(&NewsQuery { kinds: vec!["models".into(), "tools".into(), "datasets".into(), "policy".into()], limit: 500, ..Default::default() })
             .map(|v| v.len())
             .unwrap_or(0);
-        let poller = crate::news::NewsPoller::with_starter_feeds(self.news_fetcher.clone());
+        let poller = crate::news::NewsPoller::for_config(&self.cfg, self.news_fetcher.clone());
         match block_on(poller.refresh(db, policy)) {
             Ok(_) => {
                 self.news_last_poll = Some(Instant::now());
@@ -2813,7 +2813,7 @@ fn draw_settings(f: &mut Frame, area: Rect, st: &mut TuiState, pal: &Pal) {
         5 => {
             lines.push(Line::from("Default News categories: Models ✓ · Tools ✓ · Datasets ✓"));
             lines.push(Line::from(Span::styled(format!(" {} Policy & Access news (opt-in; zero network calls while OFF) ", check(st.cfg.news_policy_enabled)), sel(0))));
-            lines.push(Line::from(format!("Feeds configured: {}", crate::news::starter_feeds().len())));
+            lines.push(Line::from(format!("Feeds configured: {}", crate::news::resolve_feeds_for_config(&st.cfg).len())));
         }
         6 => {
             lines.push(Line::from(format!("Bind addresses: {}", st.cfg.bind_addrs.join(", "))));
