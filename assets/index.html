@@ -813,11 +813,11 @@
     <div class="news-pull-status mono" id="news-pull-status" role="status" aria-live="polite" hidden></div>
     <footer class="modal-foot">
       <span class="mono muted">Esc closes</span>
-      <a class="mono news-ext" id="news-ext" href="#" target="_blank" rel="noopener noreferrer">Open source ↗</a>
+      <span class="mono muted news-read-note" id="news-read-note" hidden>✓ marked read</span>
       <div class="foot-acts">
-        <button class="btn" id="news-read" type="button" title="Mark this article as read">Mark read</button>
-        <button class="btn" id="news-inspect" type="button" title="Inspect the linked catalog item" hidden>Inspect item</button>
-        <button class="btn primary" id="news-pull" type="button" title="Queue the linked item, or search the catalog for this story">Pull</button>
+        <a class="btn news-read-more" id="news-read-more" href="#" target="_blank" rel="noopener noreferrer" title="Open the full source article in a new tab">Read More ↗</a>
+        <button class="btn" id="news-inspect" type="button" title="Inspect the linked catalog item" hidden>Inspect</button>
+        <button class="btn primary" id="news-pull" type="button" title="Queue the linked catalog item for approval">Pull</button>
       </div>
     </footer>
   </div>

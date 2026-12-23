@@ -172,7 +172,7 @@ pub fn build_router(state: AppState) -> Router {
         .route("/v1/news/refresh", post(news_refresh_handler))
         .route("/v1/news/feeds", get(news_feeds_handler))
         .route("/v1/news/{id}/read", post(news_read_handler))
-        .route("/v1/news/{id}/pull", post(news_pull_handler))
+        .route("/v1/news/{id}/pull", get(news_pull_preview_handler).post(news_pull_handler))
         .route("/v1/tools/refresh", post(tools_refresh_handler))
         .route("/v1/tools/discover", post(tools_refresh_handler))
         .route("/v1/library/seed", post(library_seed_body_handler))
@@ -2079,6 +2079,16 @@ async fn tools_refresh_handler(State(st): State<AppState>, Query(q): Query<Tools
 }
 
 /// News Article modal Pull: queue a matched catalog item, or hand off to Search.
+/// GET /v1/news/{id}/pull: read-only preview of what Pull would do (never queues).
+async fn news_pull_preview_handler(State(st): State<AppState>, AxumPath(id): AxumPath<String>) -> Response {
+    let rig = st.cfg.read().expect("cfg lock").rig_vram_gb;
+    match crate::news_pull::preview_pull_from_news(&st.db, &id, rig) {
+        Ok(res) => Json(res).into_response(),
+        Err(OmogError::NotFound(m)) => json_error(StatusCode::NOT_FOUND, m),
+        Err(e) => json_error(StatusCode::INTERNAL_SERVER_ERROR, e),
+    }
+}
+
 async fn news_pull_handler(State(st): State<AppState>, AxumPath(id): AxumPath<String>) -> Response {
     let rig = st.cfg.read().expect("cfg lock").rig_vram_gb;
     match crate::news_pull::pull_from_news(&st.db, &id, rig) {
@@ -3263,7 +3273,8 @@ mod v2_phase2_tests {
         }
         assert!(html.contains("id=\"news-pull\" type=\"button\" title="));
         assert!(html.contains("id=\"news-inspect\""));
-        assert!(html.contains("id=\"news-read\""));
+        assert!(html.contains("id=\"news-read-more\""));
+        assert!(!html.contains("id=\"news-ext\""));
         assert!(html.contains("id=\"tick-open-news\""));
         assert!(html.contains("id=\"traffic-filter-status\""));
         assert!(html.contains("id=\"library-seeding-only\""));

@@ -1,5 +1,6 @@
 //! News Article "Pull": resolve a news story to a local catalog item and queue it,
 //! or hand off to Search with a useful query. Never dead-ends.
+//! GET /v1/news/{id}/pull previews the same resolution without queueing anything.
 
 use crate::db::{AgentQueueItem, CatalogItem, Database, NewsItem};
 use serde::Serialize;
@@ -7,6 +8,7 @@ use serde::Serialize;
 #[derive(Debug, Clone, Serialize)]
 pub struct NewsPullResult {
     /// "queued" | "already_queued" | "terms_locked" | "search"
+    /// Preview-only (GET): "pullable" | "already_queued" | "terms_locked" | "unpullable" | "policy"
     pub action: String,
     pub news_id: String,
     pub query: String,
@@ -150,14 +152,19 @@ pub fn match_catalog(db: &Database, item: &NewsItem) -> Option<(CatalogItem, &'s
     best.map(|(it, _)| (it, "name"))
 }
 
-/// Resolves and (when possible) queues a pull for a news article.
-pub fn pull_from_news(db: &Database, news_id: &str, rig_vram_gb: f32) -> Result<NewsPullResult, crate::error::OmogError> {
+/// Resolves a news article against the local catalog. With commit = false nothing is
+/// queued: a match that could be queued is reported as "pullable" instead.
+fn resolve_news_pull(db: &Database, news_id: &str, rig_vram_gb: f32, commit: bool) -> Result<NewsPullResult, crate::error::OmogError> {
     let item = db.get_news_item(news_id)?;
     let query = suggest_query(&item);
     let search_handoff = |q: String, why: &str| NewsPullResult {
-        action: "search".into(),
+        action: if commit { "search".into() } else { "unpullable".into() },
         news_id: item.id.clone(),
-        message: format!("Searching catalog for '{q}'… ({why})"),
+        message: if commit {
+            format!("Searching catalog for '{q}'… ({why})")
+        } else {
+            format!("No pullable catalog item is linked to this story ({why})")
+        },
         query: q,
         item_id: None,
         item_type: None,
@@ -165,6 +172,15 @@ pub fn pull_from_news(db: &Database, news_id: &str, rig_vram_gb: f32) -> Result<
         queue: None,
         source_url: Some(item.url.clone()),
     };
+
+    // Policy stories are general/non-downloadable (spec §9.2): never pullable.
+    if item.kind.eq_ignore_ascii_case("policy") {
+        let mut r = search_handoff(query, "policy stories are not pullable");
+        if !commit {
+            r.action = "policy".into();
+        }
+        return Ok(r);
+    }
 
     let Some((cat, how)) = match_catalog(db, &item) else {
         return Ok(search_handoff(query, "no catalog match yet"));
@@ -175,7 +191,13 @@ pub fn pull_from_news(db: &Database, news_id: &str, rig_vram_gb: f32) -> Result<
         return Ok(r);
     }
     let view = db.inspect_item(&cat.id)?;
-    let Some(variant) = view.variants.first() else {
+    // Prefer the smallest variant that is not terms-locked; fall back to the first one.
+    let variant = view
+        .variants
+        .iter()
+        .find(|v| !(v.terms_gated && v.terms_accepted_at.is_none()))
+        .or_else(|| view.variants.first());
+    let Some(variant) = variant else {
         return Ok(search_handoff(cat.name.clone(), "matched item has no pullable variant yet"));
     };
     let label = if cat.repo_id.is_empty() { cat.name.clone() } else { cat.repo_id.clone() };
@@ -208,6 +230,20 @@ pub fn pull_from_news(db: &Database, news_id: &str, rig_vram_gb: f32) -> Result<
         });
     }
 
+    if !commit {
+        return Ok(NewsPullResult {
+            action: "pullable".into(),
+            news_id: item.id.clone(),
+            query: cat.name.clone(),
+            message: format!("Pull queues {label} for approval in the Agent Queue"),
+            item_id: Some(cat.id.clone()),
+            item_type: Some(cat.item_type.clone()),
+            matched_by: Some(how.into()),
+            queue: None,
+            source_url: None,
+        });
+    }
+
     let reason = format!("Pulled from News: {}", item.title);
     let queued = db.stage_queue_request("news-pull", &variant.id, &reason, rig_vram_gb, false)?;
     Ok(NewsPullResult {
@@ -221,6 +257,16 @@ pub fn pull_from_news(db: &Database, news_id: &str, rig_vram_gb: f32) -> Result<
         queue: Some(queued),
         source_url: None,
     })
+}
+
+/// Resolves and (when possible) queues a pull for a news article.
+pub fn pull_from_news(db: &Database, news_id: &str, rig_vram_gb: f32) -> Result<NewsPullResult, crate::error::OmogError> {
+    resolve_news_pull(db, news_id, rig_vram_gb, true)
+}
+
+/// Read-only preview of what Pull would do for a news article (never queues).
+pub fn preview_pull_from_news(db: &Database, news_id: &str, rig_vram_gb: f32) -> Result<NewsPullResult, crate::error::OmogError> {
+    resolve_news_pull(db, news_id, rig_vram_gb, false)
 }
 
 #[cfg(test)]
@@ -282,5 +328,33 @@ mod tests {
         let r = pull_from_news(&db, "n3", 110.0).unwrap();
         assert_eq!(r.action, "terms_locked", "{r:?}");
         assert!(db.list_queue().unwrap().is_empty());
+    }
+
+    #[test]
+    fn preview_reports_pullable_without_queueing_and_flags_unpullable() {
+        let db = Database::open_in_memory().unwrap();
+        seed_offline_catalog(&db).unwrap();
+        db.upsert_news_item(&news("p1", "llama.cpp adds new backend", "Release notes", "https://github.com/ggml-org/llama.cpp/releases/tag/b1")).unwrap();
+        let p = preview_pull_from_news(&db, "p1", 110.0).unwrap();
+        assert_eq!(p.action, "pullable", "{p:?}");
+        assert_eq!(p.item_id.as_deref(), Some("tool:llama-cpp@b13549"));
+        assert!(db.list_queue().unwrap().is_empty(), "preview must not queue");
+
+        let r = pull_from_news(&db, "p1", 110.0).unwrap();
+        assert_eq!(r.action, "queued");
+        let p2 = preview_pull_from_news(&db, "p1", 110.0).unwrap();
+        assert_eq!(p2.action, "already_queued");
+
+        db.upsert_news_item(&news("p2", "Totally Unrelated Hearing Scheduled", "Nothing here", "https://example.com/story")).unwrap();
+        let u = preview_pull_from_news(&db, "p2", 110.0).unwrap();
+        assert_eq!(u.action, "unpullable", "{u:?}");
+        assert!(u.item_id.is_none());
+
+        let mut pol = news("p3", "llama.cpp policy hearing", "", "https://example.com/policy");
+        pol.kind = "policy".into();
+        db.upsert_news_item(&pol).unwrap();
+        assert_eq!(preview_pull_from_news(&db, "p3", 110.0).unwrap().action, "policy");
+        assert_eq!(pull_from_news(&db, "p3", 110.0).unwrap().action, "search");
+        assert_eq!(db.list_queue().unwrap().len(), 1);
     }
 }

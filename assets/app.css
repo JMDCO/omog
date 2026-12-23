@@ -1101,8 +1101,11 @@ button.brand:focus-visible { outline: 2px solid var(--omog-focus); outline-offse
 .news-article { padding: 18px 22px; display: grid; gap: 12px; overflow: auto; }
 .news-article p { margin: 0; line-height: 1.6; color: var(--omog-text); font-size: 1.02rem; }
 .news-article .item-line { display: flex; align-items: center; gap: 10px; padding: 10px 12px; border: 1px solid var(--omog-border); border-radius: 7px; background: var(--omog-surface-2); font-family: var(--font-mono); color: var(--omog-text-strong); }
-.news-ext { color: var(--omog-accent); text-decoration: none; font-size: var(--omog-fs-sm); }
-.news-ext:hover { text-decoration: underline; }
+a.btn.news-read-more { text-decoration: none; }
+a.btn.news-read-more[aria-disabled="true"] { opacity: 0.45; cursor: not-allowed; }
+.news-modal .btn[aria-disabled="true"] { opacity: 0.45; cursor: not-allowed; }
+.news-read-note { color: var(--omog-ok); }
+.news-modal .modal-foot { flex-wrap: wrap; }
 
 /* Pass 3 · Library with Seed buttons must fit 1440px in every theme */
 #screen-library .ltable td, #screen-library .ltable th { padding-left: 7px; padding-right: 7px; }
