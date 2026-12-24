@@ -1805,6 +1805,68 @@ fn apply_direct_settings(cfg: &mut OmogConfig, d: &DirectSettings) {
     }
 }
 
+/// True when a POST /v1/settings body touches any Settings 03 Storage & Paths field.
+fn touches_storage_settings(body: &SettingsBody) -> bool {
+    body.storage_layout.is_some()
+        || body.staging_dir.is_some()
+        || body.quarantine_dir.is_some()
+        || body.state_dir.is_some()
+        || body.archive_enabled.is_some()
+        || body.weights_library_dir.is_some()
+        || body.separate_tools_dir.is_some()
+        || body.tools_library_dir.is_some()
+        || body.separate_datasets_dir.is_some()
+        || body.datasets_library_dir.is_some()
+}
+
+/// Storage folders that must exist for `cfg` as configured:
+/// staging, quarantine and state are always active; when the archive tier is enabled the
+/// Models / weights library is active, plus the separate Tools folder when that toggle is on
+/// and the separate Datasets folder when that toggle is on. Disabled optional folders are
+/// never included. Returns (label, path) pairs.
+fn active_storage_dirs(cfg: &OmogConfig) -> Vec<(&'static str, PathBuf)> {
+    let mut dirs = vec![
+        ("Staging folder", cfg.staging_dir.clone()),
+        ("Quarantine folder", cfg.quarantine_dir.clone()),
+        ("State folder", cfg.state_dir.clone()),
+    ];
+    if cfg.archive_enabled {
+        dirs.push(("Models / weights library", cfg.weights_library_dir.clone()));
+        if cfg.separate_tools_dir {
+            dirs.push(("AI Tools folder", cfg.tools_library_dir.clone()));
+        }
+        if cfg.separate_datasets_dir {
+            dirs.push(("Datasets folder", cfg.datasets_library_dir.clone()));
+        }
+    }
+    dirs.retain(|(_, p)| !p.as_os_str().is_empty());
+    dirs
+}
+
+/// Creates any missing active storage folders (mkdir -p). Returns the folders that were newly
+/// created, or a clear error naming the folder, its path and the OS reason on the first failure.
+fn create_storage_dirs(cfg: &OmogConfig) -> std::result::Result<Vec<String>, String> {
+    let mut created = Vec::new();
+    for (label, dir) in active_storage_dirs(cfg) {
+        if dir.is_dir() {
+            continue;
+        }
+        if dir.exists() {
+            return Err(format!(
+                "could not create {label} '{}': a file already exists at that path",
+                dir.display()
+            ));
+        }
+        match std::fs::create_dir_all(&dir) {
+            Ok(()) => created.push(dir.display().to_string()),
+            Err(e) => {
+                return Err(format!("could not create {label} '{}': {e}", dir.display()));
+            }
+        }
+    }
+    Ok(created)
+}
+
 async fn post_settings_handler(State(st): State<AppState>, Json(body): Json<SettingsBody>) -> Response {
     if let Some(v) = body.vetting_enabled
         && let Err(e) = validate_vetting_override(v, body.confirm_disable_vetting.as_deref())
@@ -1842,6 +1904,26 @@ async fn post_settings_handler(State(st): State<AppState>, Json(body): Json<Sett
         || body.give_back_max_ratio.is_some()
         || body.give_back_disk_cap_gb.is_some()
         || body.give_back_rare_threshold.is_some();
+    // Settings 03 save: create missing active storage folders before anything is applied, so a
+    // folder that cannot be created rejects the whole save and never leaves a broken config.
+    let storage_touched = touches_storage_settings(&body);
+    let mut created_dirs: Vec<String> = Vec::new();
+    if storage_touched {
+        let mut candidate = before.clone();
+        if let Some(t) = &theme {
+            candidate.web_theme = t.clone();
+        }
+        apply_direct_settings(&mut candidate, &direct);
+        match create_storage_dirs(&candidate) {
+            Ok(c) => created_dirs = c,
+            Err(e) => {
+                return json_error(
+                    StatusCode::BAD_REQUEST,
+                    format!("{e}. Settings were not saved."),
+                );
+            }
+        }
+    }
     let mut theme_updated = false;
     let mut policy_changed = false;
     let previous;
@@ -1923,6 +2005,9 @@ async fn post_settings_handler(State(st): State<AppState>, Json(body): Json<Sett
     let mut out = settings_json(&cfg);
     out["restart_required"] = json!(restart_required);
     out["saved"] = json!(persist_error.is_none() && st.config_path.is_some());
+    if storage_touched {
+        out["created_dirs"] = json!(created_dirs);
+    }
     if let Some(e) = persist_error {
         out["persist_error"] = json!(e);
     }
@@ -4370,5 +4455,188 @@ mod fs_dirs_tests {
         let reloaded = OmogConfig::load(Some(&cfg_path)).unwrap();
         assert_eq!(reloaded.custom_news_feeds.len(), 2);
         assert_eq!(reloaded.news_feed_overrides.get("hf-blog"), Some(&false));
+    }
+}
+
+#[cfg(test)]
+mod storage_dir_autocreate_tests {
+    use super::*;
+    use axum::body::Body;
+    use axum::http::Request;
+    use tower::ServiceExt;
+
+    async fn call(app: &Router, method: &str, uri: &str, body: Option<&str>) -> (StatusCode, String) {
+        let mut b = Request::builder().method(method).uri(uri);
+        if body.is_some() {
+            b = b.header("content-type", "application/json");
+        }
+        let req = b
+            .body(body.map(|s| Body::from(s.to_string())).unwrap_or(Body::empty()))
+            .unwrap();
+        let resp = app.clone().oneshot(req).await.unwrap();
+        let status = resp.status();
+        let bytes = axum::body::to_bytes(resp.into_body(), usize::MAX).await.unwrap();
+        (status, String::from_utf8_lossy(&bytes).to_string())
+    }
+
+    fn setup(tmp: &std::path::Path) -> (axum::Router, std::path::PathBuf) {
+        let cfg_path = tmp.join("config.toml");
+        let initial = OmogConfig {
+            storage_layout: "two_tier".into(),
+            archive_enabled: true,
+            staging_dir: tmp.join("staging"),
+            quarantine_dir: tmp.join("quarantine"),
+            state_dir: tmp.join("state"),
+            weights_library_dir: tmp.join("Models"),
+            separate_tools_dir: false,
+            tools_library_dir: tmp.join("AI-Tools"),
+            separate_datasets_dir: false,
+            datasets_library_dir: tmp.join("Datasets"),
+            ..Default::default()
+        };
+        initial.save(Some(&cfg_path)).unwrap();
+        let db = Database::open_in_memory().unwrap();
+        let (tx, _) = broadcast::channel(16);
+        let mut st = AppState::new(OmogConfig::load(Some(&cfg_path)).unwrap(), db, tx);
+        st.config_path = Some(cfg_path.clone());
+        (build_router(st), cfg_path)
+    }
+
+    #[tokio::test]
+    async fn settings_save_creates_missing_datasets_tools_and_staging_dirs() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (app, cfg_path) = setup(tmp.path());
+        let ds = tmp.path().join("new/deep/Datasets");
+        let tools = tmp.path().join("new/AI-Tools");
+        let staging = tmp.path().join("new/staging");
+        assert!(!ds.exists() && !tools.exists() && !staging.exists());
+        let body = serde_json::json!({
+            "storage_layout": "two_tier",
+            "archive_enabled": true,
+            "separate_datasets_dir": true,
+            "datasets_library_dir": ds.to_string_lossy(),
+            "separate_tools_dir": true,
+            "tools_library_dir": tools.to_string_lossy(),
+            "staging_dir": staging.to_string_lossy(),
+        });
+        let (code, resp) = call(&app, "POST", "/v1/settings", Some(&body.to_string())).await;
+        assert_eq!(code, StatusCode::OK, "{resp}");
+        let v: serde_json::Value = serde_json::from_str(&resp).unwrap();
+        assert_eq!(v["saved"], json!(true));
+        let created: Vec<String> = v["created_dirs"].as_array().unwrap().iter().map(|x| x.as_str().unwrap().to_string()).collect();
+        assert!(created.contains(&ds.display().to_string()), "{created:?}");
+        assert!(ds.is_dir(), "datasets folder created");
+        assert!(tools.is_dir(), "tools folder created");
+        assert!(staging.is_dir(), "staging folder created");
+        assert!(tmp.path().join("quarantine").is_dir());
+        assert!(tmp.path().join("state").is_dir());
+        assert!(tmp.path().join("Models").is_dir());
+        let disk = OmogConfig::load(Some(&cfg_path)).unwrap();
+        assert!(disk.separate_datasets_dir);
+        assert_eq!(disk.datasets_library_dir, ds);
+    }
+
+    #[tokio::test]
+    async fn settings_save_with_uncreatable_dir_fails_clearly_and_keeps_config() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (app, cfg_path) = setup(tmp.path());
+        let blocker = tmp.path().join("blocker");
+        std::fs::write(&blocker, b"i am a file").unwrap();
+        let before_text = std::fs::read_to_string(&cfg_path).unwrap();
+        let bad = blocker.join("Datasets");
+        let body = serde_json::json!({
+            "storage_layout": "two_tier",
+            "archive_enabled": true,
+            "separate_datasets_dir": true,
+            "datasets_library_dir": bad.to_string_lossy(),
+        });
+        let (code, resp) = call(&app, "POST", "/v1/settings", Some(&body.to_string())).await;
+        assert_eq!(code, StatusCode::BAD_REQUEST, "{resp}");
+        let v: serde_json::Value = serde_json::from_str(&resp).unwrap();
+        let err = v["error"].as_str().unwrap();
+        assert!(err.contains("Datasets folder"), "{err}");
+        assert!(err.contains(&bad.display().to_string()), "{err}");
+        assert!(err.contains("not saved"), "{err}");
+        assert_eq!(std::fs::read_to_string(&cfg_path).unwrap(), before_text, "config.toml unchanged");
+        let (_, got) = call(&app, "GET", "/v1/settings", None).await;
+        let g: serde_json::Value = serde_json::from_str(&got).unwrap();
+        assert_eq!(g["config"]["separate_datasets_dir"], json!(false), "in-memory config unchanged");
+        assert!(blocker.is_file());
+
+        // A regular file sitting exactly at the target path is rejected too.
+        let file_target = tmp.path().join("afile");
+        std::fs::write(&file_target, b"x").unwrap();
+        let body = serde_json::json!({
+            "separate_datasets_dir": true,
+            "datasets_library_dir": file_target.to_string_lossy(),
+        });
+        let (code, resp) = call(&app, "POST", "/v1/settings", Some(&body.to_string())).await;
+        assert_eq!(code, StatusCode::BAD_REQUEST, "{resp}");
+        assert_eq!(std::fs::read_to_string(&cfg_path).unwrap(), before_text);
+
+        // Permission failure on a read-only parent (skipped when running as root).
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let ro = tmp.path().join("readonly");
+            std::fs::create_dir(&ro).unwrap();
+            std::fs::set_permissions(&ro, std::fs::Permissions::from_mode(0o555)).unwrap();
+            let probe = ro.join("probe");
+            if std::fs::create_dir(&probe).is_err() {
+                let target = ro.join("Datasets");
+                let body = serde_json::json!({
+                    "separate_datasets_dir": true,
+                    "datasets_library_dir": target.to_string_lossy(),
+                });
+                let (code, resp) = call(&app, "POST", "/v1/settings", Some(&body.to_string())).await;
+                assert_eq!(code, StatusCode::BAD_REQUEST, "{resp}");
+                let v: serde_json::Value = serde_json::from_str(&resp).unwrap();
+                let err = v["error"].as_str().unwrap().to_ascii_lowercase();
+                assert!(err.contains("permission denied"), "{err}");
+                assert_eq!(std::fs::read_to_string(&cfg_path).unwrap(), before_text);
+            }
+            std::fs::set_permissions(&ro, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+    }
+
+    #[tokio::test]
+    async fn settings_save_does_not_create_disabled_optional_folders() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (app, _cfg_path) = setup(tmp.path());
+        let tools = tmp.path().join("off-tools");
+        let ds = tmp.path().join("off-datasets");
+        let body = serde_json::json!({
+            "storage_layout": "two_tier",
+            "archive_enabled": true,
+            "separate_tools_dir": false,
+            "tools_library_dir": tools.to_string_lossy(),
+            "separate_datasets_dir": false,
+            "datasets_library_dir": ds.to_string_lossy(),
+        });
+        let (code, resp) = call(&app, "POST", "/v1/settings", Some(&body.to_string())).await;
+        assert_eq!(code, StatusCode::OK, "{resp}");
+        assert!(!tools.exists(), "disabled tools folder must not be created");
+        assert!(!ds.exists(), "disabled datasets folder must not be created");
+
+        // Staging-only mode: archive folders are inactive and must not be created.
+        let models2 = tmp.path().join("staging-only-models");
+        let ds2 = tmp.path().join("staging-only-datasets");
+        let body = serde_json::json!({
+            "storage_layout": "single_drive",
+            "archive_enabled": false,
+            "weights_library_dir": models2.to_string_lossy(),
+            "separate_datasets_dir": true,
+            "datasets_library_dir": ds2.to_string_lossy(),
+        });
+        let (code, resp) = call(&app, "POST", "/v1/settings", Some(&body.to_string())).await;
+        assert_eq!(code, StatusCode::OK, "{resp}");
+        assert!(!models2.exists(), "archive off: models folder not created");
+        assert!(!ds2.exists(), "archive off: datasets folder not created");
+
+        // Non-storage saves (e.g. appearance) never create storage folders.
+        std::fs::remove_dir_all(tmp.path().join("staging")).ok();
+        let (code, resp) = call(&app, "POST", "/v1/settings", Some(r#"{"show_news_ticker":false}"#)).await;
+        assert_eq!(code, StatusCode::OK, "{resp}");
+        assert!(!tmp.path().join("staging").exists());
     }
 }

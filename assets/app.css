@@ -2919,3 +2919,10 @@ select:focus-visible {
 @container storageform (max-width: 720px) {
   .storage-sep-row { grid-template-columns: minmax(0, 1fr); }
 }
+
+/* Search idle prompt: results stay hidden until the user searches or browses */
+.empty-state.search-idle { padding: 44px 24px; border-color: var(--omog-border-strong, var(--omog-border)); }
+.search-idle .search-idle-title { margin: 0 0 8px; font-size: var(--omog-fs-md, 1rem); font-weight: 700; color: var(--omog-text); letter-spacing: var(--omog-track-label, 0.04em); text-transform: uppercase; }
+.search-idle .search-idle-hint { margin: 0 auto; max-width: 60ch; line-height: 1.6; color: var(--omog-text); }
+/* Storage save errors must be fully readable, not clipped to 34ch */
+.appearance-head-actions .set-status.err { max-width: min(72ch, 100%); white-space: normal; overflow: visible; text-overflow: clip; text-align: right; line-height: 1.4; }

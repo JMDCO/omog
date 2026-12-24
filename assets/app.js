@@ -54,6 +54,8 @@
     feeds: [],
     avnv: { "dash-dl": "V", "dash-ul": "V", search: "V", traffic: "V", library: "V" },
     searchCat: "all",
+    // Search results stay hidden (idle prompt) until the user searches or picks a filter/browse action.
+    searchStarted: false,
     // Manual A/V/NV choice made while Search is on Tools (null = use the Tools default A).
     searchToolsVettingOverride: null,
     searchFits: false,
@@ -668,7 +670,35 @@
     stabilizeHubWidth(sel);
   }
 
+  function searchQueryValue() {
+    const el = $("#search-input");
+    return el ? el.value.trim() : "";
+  }
+
+  function searchIsIdle() {
+    return !state.searchStarted && !searchQueryValue();
+  }
+
+  function startSearch() {
+    state.searchStarted = true;
+  }
+
+  function renderSearchIdlePrompt() {
+    const wrap = $("#search-results");
+    const count = $("#search-count");
+    if (count) count.textContent = "\u2014";
+    if (!wrap) return;
+    wrap.innerHTML = '<div class="empty-state search-idle" id="search-idle-prompt">'
+      + '<p class="search-idle-title">Start a search</p>'
+      + '<p class="search-idle-hint">Type a model, tool, dataset, org, or infohash above, or pick a category, hub, sort, or filter to browse the catalog.</p>'
+      + "</div>";
+  }
+
   function renderSearchResults() {
+    if (searchIsIdle()) {
+      renderSearchIdlePrompt();
+      return;
+    }
     const rigVram = Number((state.settings && state.settings.config && state.settings.config.rig_vram_gb) || 110);
     let list = state.drops.slice();
     if (state.searchFits) {
@@ -2869,6 +2899,10 @@
       fillSettingsForms(true);
       const restart = (res && res.restart_required) || [];
       let msg = "Saved to config.toml";
+      const createdDirs = (res && Array.isArray(res.created_dirs)) ? res.created_dirs : [];
+      if (name === "storage" && createdDirs.length) {
+        msg += " \u00b7 created " + createdDirs.join(", ");
+      }
       if (restart.length) {
         msg += " · restart for: " + restart.map((r) => r.field).join(", ");
       }
@@ -3544,6 +3578,7 @@
         state.avnv[g] = b.dataset.mode;
         $$("button", seg).forEach((x) => x.setAttribute("aria-pressed", String(x === b)));
         if (g === "search") {
+          startSearch();
           if (state.searchCat === "tool") state.searchToolsVettingOverride = b.dataset.mode;
           loadDrops().catch(() => {});
         }
@@ -3556,29 +3591,40 @@
     let searchTimer = null;
     $("#search-input").addEventListener("input", () => {
       clearTimeout(searchTimer);
+      if (searchQueryValue()) startSearch();
       searchTimer = setTimeout(() => loadDrops().catch(() => {}), 150);
     });
-    $("#search-run-btn").addEventListener("click", () => loadDrops().catch(() => {}));
+    $("#search-input").addEventListener("keydown", (e) => {
+      if (e.key !== "Enter") return;
+      e.preventDefault();
+      clearTimeout(searchTimer);
+      startSearch();
+      loadDrops().catch(() => {});
+    });
+    $("#search-run-btn").addEventListener("click", () => { startSearch(); loadDrops().catch(() => {}); });
     $$("[data-search-cat]").forEach((b) => b.addEventListener("click", () => {
       if (state.searchCat === "tool" && b.dataset.searchCat !== "tool") state.searchToolsVettingOverride = null;
       state.searchCat = b.dataset.searchCat;
+      startSearch();
       applySearchVettingDefault();
       $$("[data-search-cat]").forEach((x) => x.setAttribute("aria-pressed", String(x === b)));
       loadDrops().catch(() => {});
     }));
     /* Filter toggles are real checkboxes (label click / Space toggles natively). */
     $("#filter-fits").addEventListener("change", (e) => {
+      startSearch();
       state.searchFits = e.currentTarget.checked;
       state.searchLimit = 100;
       renderSearchResults();
     });
     $("#filter-endangered").addEventListener("change", (e) => {
+      startSearch();
       state.searchEndangered = e.currentTarget.checked;
       state.searchLimit = 100;
       renderSearchResults();
     });
-    $("#filter-hub").addEventListener("change", (e) => { state.searchHub = e.target.value; state.searchLimit = 100; renderSearchResults(); });
-    $("#filter-sort").addEventListener("change", (e) => { state.searchSort = e.target.value; state.searchLimit = 100; renderSearchResults(); });
+    $("#filter-hub").addEventListener("change", (e) => { startSearch(); state.searchHub = e.target.value; state.searchLimit = 100; renderSearchResults(); });
+    $("#filter-sort").addEventListener("change", (e) => { startSearch(); state.searchSort = e.target.value; state.searchLimit = 100; renderSearchResults(); });
 
     /* Search results actions (Inspect, Pull & Show more) */
     $("#search-results").addEventListener("click", async (e) => {
