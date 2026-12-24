@@ -554,6 +554,27 @@
       : '<div class="empty-state">No active uploads/seeding transfers for this filter.</div>';
   }
 
+  /* Keep the Search Hub dropdown one constant width: size it to the longest hub
+     label seen across every category, and never shrink it, so switching
+     All / Models / Tools / Datasets never shifts the neighbouring Sort dropdown. */
+  const hubLabelsSeen = new Set(["Hub: All"]);
+  let hubWidthPx = 0;
+  function stabilizeHubWidth(sel) {
+    const cs = getComputedStyle(sel);
+    const probe = document.createElement("span");
+    probe.style.cssText = "position:absolute;visibility:hidden;white-space:pre;left:-9999px;top:0";
+    probe.style.font = cs.font;
+    document.body.appendChild(probe);
+    let textW = 0;
+    hubLabelsSeen.forEach((label) => { probe.textContent = label; textW = Math.max(textW, probe.getBoundingClientRect().width); });
+    probe.remove();
+    const extra = ["paddingLeft", "paddingRight", "borderLeftWidth", "borderRightWidth"].reduce((n, k) => n + (parseFloat(cs[k]) || 0), 0);
+    const want = Math.ceil(textW + extra);
+    if (want > hubWidthPx) hubWidthPx = want;
+    sel.style.width = hubWidthPx + "px";
+    sel.style.maxWidth = "100%";
+  }
+
   function updateHubDropdown() {
     const sel = $("#filter-hub");
     if (!sel) return;
@@ -561,6 +582,8 @@
     const hubs = Array.from(new Set(state.drops.map((d) => d.source_adapter).filter(Boolean))).sort();
     sel.innerHTML = '<option value="all">Hub: All</option>' + hubs.map((h) => '<option value="' + esc(h) + '">Hub: ' + esc(h) + "</option>").join("");
     sel.value = hubs.includes(prev) ? prev : "all";
+    Array.from(sel.options).forEach((o) => hubLabelsSeen.add(o.textContent));
+    stabilizeHubWidth(sel);
   }
 
   function renderSearchResults() {
@@ -692,6 +715,35 @@
       const keys = [d.id, d.repo_id, d.slug, d.name].map((k) => String(k || "").toLowerCase()).filter((k) => k.length >= 3);
       return keys.some((k) => vid.includes(k) || vid.includes(k.replace(/^(model|tool|dataset):/, "")));
     });
+  }
+
+  const libSelectWidths = {};
+  function stabilizeLibrarySelectWidths() {
+    const rows = state.library || [];
+    const specs = [
+      ["#library-filter-org", "Org", rows.map(libOrg)],
+      ["#library-filter-format", "Format", rows.map(libFormat)],
+      ["#library-filter-ready", "Ready for", rows.flatMap((e) => parseJsonArr(e.ready_for_json).map(String))],
+      ["#library-filter-category", "Category", rows.map((e) => String(e.category || ""))],
+    ];
+    for (const [q, label, values] of specs) {
+      const sel = $(q);
+      if (!sel) continue;
+      const cs = getComputedStyle(sel);
+      const probe = document.createElement("span");
+      probe.style.cssText = "position:absolute;visibility:hidden;white-space:pre;left:-9999px;top:0";
+      probe.style.font = cs.font;
+      document.body.appendChild(probe);
+      let textW = 0;
+      const labels = [label + ": All"].concat(Array.from(new Set(values.filter(Boolean))).map((v) => label + ": " + v));
+      labels.forEach((t) => { probe.textContent = t; textW = Math.max(textW, probe.getBoundingClientRect().width); });
+      probe.remove();
+      const extra = ["paddingLeft", "paddingRight", "borderLeftWidth", "borderRightWidth"].reduce((n, k) => n + (parseFloat(cs[k]) || 0), 0);
+      const want = Math.ceil(textW + extra);
+      if (want > (libSelectWidths[q] || 0)) libSelectWidths[q] = want;
+      sel.style.width = libSelectWidths[q] + "px";
+      sel.style.maxWidth = "100%";
+    }
   }
 
   function fillSelect(sel, label, values, current) {
@@ -890,6 +942,9 @@
     });
 
     const sectionRows = state.library.filter((e) => String(e.item_type || "model").toLowerCase() === wantType);
+    // Size the Library dropdowns to the longest label across ALL sections so switching
+    // Models / Tools / Datasets never changes their width or shifts neighbours.
+    stabilizeLibrarySelectWidths();
     fillSelect($("#library-filter-org"), "Org", sectionRows.map(libOrg), state.libOrg);
     fillSelect($("#library-filter-format"), "Format", sectionRows.map(libFormat), state.libFormat);
     fillSelect($("#library-filter-ready"), "Ready for", sectionRows.flatMap((e) => parseJsonArr(e.ready_for_json).map(String)), state.libReady);

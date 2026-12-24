@@ -2820,3 +2820,19 @@ select:focus-visible {
   .news-controls .news-read-filter,
   .news-controls .news-refresh-btn { justify-self: start; }
 }
+
+/* --- Stacked filter groups (follow-up to b1f7735) ---
+   Line 1: FILTERS heading (+ Library archive path).
+   Line 2: all <select> dropdowns on their own full-width row (omitted when none are visible).
+   Line 3: category buttons, then checkbox toggles; A / V / NV stays bottom-right, level with line 3.
+   Fixed rows mean switching categories never reflows or shifts the controls. */
+.filterbar .filter-main { align-items: stretch; width: 100%; }
+.filterbar .filter-selects {
+  width: 100%;
+  max-width: 100%;
+}
+.filterbar .filter-selects:not(:has(select:not([hidden]))) { display: none; }
+.filterbar .filter-line { width: 100%; }
+@media (max-width: 600px) {
+  .filterbar .filter-line > .filter-group + .filter-group { padding-left: 0; border-left: 0; }
+}

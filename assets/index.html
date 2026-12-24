@@ -154,7 +154,6 @@
         <div class="filters filterbar">
           <div class="filter-main">
             <div class="filter-head"><span class="eyebrow">Filters</span></div>
-            <div class="filter-line">
               <div class="filter-group filter-selects">
                 <select class="chip-select" id="filter-hub" aria-label="Filter by Hub">
                   <option value="all">Hub: All</option>
@@ -169,17 +168,18 @@
                   <option value="name">Sort: Name</option>
                 </select>
               </div>
-              <div class="filter-group filter-cats" role="group" aria-label="Category">
-                <button class="chip" type="button" data-search-cat="all" data-radio aria-pressed="true">All</button>
-                <button class="chip" type="button" data-search-cat="model" data-radio aria-pressed="false">Models</button>
-                <button class="chip" type="button" data-search-cat="tool" data-radio aria-pressed="false">Tools</button>
-                <button class="chip" type="button" data-search-cat="dataset" data-radio aria-pressed="false">Datasets</button>
+              <div class="filter-line">
+                <div class="filter-group filter-cats" role="group" aria-label="Category">
+                  <button class="chip" type="button" data-search-cat="all" data-radio aria-pressed="true">All</button>
+                  <button class="chip" type="button" data-search-cat="model" data-radio aria-pressed="false">Models</button>
+                  <button class="chip" type="button" data-search-cat="tool" data-radio aria-pressed="false">Tools</button>
+                  <button class="chip" type="button" data-search-cat="dataset" data-radio aria-pressed="false">Datasets</button>
+                </div>
+                <div class="filter-group filter-toggles" role="group" aria-label="Filter toggles">
+                  <label class="check chip-check"><input type="checkbox" id="filter-fits"><span class="box" aria-hidden="true"></span>Fits my rig</label>
+                  <label class="check chip-check"><input type="checkbox" id="filter-endangered"><span class="box" aria-hidden="true"></span>Endangered &lt; 5 seeds</label>
+                </div>
               </div>
-              <div class="filter-group filter-toggles" role="group" aria-label="Filter toggles">
-                <label class="check chip-check"><input type="checkbox" id="filter-fits"><span class="box" aria-hidden="true"></span>Fits my rig</label>
-                <label class="check chip-check"><input type="checkbox" id="filter-endangered"><span class="box" aria-hidden="true"></span>Endangered &lt; 5 seeds</label>
-              </div>
-            </div>
           </div>
           <div class="filter-vetting">
             <span class="avnv-label">VETTING</span>
@@ -223,7 +223,6 @@
       <div class="filters filterbar" id="traffic-filters">
         <div class="filter-main">
           <div class="filter-head"><span class="eyebrow">Filters</span></div>
-          <div class="filter-line">
             <div class="filter-group filter-selects">
               <select class="chip-select" id="traffic-filter-status" aria-label="Filter by status">
                 <option value="all">Status: All</option>
@@ -253,16 +252,17 @@
                 <option value="name">Sort: Name</option>
               </select>
             </div>
-            <div class="filter-group filter-cats" role="group" aria-label="Stage">
-              <button class="chip" type="button" data-traffic-stage="all" data-radio aria-pressed="true">All stages</button>
-              <button class="chip" type="button" data-traffic-stage="downloading" data-radio aria-pressed="false">Downloading</button>
-              <button class="chip" type="button" data-traffic-stage="vetting" data-radio aria-pressed="false">Vetting</button>
-              <button class="chip" type="button" data-traffic-stage="seeding" data-radio aria-pressed="false">Seeding</button>
+            <div class="filter-line">
+              <div class="filter-group filter-cats" role="group" aria-label="Stage">
+                <button class="chip" type="button" data-traffic-stage="all" data-radio aria-pressed="true">All stages</button>
+                <button class="chip" type="button" data-traffic-stage="downloading" data-radio aria-pressed="false">Downloading</button>
+                <button class="chip" type="button" data-traffic-stage="vetting" data-radio aria-pressed="false">Vetting</button>
+                <button class="chip" type="button" data-traffic-stage="seeding" data-radio aria-pressed="false">Seeding</button>
+              </div>
+              <div class="filter-group filter-toggles" role="group" aria-label="Filter toggles">
+                <label class="check chip-check"><input type="checkbox" id="traffic-endangered"><span class="box" aria-hidden="true"></span>Endangered &lt; 5 seeds</label>
+              </div>
             </div>
-            <div class="filter-group filter-toggles" role="group" aria-label="Filter toggles">
-              <label class="check chip-check"><input type="checkbox" id="traffic-endangered"><span class="box" aria-hidden="true"></span>Endangered &lt; 5 seeds</label>
-            </div>
-          </div>
         </div>
         <div class="filter-vetting">
           <span class="avnv-label">VETTING</span>
@@ -329,7 +329,6 @@
       <div class="filters filterbar">
         <div class="filter-main">
           <div class="filter-head"><span class="eyebrow">Filters</span> <span class="mono muted" id="library-root" style="font-size:var(--omog-fs-xs)"></span></div>
-          <div class="filter-line">
             <div class="filter-group filter-selects">
               <select class="chip-select" id="library-filter-org" aria-label="Filter by org"><option value="all">Org: All</option></select>
               <select class="chip-select" id="library-filter-format" aria-label="Filter by format"><option value="all">Format: All</option></select>
@@ -342,10 +341,11 @@
                 <option value="category">Sort: Category</option>
               </select>
             </div>
-            <div class="filter-group filter-toggles" role="group" aria-label="Filter toggles">
-              <label class="check chip-check"><input type="checkbox" id="library-seeding-only"><span class="box" aria-hidden="true"></span>Seeding only</label>
+            <div class="filter-line">
+              <div class="filter-group filter-toggles" role="group" aria-label="Filter toggles">
+                <label class="check chip-check"><input type="checkbox" id="library-seeding-only"><span class="box" aria-hidden="true"></span>Seeding only</label>
+              </div>
             </div>
-          </div>
         </div>
         <div class="filter-vetting">
           <span class="avnv-label">VETTING</span>
