@@ -2320,6 +2320,7 @@ dependencies = [
  "clap",
  "futures-util",
  "hex",
+ "libc",
  "librqbit",
  "notify",
  "ratatui",

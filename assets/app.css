@@ -2327,12 +2327,44 @@ select:focus-visible, .chip-select:focus-visible {
   gap: 10px 20px;
   min-width: 0;
 }
-.storage-mode-row .storage-mode-select { flex: 1 1 220px; min-width: 0; max-width: 560px; }
-.storage-mode-row #set-separate-tools-wrap { flex: 0 1 auto; min-width: 0; }
-.storage-mode-row .sep-tools-text { white-space: nowrap; }
-@media (max-width: 640px) {
-  .storage-mode-row .storage-mode-select { flex-basis: 100%; max-width: none; }
-  .storage-mode-row #set-separate-tools-wrap { white-space: normal; }
+/* Storage Mode select: its own full-width line. */
+.storage-mode-row .storage-mode-select { flex: 1 1 100%; width: 100%; min-width: 0; max-width: none; }
+/* Tools + Datasets folder checkboxes: side by side on the line below, equal 42px cards, flush edges. */
+.storage-sep-row {
+  display: flex;
+  align-items: stretch;
+  flex-wrap: wrap;
+  gap: 10px 12px;
+  min-width: 0;
+  margin-top: 10px;
+}
+/* Two equal columns so both cards stay side by side (and equal width) down to ~820px,
+   with compact padding + no extra letter spacing so the labels fit on one line. */
+.storage-sep-row {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.storage-sep-row > .check.set-check {
+  display: flex;
+  align-self: stretch;
+  min-width: 0;
+  min-height: 42px;
+  box-sizing: border-box;
+  padding-left: 10px;
+  padding-right: 10px;
+  letter-spacing: 0;
+}
+
+.storage-sep-row .sep-tools-text { white-space: nowrap; }
+.storage-sep-row .storage-mode-hint { align-self: center; }
+.storage-sep-row .storage-mode-hint:empty { display: none; }
+/* Narrow screens: stack, full width. */
+@media (max-width: 720px) {
+  .storage-sep-row { grid-template-columns: minmax(0, 1fr); }
+}
+/* High-Contrast uses larger type: stack a bit earlier so labels never clip. */
+@media (max-width: 900px) {
+  :root[data-theme="high-contrast"] .storage-sep-row { grid-template-columns: minmax(0, 1fr); }
 }
 
 .gb-form { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); }
@@ -2870,3 +2902,20 @@ select:focus-visible {
   line-height: 1.15;
 }
 :root[data-theme="high-contrast"] .set-grid > .check.set-check[for="set-bt-upnp-enabled"] { height: 43px; }
+
+/* Footer STATUS telemetry (DBS-60): daemon · bandwidth · free disk, one compact line. */
+.footer .status { flex-wrap: nowrap; white-space: nowrap; min-width: 0; }
+.footer .status > span { white-space: nowrap; }
+.footer .foot-tele { display: inline-flex; align-items: baseline; gap: 3px; }
+.footer .foot-unit { color: var(--omog-text-faint); }
+@media (max-width: 700px) {
+  .footer .status { gap: 4px 8px; }
+  .footer .foot-unit { display: none; }
+}
+
+/* Storage checkboxes: decide side-by-side vs stacked by the settings panel's own width
+   (at 960px the settings side-nav leaves the panel narrower than at 820px). */
+#form-storage { container-type: inline-size; container-name: storageform; }
+@container storageform (max-width: 720px) {
+  .storage-sep-row { grid-template-columns: minmax(0, 1fr); }
+}

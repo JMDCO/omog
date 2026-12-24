@@ -207,6 +207,9 @@ pub fn promote_staged_item(cfg: &OmogConfig, req: &PromoteRequest) -> Result<Pro
             .join("verified")
     } else if req.item_type == "tool" {
         cfg.effective_tools_dir()
+    } else if req.item_type == "dataset" {
+        // Separate Datasets folder when enabled, else the main Models library.
+        cfg.effective_datasets_dir()
     } else {
         cfg.weights_library_dir.clone()
     };
@@ -462,6 +465,48 @@ mod tests {
                 assert!(!archive.join("llm/evil__bad").exists());
             }
             other => panic!("expected Quarantined, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn datasets_promote_into_separate_datasets_dir_only_when_enabled() {
+        for separate in [true, false] {
+            let tmp = tempdir().unwrap();
+            let staging = tmp.path().join("staging/ds");
+            let models = tmp.path().join("Models");
+            let datasets = tmp.path().join("Datasets");
+            std::fs::create_dir_all(&staging).unwrap();
+            std::fs::write(staging.join("train.jsonl"), b"{}\n").unwrap();
+            let cfg = OmogConfig {
+                staging_dir: tmp.path().join("staging"),
+                weights_library_dir: models.clone(),
+                separate_datasets_dir: separate,
+                datasets_library_dir: datasets.clone(),
+                ..Default::default()
+            };
+            let out = promote_staged_item(
+                &cfg,
+                &PromoteRequest {
+                    transfer_id: "tx-ds".into(),
+                    staging_path: staging,
+                    item_type: "dataset".into(),
+                    slug: "demo-ds".into(),
+                    category: "text".into(),
+                    repo_id: "org/demo-ds".into(),
+                    version: "v1".into(),
+                    license: "MIT".into(),
+                    folder_name: "org__demo-ds".into(),
+                    expected_sha256: None,
+                },
+            )
+            .unwrap();
+            match out {
+                PromotionOutcome::Promoted { dest_dir, .. } => {
+                    let root = if separate { &datasets } else { &models };
+                    assert!(dest_dir.starts_with(root), "separate={separate}: {}", dest_dir.display());
+                }
+                other => panic!("expected Promoted, got {other:?}"),
+            }
         }
     }
 }

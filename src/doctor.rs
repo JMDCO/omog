@@ -57,6 +57,13 @@ pub fn run_doctor(cfg: &OmogConfig) -> DoctorReport {
             ok: cfg.effective_tools_dir().exists(),
             detail: format!("{} (read-only check)", cfg.effective_tools_dir().display()),
         });
+        if cfg.separate_datasets_dir {
+            checks.push(DoctorCheck {
+                name: "datasets_library_dir".into(),
+                ok: cfg.datasets_library_dir.exists(),
+                detail: format!("{} (read-only check)", cfg.datasets_library_dir.display()),
+            });
+        }
     }
 
     let palette = ThemePalette::load_for_mode(&cfg.default_theme_mode, &cfg.omarchy_theme_dir);

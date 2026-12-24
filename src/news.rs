@@ -866,7 +866,7 @@ impl NewsPoller {
                     let entries = parse_feed(&body);
                     let mut n = 0;
                     for e in entries.iter().filter(|e| feed.passes_filter(&e.title, &e.summary)) {
-                        let item = NewsItem {
+                        let mut item = NewsItem {
                             id: stable_id(kind, &e.url, &e.title),
                             kind: kind.into(),
                             source: feed.name.clone(),
@@ -878,6 +878,8 @@ impl NewsPoller {
                             read_at: None,
                             fetched_ts: now.clone(),
                         };
+                        // Store human-readable links/summaries (e.g. OpenFace API JSON → HF page).
+                        normalize_news_item(&mut item);
                         db.upsert_news_item(&item)?;
                         n += 1;
                     }
@@ -912,6 +914,221 @@ impl NewsPoller {
     }
 }
 
+// ---------------------------------------------------------------------------
+// Human-readable news normalization (DBS-60)
+// ---------------------------------------------------------------------------
+//
+// Some listing feeds link to machine endpoints instead of web pages. The OpenFace
+// RSS feed links every item to https://openface.co/api/v1/repos/{model|dataset}/…,
+// which serves raw openface.manifest.v1 JSON. Some GitHub release entries carry
+// release-automation JSON as their notes. Normalization rewrites such links to the
+// matching human-readable page (the upstream Hugging Face repo) and turns JSON
+// summaries into a short readable line. It runs when items are stored AND when they
+// are read back, so rows already saved in older databases display correctly without
+// any database rewrite.
+
+/// Splits an absolute http(s) URL into (scheme, host_lowercase, path, query).
+fn split_http_url(url: &str) -> Option<(&str, String, &str, &str)> {
+    let u = url.trim();
+    let (scheme, rest) = match u.strip_prefix("https://") {
+        Some(r) => ("https", r),
+        None => ("http", u.strip_prefix("http://")?),
+    };
+    let host_end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
+    let host = rest[..host_end].to_ascii_lowercase();
+    let tail = &rest[host_end..];
+    let tail = tail.split('#').next().unwrap_or(tail);
+    let (path, query) = match tail.find('?') {
+        Some(i) => (&tail[..i], &tail[i + 1..]),
+        None => (tail, ""),
+    };
+    Some((scheme, host, path, query))
+}
+
+fn query_param(query: &str, name: &str) -> Option<String> {
+    query.split('&').find_map(|kv| {
+        let (k, v) = kv.split_once('=')?;
+        (k == name && !v.is_empty()).then(|| v.to_string())
+    })
+}
+
+/// OpenFace repo API link → (repo_type, repo_id, subset).
+/// e.g. https://openface.co/api/v1/repos/dataset/HuggingFaceFW/fineweb-2?subset=isl_Latn
+fn parse_openface_repo_url(url: &str) -> Option<(String, String, Option<String>)> {
+    let (_, host, path, query) = split_http_url(url)?;
+    if host != "openface.co" && host != "www.openface.co" {
+        return None;
+    }
+    let rest = path.strip_prefix("/api/")?;
+    // Accept /api/v1/repos/… and /api/repos/….
+    let rest = rest.strip_prefix("v1/").unwrap_or(rest);
+    let rest = rest.strip_prefix("repos/")?;
+    let mut parts = rest.trim_end_matches('/').splitn(2, '/');
+    let repo_type = parts.next()?.to_ascii_lowercase();
+    if repo_type != "model" && repo_type != "dataset" {
+        return None;
+    }
+    let mut repo_id = parts.next()?.trim_end_matches('/').to_string();
+    // Drop trailing API actions such as /torrent or /manifest.json.
+    for suffix in ["/torrent", "/manifest.json", "/manifest"] {
+        if let Some(s) = repo_id.strip_suffix(suffix) {
+            repo_id = s.to_string();
+        }
+    }
+    if repo_id.is_empty() || repo_id.split('/').any(|p| p.is_empty()) {
+        return None;
+    }
+    Some((repo_type, repo_id, query_param(query, "subset")))
+}
+
+/// True when a URL points at machine-readable data rather than a web page.
+pub fn is_machine_readable_url(url: &str) -> bool {
+    let u = url.trim();
+    if u.is_empty() {
+        return false;
+    }
+    if u.starts_with("magnet:") {
+        return true;
+    }
+    let Some((_, host, path, _)) = split_http_url(u) else {
+        return true; // not an http(s) link
+    };
+    let p = path.to_ascii_lowercase();
+    if host == "openface.co" || host == "www.openface.co" {
+        return p.starts_with("/api/") || p.starts_with("/ws/");
+    }
+    if host == "api.github.com" {
+        return true;
+    }
+    p.starts_with("/api/")
+        || p.contains("/api/")
+        || p.ends_with(".json")
+        || p.ends_with(".jsonl")
+        || p.ends_with(".xml")
+        || p.ends_with(".rss")
+        || p.ends_with(".atom")
+        || p.ends_with(".torrent")
+}
+
+fn huggingface_page(repo_type: &str, repo_id: &str) -> String {
+    if repo_type == "dataset" {
+        format!("https://huggingface.co/datasets/{repo_id}")
+    } else {
+        format!("https://huggingface.co/{repo_id}")
+    }
+}
+
+/// Resolves a stored/feed item URL to a human-readable web page.
+/// Returns an empty string when the link is machine-readable and no page can be derived
+/// (the UI then shows Read More as inert instead of opening raw data).
+pub fn human_readable_news_url(url: &str, kind: &str, title: &str) -> String {
+    let u = url.trim();
+    if let Some((repo_type, repo_id, _)) = parse_openface_repo_url(u) {
+        return huggingface_page(&repo_type, &repo_id);
+    }
+    if !is_machine_readable_url(u) {
+        return u.to_string();
+    }
+    // Generic machine link: if the story is a hub listing named "owner/repo", use its HF page.
+    let t = title.split(" [").next().unwrap_or(title).trim();
+    let looks_like_repo =
+        t.split('/').count() == 2 && !t.contains(' ') && t.split('/').all(|p| !p.is_empty());
+    if looks_like_repo && (kind == "models" || kind == "datasets") {
+        let repo_type = if kind == "datasets" { "dataset" } else { "model" };
+        return huggingface_page(repo_type, t);
+    }
+    String::new()
+}
+
+fn json_scalar_field(s: &str, key: &str) -> Option<String> {
+    let pat = format!("\"{key}\"");
+    let mut from = 0;
+    while let Some(rel) = s[from..].find(&pat) {
+        let i = from + rel + pat.len();
+        let rest = s[i..].trim_start();
+        if let Some(v) = rest.strip_prefix(':') {
+            let v = v.trim_start();
+            if let Some(v) = v.strip_prefix('"') {
+                let end = v.find('"').unwrap_or(v.len());
+                return Some(v[..end].to_string());
+            }
+            let end = v.find([',', '}', ' ']).unwrap_or(v.len());
+            return Some(v[..end].to_string());
+        }
+        from = i;
+    }
+    None
+}
+
+/// True when text is (or starts as) a JSON object/array, e.g. release-automation metadata.
+fn looks_like_json_blob(s: &str) -> bool {
+    let t = s.trim();
+    (t.starts_with('{') && t[1..].trim_start().starts_with('"'))
+        || (t.starts_with('[') && t[1..].trim_start().starts_with('{'))
+}
+
+fn describe_json_release(summary: &str, title: &str) -> String {
+    let mut bits: Vec<String> = Vec::new();
+    if let Some(k) = json_scalar_field(summary, "kind") {
+        bits.push(k);
+    }
+    if let Some(v) = json_scalar_field(summary, "version") {
+        bits.push(format!("version {v}"));
+    }
+    if let Some(a) = json_scalar_field(summary, "attempt") {
+        bits.push(format!("attempt {a}"));
+    }
+    if let Some(c) = json_scalar_field(summary, "commit") {
+        bits.push(format!("commit {}", c.chars().take(12).collect::<String>()));
+    }
+    let tag = title.trim();
+    if bits.is_empty() {
+        format!("Release {tag}: automation metadata only. Open Read More for the release page.")
+    } else {
+        format!(
+            "Release {tag} ({}). Automation metadata only; open Read More for the release page.",
+            bits.join(", ")
+        )
+    }
+}
+
+/// OpenFace listing descriptions look like
+/// "Summary text — Type: dataset | Tier: 1 | Seeders: 7 | Health: vulnerable | License: odc-by | Files: 26".
+fn tidy_openface_summary(summary: &str, subset: Option<&str>) -> String {
+    let mut parts: Vec<String> = summary
+        .split(" | ")
+        .map(|p| p.trim().to_string())
+        .filter(|p| !p.is_empty())
+        .collect();
+    // Drop tag dumps if a feed ever includes them (manifests can list hundreds of tags).
+    parts.retain(|p| !p.to_ascii_lowercase().starts_with("tags:"));
+    let mut text = parts.join(" · ");
+    text = text.replace("Type: dataset", "Type: Dataset").replace("Type: model", "Type: Model");
+    if let Some(sub) = subset
+        && !text.contains(sub)
+    {
+        text = if text.is_empty() { format!("Subset {sub}") } else { format!("Subset {sub} · {text}") };
+    }
+    text
+}
+
+/// Normalizes one news item in place (URL → human-readable page, summary → readable text).
+/// Idempotent: running it twice yields the same result.
+pub fn normalize_news_item(item: &mut NewsItem) {
+    let openface = parse_openface_repo_url(&item.url);
+    if let Some((repo_type, repo_id, subset)) = &openface {
+        item.summary = tidy_openface_summary(&item.summary, subset.as_deref());
+        if item.summary.trim().is_empty() {
+            let label = if repo_type == "dataset" { "Dataset" } else { "Model" };
+            item.summary = format!("{label} {repo_id} on Hugging Face.");
+        }
+    }
+    item.url = human_readable_news_url(&item.url, &item.kind, &item.title);
+    if looks_like_json_blob(&item.summary) {
+        item.summary = describe_json_release(&item.summary, &item.title);
+    }
+}
+
 #[cfg(test)]
 mod entity_boundary_tests {
     #[test]
@@ -919,5 +1136,155 @@ mod entity_boundary_tests {
         let out = super::decode_entities("Tom & “quoted” &amp; Jerry &");
         assert!(out.contains("“quoted”"));
         assert!(out.contains("& Jerry"));
+    }
+}
+
+#[cfg(test)]
+mod human_readable_tests {
+    use super::*;
+    use crate::db::NewsItem;
+
+    fn item(kind: &str, title: &str, url: &str, summary: &str) -> NewsItem {
+        NewsItem {
+            id: "n".into(),
+            kind: kind.into(),
+            source: "s".into(),
+            title: title.into(),
+            url: url.into(),
+            summary: summary.into(),
+            published_ts: "2026-12-23T00:00:00Z".into(),
+            is_breaking: false,
+            read_at: None,
+            fetched_ts: "2026-12-23T00:00:00Z".into(),
+        }
+    }
+
+    #[test]
+    fn openface_dataset_api_links_resolve_to_hugging_face_dataset_pages() {
+        assert_eq!(
+            human_readable_news_url(
+                "https://openface.co/api/v1/repos/dataset/HuggingFaceFW/fineweb-2?subset=isl_Latn",
+                "datasets",
+                "HuggingFaceFW/fineweb-2 [isl_Latn]"
+            ),
+            "https://huggingface.co/datasets/HuggingFaceFW/fineweb-2"
+        );
+        assert_eq!(
+            human_readable_news_url("https://openface.co/api/v1/repos/dataset/cais/mmlu", "datasets", "cais/mmlu"),
+            "https://huggingface.co/datasets/cais/mmlu"
+        );
+    }
+
+    #[test]
+    fn openface_model_api_links_resolve_to_hugging_face_model_pages() {
+        assert_eq!(
+            human_readable_news_url("https://openface.co/api/v1/repos/model/google/gemma-4-31B-it", "models", "google/gemma-4-31B-it"),
+            "https://huggingface.co/google/gemma-4-31B-it"
+        );
+        assert_eq!(
+            human_readable_news_url("https://openface.co/api/v1/repos/model/google/gemma-4-31B-it/torrent", "models", "x"),
+            "https://huggingface.co/google/gemma-4-31B-it"
+        );
+    }
+
+    #[test]
+    fn human_pages_across_all_four_categories_are_left_alone() {
+        for (kind, url) in [
+            ("models", "https://huggingface.co/blog/some-post"),
+            ("models", "https://nostrface.co/model/6352431a71c95104c16f77098bb0bb2c9ba46cdf"),
+            ("tools", "https://github.com/ggml-org/llama.cpp/releases/tag/b13594"),
+            ("datasets", "https://academictorrents.com/details/803cefa172910b49a34bd3f9154c19d0efc8d84f"),
+            ("datasets", "https://nostrface.co/model/ea4757dccfc5cf6d0e3c4a31a3bbe31fa3cfe281"),
+            ("policy", "https://www.federalregister.gov/documents/2026/12/23/2026-26205/whistleblower-incentives-and-protections"),
+            ("policy", "https://www.eff.org/deeplinks/2026/12/example"),
+        ] {
+            assert_eq!(human_readable_news_url(url, kind, "title"), url, "{kind}");
+            assert!(!is_machine_readable_url(url), "{url}");
+        }
+        assert_eq!(human_readable_news_url("", "models", "t"), "");
+    }
+
+    #[test]
+    fn generic_machine_links_never_survive() {
+        // Hub listing named owner/repo → HF page by category.
+        assert_eq!(
+            human_readable_news_url("https://example.org/api/v1/foo.json", "datasets", "allenai/tulu-3"),
+            "https://huggingface.co/datasets/allenai/tulu-3"
+        );
+        assert_eq!(
+            human_readable_news_url("https://example.org/manifest.json", "models", "org/model"),
+            "https://huggingface.co/org/model"
+        );
+        // Otherwise the link is dropped so Read More stays inert.
+        for (kind, url) in [
+            ("tools", "https://api.github.com/repos/x/y/releases/1"),
+            ("policy", "https://example.gov/api/v1/documents.rss?x=1"),
+            ("tools", "https://example.com/release-notes.json"),
+            ("datasets", "magnet:?xt=urn:btih:abc"),
+        ] {
+            assert_eq!(human_readable_news_url(url, kind, "Some headline"), "", "{url}");
+        }
+    }
+
+    #[test]
+    fn openface_feed_entries_are_parsed_and_normalized_for_datasets() {
+        let xml = r#"<?xml version="1.0"?><rss><channel>
+<item><title>HuggingFaceFW/fineweb-2 [isl_Latn]</title><link>https://openface.co/api/v1/repos/dataset/HuggingFaceFW/fineweb-2?subset=isl_Latn</link><description>Subset isl_Latn — Multilingual open pretraining corpus. — Type: dataset | Tier: 1 | Seeders: 7 | Health: vulnerable | License: odc-by | Files: 26</description></item>
+<item><title>cais/mmlu</title><link>https://openface.co/api/v1/repos/dataset/cais/mmlu</link><description>Type: dataset | Tier: 1 | Seeders: 4 | Health: vulnerable | License: mit | Files: 181</description></item>
+</channel></rss>"#;
+        let entries = parse_feed(xml);
+        assert_eq!(entries.len(), 2);
+        let mut a = item("datasets", &entries[0].title, &entries[0].url, &entries[0].summary);
+        normalize_news_item(&mut a);
+        assert_eq!(a.url, "https://huggingface.co/datasets/HuggingFaceFW/fineweb-2");
+        assert_eq!(
+            a.summary,
+            "Subset isl_Latn — Multilingual open pretraining corpus. — Type: Dataset · Tier: 1 · Seeders: 7 · Health: vulnerable · License: odc-by · Files: 26"
+        );
+        let mut b = item("datasets", &entries[1].title, &entries[1].url, &entries[1].summary);
+        normalize_news_item(&mut b);
+        assert_eq!(b.url, "https://huggingface.co/datasets/cais/mmlu");
+        assert_eq!(b.summary, "Type: Dataset · Tier: 1 · Seeders: 4 · Health: vulnerable · License: mit · Files: 181");
+    }
+
+    #[test]
+    fn json_release_metadata_summaries_become_readable_text() {
+        let mut rc = item(
+            "tools",
+            "rc.1-v1.1.0",
+            "https://github.com/NousResearch/hermes-agent/releases/tag/rc.1-v1.1.0",
+            r#"{"attempt":1,"autopublish":false,"claimEpoch":1797977256,"commit":"0e…"#,
+        );
+        normalize_news_item(&mut rc);
+        assert_eq!(rc.url, "https://github.com/NousResearch/hermes-agent/releases/tag/rc.1-v1.1.0");
+        assert!(!rc.summary.contains('{'), "{}", rc.summary);
+        assert!(rc.summary.contains("attempt 1"), "{}", rc.summary);
+        let mut canary = item(
+            "tools",
+            "canary.20261223T064618Z-v1.0.8",
+            "https://github.com/NousResearch/hermes-agent/releases/tag/canary.20261223T064618Z-v1.0.8",
+            r#"{"commit":"c080d3496615cbee89c848b52b0157eb52354ed4","kind":"canary",…"#,
+        );
+        normalize_news_item(&mut canary);
+        assert!(canary.summary.contains("canary") && canary.summary.contains("commit c080d3496615"), "{}", canary.summary);
+        // Bracketed changelog headlines are not JSON.
+        let mut v = item("tools", "v0.36.0rc1", "https://github.com/vllm-project/vllm/releases/tag/v0.36.0rc1", "[CI/Build] Backport CUDA release runtime locks");
+        normalize_news_item(&mut v);
+        assert_eq!(v.summary, "[CI/Build] Backport CUDA release runtime locks");
+    }
+
+    #[test]
+    fn normalization_is_idempotent() {
+        let mut a = item(
+            "datasets",
+            "HuggingFaceFW/fineweb-2 [isl_Latn]",
+            "https://openface.co/api/v1/repos/dataset/HuggingFaceFW/fineweb-2?subset=isl_Latn",
+            "Type: dataset | Tier: 1 | Seeders: 7",
+        );
+        normalize_news_item(&mut a);
+        let once = a.clone();
+        normalize_news_item(&mut a);
+        assert_eq!(a.url, once.url);
+        assert_eq!(a.summary, once.summary);
     }
 }

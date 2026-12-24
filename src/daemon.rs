@@ -132,6 +132,8 @@ pub struct SetupBody {
     pub weights_library_dir: Option<String>,
     pub separate_tools_dir: Option<bool>,
     pub tools_library_dir: Option<String>,
+    pub separate_datasets_dir: Option<bool>,
+    pub datasets_library_dir: Option<String>,
     pub nvme_seeding_quota_gb: Option<u64>,
     pub archive_free_floor_gb: Option<u64>,
     pub rig_vram_gb: Option<f32>,
@@ -283,15 +285,38 @@ async fn theme_live_css_handler(State(st): State<AppState>) -> Response {
     css_no_store(palette.to_css())
 }
 
+/// Free bytes available to unprivileged users on the filesystem holding path.
+/// If the folder does not exist yet, the nearest existing parent is measured.
+fn free_bytes_for(path: &std::path::Path) -> Option<u64> {
+    let mut p = path.to_path_buf();
+    while !p.exists() {
+        if !p.pop() {
+            return None;
+        }
+    }
+    let c = std::ffi::CString::new(p.as_os_str().as_encoded_bytes()).ok()?;
+    let mut st: libc::statvfs = unsafe { std::mem::zeroed() };
+    if unsafe { libc::statvfs(c.as_ptr(), &mut st) } != 0 {
+        return None;
+    }
+    Some((st.f_bavail as u64).saturating_mul(st.f_frsize as u64))
+}
+
 async fn health_handler(State(st): State<AppState>) -> Response {
-    let cfg = st.cfg.read().expect("cfg lock");
+    let cfg = st.cfg.read().expect("cfg lock").clone();
+    let staging_free = free_bytes_for(&cfg.staging_dir);
+    let archive_free = if cfg.archive_enabled { free_bytes_for(&cfg.weights_library_dir) } else { None };
     Json(json!({
         "ok": true,
         "version": env!("CARGO_PKG_VERSION"),
         "storage_layout": cfg.storage_layout,
+        "storage_mode": cfg.storage_mode(),
+        "archive_enabled": cfg.archive_enabled,
         "vetting_enabled": cfg.vetting_enabled,
         "give_back_enabled": cfg.give_back_enabled,
-        "setup_completed": cfg.setup_completed
+        "setup_completed": cfg.setup_completed,
+        "staging_free_bytes": staging_free,
+        "archive_free_bytes": archive_free
     }))
     .into_response()
 }
@@ -450,6 +475,12 @@ async fn post_setup_handler(
         }
         if let Some(t) = body.tools_library_dir {
             cfg.tools_library_dir = PathBuf::from(t);
+        }
+        if let Some(sd) = body.separate_datasets_dir {
+            cfg.separate_datasets_dir = sd;
+        }
+        if let Some(d) = body.datasets_library_dir {
+            cfg.datasets_library_dir = PathBuf::from(d);
         }
         if let Some(q) = body.nvme_seeding_quota_gb {
             cfg.nvme_seeding_quota_gb = q;
@@ -1289,6 +1320,9 @@ pub fn ensure_daemon_dirs(cfg: &crate::config::OmogConfig) -> Result<()> {
         dirs.push(cfg.weights_library_dir.clone());
         // Separate tools folder, or the shared <weights>/AI-Tools folder doctor checks.
         dirs.push(cfg.effective_tools_dir());
+        if cfg.separate_datasets_dir {
+            dirs.push(cfg.datasets_library_dir.clone());
+        }
     }
     for dir in dirs {
         if dir.as_os_str().is_empty() {
@@ -1480,6 +1514,10 @@ struct SettingsBody {
     #[serde(default)]
     tools_library_dir: Option<String>,
     #[serde(default)]
+    separate_datasets_dir: Option<bool>,
+    #[serde(default)]
+    datasets_library_dir: Option<String>,
+    #[serde(default)]
     nvme_seeding_quota_gb: Option<u64>,
     #[serde(default)]
     archive_free_floor_gb: Option<u64>,
@@ -1535,6 +1573,8 @@ struct DirectSettings {
     weights_library_dir: Option<PathBuf>,
     separate_tools_dir: Option<bool>,
     tools_library_dir: Option<PathBuf>,
+    separate_datasets_dir: Option<bool>,
+    datasets_library_dir: Option<PathBuf>,
     nvme_seeding_quota_gb: Option<u64>,
     archive_free_floor_gb: Option<u64>,
     rig_vram_gb: Option<f32>,
@@ -1644,6 +1684,10 @@ fn validate_direct_settings(body: &SettingsBody) -> std::result::Result<DirectSe
     if let Some(v) = &body.tools_library_dir {
         d.tools_library_dir = Some(validate_dir_setting("tools_library_dir", v)?);
     }
+    d.separate_datasets_dir = body.separate_datasets_dir;
+    if let Some(v) = &body.datasets_library_dir {
+        d.datasets_library_dir = Some(validate_dir_setting("datasets_library_dir", v)?);
+    }
     if let Some(v) = body.nvme_seeding_quota_gb {
         if v == 0 {
             return Err("nvme_seeding_quota_gb must be at least 1 GB".into());
@@ -1733,6 +1777,8 @@ fn apply_direct_settings(cfg: &mut OmogConfig, d: &DirectSettings) {
     if let Some(v) = &d.weights_library_dir { cfg.weights_library_dir = v.clone(); }
     if let Some(v) = d.separate_tools_dir { cfg.separate_tools_dir = v; }
     if let Some(v) = &d.tools_library_dir { cfg.tools_library_dir = v.clone(); }
+    if let Some(v) = d.separate_datasets_dir { cfg.separate_datasets_dir = v; }
+    if let Some(v) = &d.datasets_library_dir { cfg.datasets_library_dir = v.clone(); }
     if let Some(v) = d.nvme_seeding_quota_gb { cfg.nvme_seeding_quota_gb = v; }
     if let Some(v) = d.archive_free_floor_gb { cfg.archive_free_floor_gb = v; }
     if let Some(v) = d.rig_vram_gb { cfg.rig_vram_gb = v; }

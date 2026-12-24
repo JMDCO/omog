@@ -186,9 +186,45 @@
     toastTimer = setTimeout(() => { el.hidden = true; }, 3200);
   }
 
-  function setFootStatus(msg) {
-    const el = $("#foot-status-msg");
-    if (el) el.textContent = msg ? "· " + msg : "";
+  /* Footer STATUS no longer shows "last action" messages (they crowded HINTS);
+     transient feedback stays on the toast system. Kept as a no-op for callers. */
+  function setFootStatus(_msg) {}
+
+  function fmtFreeCompact(bytes) {
+    const n = Number(bytes);
+    if (bytes === null || bytes === undefined || !Number.isFinite(n) || n < 0) return "–";
+    const gb = n / (1024 * 1024 * 1024);
+    if (gb >= 1024) return (gb / 1024).toFixed(1) + " TB";
+    if (gb >= 100) return Math.round(gb) + " GB";
+    if (gb >= 1) return gb.toFixed(1) + " GB";
+    return Math.round(n / (1024 * 1024)) + " MB";
+  }
+
+  /* Footer STATUS: daemon state · ↓/↑ bandwidth · free staging/archive space. */
+  function renderFooterTelemetry() {
+    const down = $("#foot-down");
+    const up = $("#foot-up");
+    if (down && up) {
+      const list = state.transfers || [];
+      const dl = list.reduce((a, t) => a + Number(t.download_speed_bps || 0), 0) / (1024 * 1024);
+      const ul = list.reduce((a, t) => a + Number(t.upload_speed_bps || 0), 0) / (1024 * 1024);
+      down.textContent = dl.toFixed(1);
+      up.textContent = ul.toFixed(1);
+    }
+    const h = state.health || {};
+    const cfg = (state.settings && state.settings.config) || {};
+    const stEl = $("#foot-staging-free");
+    if (stEl) stEl.textContent = fmtFreeCompact(h.staging_free_bytes);
+    const stagingOnly = h.archive_enabled === false || cfg.archive_enabled === false;
+    const archPart = $("#foot-archive-part");
+    const stPart = $("#foot-staging-part");
+    if (archPart) archPart.hidden = stagingOnly;
+    if (stPart) {
+      const lbl = stPart.firstChild;
+      if (lbl && lbl.nodeType === 3) lbl.textContent = stagingOnly ? "disk " : "staging ";
+    }
+    const arEl = $("#foot-archive-free");
+    if (arEl) arEl.textContent = fmtFreeCompact(h.archive_free_bytes);
   }
 
   /* ---------- Shared Keybinds Table ---------- */
@@ -321,14 +357,14 @@
     const h = await api("/v1/health");
     state.health = h;
     $("#foot-daemon").textContent = h.ok ? "running" : "degraded";
-    $("#foot-vetting").textContent = h.vetting_enabled ? "ON" : "OFF";
-    $("#foot-giveback").textContent = h.give_back_enabled ? "ON" : "OFF";
+    renderFooterTelemetry();
     return h;
   }
 
   async function loadSettings() {
     const s = await api("/v1/settings");
     state.settings = s;
+    renderFooterTelemetry();
     renderSettingsState();
     applyVitalsConfig();
     return s;
@@ -360,6 +396,7 @@
     renderTraffic((trData || allData).transfers || [], allData.transfers || []);
     renderVitals();
     renderNeedAttn();
+    renderFooterTelemetry();
     renderGiveBackState(allData.give_back_enabled);
     return allData;
   }
@@ -1020,7 +1057,6 @@
       sw.setAttribute("aria-checked", String(!!on));
       $(".st", sw).textContent = on ? "ON" : "OFF";
     }
-    $("#foot-giveback").textContent = on ? "ON" : "OFF";
   }
 
   function renderLibrary() {
@@ -1029,7 +1065,9 @@
     const cfg = (state.settings && state.settings.config) || {};
     $("#library-root").textContent = wantType === "tool"
       ? (cfg.tools_library_dir || "")
-      : (cfg.weights_library_dir || "");
+      : (wantType === "dataset" && cfg.separate_datasets_dir && cfg.datasets_library_dir)
+        ? cfg.datasets_library_dir
+        : (cfg.weights_library_dir || "");
 
     $$("#library-subtabs .subtab").forEach((b) => {
       b.setAttribute("aria-selected", String(b.dataset.sub === state.libSub));
@@ -1648,7 +1686,6 @@
     $("#btn-vetting-enable").hidden = !!s.vetting_enabled;
     $("#btn-vetting-disable-start").hidden = !s.vetting_enabled;
     if (s.vetting_enabled) $("#vetting-confirm-box").hidden = true;
-    $("#foot-vetting").textContent = s.vetting_enabled ? "ON" : "OFF";
 
     renderGiveBackState(!!s.give_back_enabled);
     syncTuiThemeRadios();
@@ -2188,6 +2225,16 @@
     } catch (_) { /* EventSource unsupported */ }
   }
 
+  // Keep the footer STATUS telemetry (daemon, bandwidth, free disk) fresh on every tab.
+  setInterval(() => {
+    if (document.hidden) return;
+    loadHealth().catch(() => {
+      const fd = $("#foot-daemon");
+      if (fd) fd.textContent = "offline";
+    });
+    loadSwarm().catch(() => {});
+  }, 10000);
+
   /* ---------- Spatial Arrow-Key Navigation (universal, geometry-aware) ---------- */
   const NAV_SEL = [
     "a[href]",
@@ -2604,11 +2651,13 @@
       fields: {
         storage_mode: "#set-storage-mode",
         separate_tools_dir: "#set-separate-tools",
+        separate_datasets_dir: "#set-separate-datasets",
         staging_dir: "#set-staging",
         quarantine_dir: "#set-quarantine",
         state_dir: "#set-state",
         weights_library_dir: "#set-weights",
         tools_library_dir: "#set-tools",
+        datasets_library_dir: "#set-datasets",
         nvme_seeding_quota_gb: "#set-nvme-quota",
         archive_free_floor_gb: "#set-free-floor",
         rig_vram_gb: "#set-vram",
@@ -2701,6 +2750,8 @@
     if (!modeEl || !sepEl) return;
     const archiveOff = modeEl.value === "staging_only";
     const toolsOff = archiveOff || !sepEl.checked;
+    const sepDsEl = $("#set-separate-datasets");
+    const datasetsOff = archiveOff || !(sepDsEl && sepDsEl.checked);
 
     const setDisabledGroup = (wrapId, inputId, disabled) => {
       const wrap = $(wrapId);
@@ -2714,11 +2765,15 @@
     setDisabledGroup("#set-weights-wrap", "#set-weights", archiveOff);
     setDisabledGroup("#set-free-floor-wrap", "#set-free-floor", archiveOff);
     setDisabledGroup("#set-tools-wrap", "#set-tools", toolsOff);
+    setDisabledGroup("#set-datasets-wrap", "#set-datasets", datasetsOff);
 
     const sepWrap = $("#set-separate-tools-wrap");
     const sepHint = $("#set-separate-tools-hint");
     if (sepWrap) sepWrap.classList.toggle("is-disabled", archiveOff);
     sepEl.disabled = archiveOff;
+    const sepDsWrap = $("#set-separate-datasets-wrap");
+    if (sepDsWrap) sepDsWrap.classList.toggle("is-disabled", archiveOff);
+    if (sepDsEl) sepDsEl.disabled = archiveOff;
     if (sepHint) sepHint.textContent = archiveOff ? "(disabled while Staging Only is selected)" : "";
   }
 

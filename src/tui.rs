@@ -2794,6 +2794,7 @@ fn draw_settings(f: &mut Frame, area: Rect, st: &mut TuiState, pal: &Pal) {
             lines.push(Line::from(format!("Quarantine:     {}", st.cfg.quarantine_dir.display())));
             lines.push(Line::from(format!("Models archive: {}", st.cfg.weights_library_dir.display())));
             lines.push(Line::from(format!("Tools archive:  {}", st.cfg.effective_tools_dir().display())));
+            lines.push(Line::from(format!("Datasets archive: {}", st.cfg.effective_datasets_dir().display())));
             lines.push(Line::from(format!("State / DB:     {}", st.cfg.state_dir.display())));
             lines.push(Line::from(""));
             lines.push(Line::from("Paths are set by the Setup Wizard (omog setup) — read-only here."));

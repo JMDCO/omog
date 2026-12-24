@@ -334,6 +334,12 @@ pub struct OmogConfig {
     /// When false, curated AI tools share weights_library_dir instead of a separate folder.
     pub separate_tools_dir: bool,
     pub tools_library_dir: PathBuf,
+    /// When true, datasets are archived in datasets_library_dir; when false (default) they share
+    /// the main Models / weights library directory.
+    pub separate_datasets_dir: bool,
+    /// Datasets archive folder used when separate_datasets_dir is true. When a config.toml omits
+    /// it, it defaults to a "Datasets" folder beside weights_library_dir (see load()).
+    pub datasets_library_dir: PathBuf,
     pub bind_addrs: Vec<String>,
     pub bind_interface: Option<String>,
     /// BitTorrent TCP listen port (default 6881; valid 1024..=65535; applies on daemon restart).
@@ -407,6 +413,8 @@ impl Default for OmogConfig {
             weights_library_dir: data.join("library/models"),
             separate_tools_dir: true,
             tools_library_dir: data.join("library/tools"),
+            separate_datasets_dir: false,
+            datasets_library_dir: data.join("library/Datasets"),
             bind_addrs: vec!["127.0.0.1:7879".to_string()],
             bind_interface: None,
             bt_listen_port: 6881,
@@ -460,6 +468,14 @@ pub struct DetectedEnvironment {
     pub recommended_vram_gb: f32,
 }
 
+/// Default separate Datasets folder: "Datasets" beside the Models library.
+pub fn default_datasets_dir_beside(weights_library_dir: &Path) -> PathBuf {
+    match weights_library_dir.parent() {
+        Some(parent) if !parent.as_os_str().is_empty() => parent.join("Datasets"),
+        _ => weights_library_dir.join("Datasets"),
+    }
+}
+
 impl OmogConfig {
     pub fn default_config_path() -> PathBuf {
         if let Some(xdg) = std::env::var_os("XDG_CONFIG_HOME") {
@@ -473,6 +489,16 @@ impl OmogConfig {
 
     pub fn db_path(&self) -> PathBuf {
         self.state_dir.join("omog.db")
+    }
+
+    /// Datasets archive directory: the separate Datasets folder when enabled, otherwise the
+    /// main Models / weights library directory.
+    pub fn effective_datasets_dir(&self) -> PathBuf {
+        if self.separate_datasets_dir {
+            self.datasets_library_dir.clone()
+        } else {
+            self.weights_library_dir.clone()
+        }
     }
 
     pub fn effective_tools_dir(&self) -> PathBuf {
@@ -568,11 +594,20 @@ impl OmogConfig {
         let file_path = path
             .map(PathBuf::from)
             .unwrap_or_else(Self::default_config_path);
+        let mut datasets_dir_in_file = false;
         if file_path.exists() {
             let text = std::fs::read_to_string(&file_path)?;
             cfg = toml::from_str(&text)?;
+            datasets_dir_in_file = toml::from_str::<toml::Table>(&text)
+                .map(|t| t.contains_key("datasets_library_dir"))
+                .unwrap_or(false);
         }
         cfg.apply_env_overrides();
+        // Older config.toml files omit datasets_library_dir: default it to a "Datasets"
+        // sibling of the (possibly custom) Models library instead of the XDG default.
+        if !datasets_dir_in_file {
+            cfg.datasets_library_dir = default_datasets_dir_beside(&cfg.weights_library_dir);
+        }
         cfg.normalize_v2_fields();
         cfg.validate()?;
         Ok(cfg)
@@ -956,5 +991,54 @@ mod tests {
             enabled: true,
             poll_interval_minutes: 60,
         }]).is_err());
+    }
+}
+
+#[cfg(test)]
+mod datasets_dir_tests {
+    use super::*;
+
+    #[test]
+    fn legacy_config_without_datasets_keys_defaults_beside_models_and_disabled() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+        std::fs::write(
+            &path,
+            "weights_library_dir = \"/mnt/Expansion/Models\"\nseparate_tools_dir = true\ntools_library_dir = \"/mnt/Expansion/AI-Tools\"\n",
+        )
+        .unwrap();
+        let cfg = OmogConfig::load(Some(&path)).unwrap();
+        assert!(!cfg.separate_datasets_dir);
+        assert_eq!(cfg.datasets_library_dir, PathBuf::from("/mnt/Expansion/Datasets"));
+        assert_eq!(cfg.effective_datasets_dir(), PathBuf::from("/mnt/Expansion/Models"));
+        // Existing keys still load unchanged.
+        assert!(cfg.separate_tools_dir);
+        assert_eq!(cfg.tools_library_dir, PathBuf::from("/mnt/Expansion/AI-Tools"));
+    }
+
+    #[test]
+    fn minimal_legacy_config_still_deserializes() {
+        let cfg: OmogConfig = toml::from_str("vetting_enabled = true\n").unwrap();
+        assert!(!cfg.separate_datasets_dir);
+    }
+
+    #[test]
+    fn datasets_dir_used_only_when_separate_enabled_and_roundtrips() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+        let ds = dir.path().join("MyDatasets");
+        let mut cfg = OmogConfig {
+            weights_library_dir: dir.path().join("Models"),
+            separate_datasets_dir: true,
+            datasets_library_dir: ds.clone(),
+            ..Default::default()
+        };
+        assert_eq!(cfg.effective_datasets_dir(), ds);
+        cfg.save(Some(&path)).unwrap();
+        let loaded = OmogConfig::load(Some(&path)).unwrap();
+        assert!(loaded.separate_datasets_dir);
+        assert_eq!(loaded.datasets_library_dir, ds);
+        cfg.separate_datasets_dir = false;
+        assert_eq!(cfg.effective_datasets_dir(), dir.path().join("Models"));
     }
 }

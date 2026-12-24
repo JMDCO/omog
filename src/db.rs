@@ -1740,7 +1740,7 @@ impl Database {
     }
 
     fn news_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<NewsItem> {
-        Ok(NewsItem {
+        let mut item = NewsItem {
             id: r.get(0)?,
             kind: r.get(1)?,
             source: r.get(2)?,
@@ -1751,7 +1751,12 @@ impl Database {
             is_breaking: r.get::<_, i32>(7)? != 0,
             read_at: r.get(8)?,
             fetched_ts: r.get(9)?,
-        })
+        };
+        // On-read normalization: rows saved before human-readable link handling
+        // (e.g. OpenFace API manifest JSON links) are shown with a readable page
+        // and summary without rewriting the stored database.
+        crate::news::normalize_news_item(&mut item);
+        Ok(item)
     }
 
     pub fn list_news(&self, query: &NewsQuery) -> Result<Vec<NewsItem>> {
@@ -2479,5 +2484,94 @@ mod tests {
         // empty database -> empty ticker
         let empty = Database::open_in_memory().unwrap();
         assert!(empty.news_ticker_balanced(&kinds(&["models"]), 2).unwrap().is_empty());
+    }
+}
+
+#[cfg(test)]
+mod news_stored_row_normalization_tests {
+    use super::*;
+
+    fn legacy(id: &str, kind: &str, title: &str, url: &str, summary: &str) -> NewsItem {
+        NewsItem {
+            id: id.into(),
+            kind: kind.into(),
+            source: "legacy".into(),
+            title: title.into(),
+            url: url.into(),
+            summary: summary.into(),
+            published_ts: "2026-12-20T10:00:00Z".into(),
+            is_breaking: false,
+            read_at: None,
+            fetched_ts: "2026-12-20T10:00:00Z".into(),
+        }
+    }
+
+    #[test]
+    fn already_stored_openface_and_json_rows_normalize_on_read_without_db_rewrite() {
+        let db = Database::open_in_memory().unwrap();
+        db.upsert_news_item(&legacy(
+            "d-old",
+            "datasets",
+            "HuggingFaceFW/fineweb-2 [isl_Latn]",
+            "https://openface.co/api/v1/repos/dataset/HuggingFaceFW/fineweb-2?subset=isl_Latn",
+            "Type: dataset | Tier: 1 | Seeders: 7 | Health: vulnerable | License: odc-by | Files: 26",
+        ))
+        .unwrap();
+        db.upsert_news_item(&legacy(
+            "m-old",
+            "models",
+            "google/gemma-4-31B-it",
+            "https://openface.co/api/v1/repos/model/google/gemma-4-31B-it",
+            "Type: model | Tier: 0 | Seeders: 14 | License: apache-2.0",
+        ))
+        .unwrap();
+        db.upsert_news_item(&legacy(
+            "t-old",
+            "tools",
+            "rc.1-v1.1.0",
+            "https://github.com/NousResearch/hermes-agent/releases/tag/rc.1-v1.1.0",
+            r#"{"attempt":1,"autopublish":false,"claimEpoch":1797977256,"commit":"0e…"#,
+        ))
+        .unwrap();
+        db.upsert_news_item(&legacy(
+            "p-old",
+            "policy",
+            "Export controls",
+            "https://www.federalregister.gov/documents/2026/12/23/2026-26205/whistleblower-incentives-and-protections",
+            "A notice.",
+        ))
+        .unwrap();
+
+        let all = db
+            .list_news(&NewsQuery {
+                kinds: vec!["models".into(), "tools".into(), "datasets".into(), "policy".into()],
+                limit: 50,
+                ..Default::default()
+            })
+            .unwrap();
+        let by_id = |id: &str| all.iter().find(|i| i.id == id).unwrap().clone();
+        let d = by_id("d-old");
+        assert_eq!(d.url, "https://huggingface.co/datasets/HuggingFaceFW/fineweb-2");
+        assert!(d.summary.contains("Subset isl_Latn") && d.summary.contains("License: odc-by"), "{}", d.summary);
+        assert_eq!(by_id("m-old").url, "https://huggingface.co/google/gemma-4-31B-it");
+        let t = by_id("t-old");
+        assert_eq!(t.url, "https://github.com/NousResearch/hermes-agent/releases/tag/rc.1-v1.1.0");
+        assert!(!t.summary.starts_with('{'), "{}", t.summary);
+        assert_eq!(
+            by_id("p-old").url,
+            "https://www.federalregister.gov/documents/2026/12/23/2026-26205/whistleblower-incentives-and-protections"
+        );
+        assert_eq!(db.get_news_item("d-old").unwrap().url, "https://huggingface.co/datasets/HuggingFaceFW/fineweb-2");
+        let tick = db
+            .news_ticker_balanced(&["models".into(), "tools".into(), "datasets".into()], 2)
+            .unwrap();
+        assert!(tick.iter().all(|i| !i.url.contains("openface.co/api")), "{tick:?}");
+
+        // The stored rows themselves are untouched (no DB rewrite needed or performed).
+        let conn = db.conn.lock().unwrap();
+        let stored: String = conn
+            .query_row("SELECT url FROM news_items WHERE id = 'd-old'", [], |r| r.get(0))
+            .unwrap();
+        assert!(stored.starts_with("https://openface.co/api/v1/repos/dataset/"));
     }
 }

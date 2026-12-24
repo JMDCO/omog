@@ -389,7 +389,15 @@ pub fn scan_library_dirs(cfg: &OmogConfig, db: &Database) -> Result<LibraryScanR
         scan_tools_dir(&tools_dir, &mut discovered_items);
     }
 
-    if let Some(parent) = cfg.weights_library_dir.parent() {
+    if cfg.separate_datasets_dir {
+        // Configured separate Datasets folder.
+        let ds_dir = cfg.datasets_library_dir.clone();
+        if ds_dir.is_dir() && !scanned_roots.contains(&ds_dir) {
+            scanned_roots.insert(ds_dir.clone());
+            scan_models_or_datasets_dir(&ds_dir, &ds_dir, "dataset", 0, &mut discovered_items);
+        }
+    } else if let Some(parent) = cfg.weights_library_dir.parent() {
+        // Legacy behaviour: also pick up a Datasets folder beside the Models library.
         for cand in ["Datasets", "datasets"] {
             let ds_dir = parent.join(cand);
             if ds_dir.is_dir() && !scanned_roots.contains(&ds_dir) {
@@ -515,5 +523,43 @@ mod tests {
         assert_eq!(r2.existing, 4);
         assert_eq!(r2.total, 4);
         assert_eq!(db.list_library(None).unwrap().len(), 4);
+    }
+}
+
+#[cfg(test)]
+mod datasets_dir_scan_tests {
+    use super::*;
+
+    #[test]
+    fn scan_uses_configured_datasets_dir_when_separate_enabled() {
+        let tmp = tempfile::tempdir().unwrap();
+        let models = tmp.path().join("Models");
+        let sibling = tmp.path().join("Datasets");
+        let custom = tmp.path().join("CustomData");
+        for d in [&models, &sibling, &custom] {
+            std::fs::create_dir_all(d).unwrap();
+        }
+        std::fs::write(sibling.join("legacy.jsonl"), b"{}\n").unwrap();
+        std::fs::write(custom.join("custom.jsonl"), b"{}\n").unwrap();
+
+        let mut cfg = OmogConfig {
+            weights_library_dir: models.clone(),
+            tools_library_dir: tmp.path().join("tools"),
+            separate_tools_dir: true,
+            separate_datasets_dir: true,
+            datasets_library_dir: custom.clone(),
+            ..Default::default()
+        };
+        let db = Database::open_in_memory().unwrap();
+        scan_library_dirs(&cfg, &db).unwrap();
+        let entries = db.list_library(None).unwrap();
+        assert!(entries.iter().any(|e| e.item_type == "dataset" && e.dest_path.ends_with("custom.jsonl")));
+        assert!(!entries.iter().any(|e| e.dest_path.ends_with("legacy.jsonl")));
+
+        // Disabled: legacy sibling Datasets folder is scanned again (fallback behaviour).
+        cfg.separate_datasets_dir = false;
+        scan_library_dirs(&cfg, &db).unwrap();
+        let entries = db.list_library(None).unwrap();
+        assert!(entries.iter().any(|e| e.item_type == "dataset" && e.dest_path.ends_with("legacy.jsonl")));
     }
 }

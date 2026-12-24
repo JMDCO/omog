@@ -477,7 +477,10 @@
                     <option value="staging_only">Staging Only (No separate Archive)</option>
                   </select>
                 </div>
+              </div>
+              <div class="storage-sep-row" id="storage-sep-row">
                 <label class="check set-check" id="set-separate-tools-wrap"><input type="checkbox" id="set-separate-tools"><span class="box"></span><span class="sep-tools-text">Keep AI tools in a separate tools folder</span></label>
+                <label class="check set-check" id="set-separate-datasets-wrap"><input type="checkbox" id="set-separate-datasets"><span class="box"></span><span class="sep-tools-text">Keep datasets in a separate datasets folder</span></label>
                 <span class="muted storage-mode-hint" id="set-separate-tools-hint"></span>
               </div>
             </div>
@@ -489,6 +492,7 @@
                 <div class="set-field wide path-field"><label for="set-state"><span>State / Database Directory <em class="restart-tag">restart</em></span></label><div class="path-row"><input id="set-state" type="text" spellcheck="false" autocomplete="off"><button class="btn browse-btn" type="button" data-browse-for="set-state" data-browse-label="State / Database Directory" aria-label="Browse for State / Database Directory" title="Browse folders on the daemon host">Browse</button></div></div>
                 <div class="set-field wide path-field" id="set-weights-wrap"><label for="set-weights"><span>Models / Weights Archive Directory</span></label><div class="path-row"><input id="set-weights" type="text" spellcheck="false" autocomplete="off"><button class="btn browse-btn" type="button" data-browse-for="set-weights" data-browse-label="Models / Weights Archive Directory" aria-label="Browse for Models / Weights Archive Directory" title="Browse folders on the daemon host">Browse</button></div></div>
                 <div class="set-field wide path-field" id="set-tools-wrap"><label for="set-tools"><span>AI Tools Directory</span></label><div class="path-row"><input id="set-tools" type="text" spellcheck="false" autocomplete="off"><button class="btn browse-btn" type="button" data-browse-for="set-tools" data-browse-label="AI Tools Directory" aria-label="Browse for AI Tools Directory" title="Browse folders on the daemon host">Browse</button></div></div>
+                <div class="set-field wide path-field" id="set-datasets-wrap"><label for="set-datasets"><span>Datasets Library</span></label><div class="path-row"><input id="set-datasets" type="text" spellcheck="false" autocomplete="off"><button class="btn browse-btn" type="button" data-browse-for="set-datasets" data-browse-label="Datasets Library" aria-label="Browse for Datasets Library" title="Browse folders on the daemon host">Browse</button></div></div>
               </div>
             </div>
             <div class="set-group">
@@ -739,9 +743,8 @@
     <div class="grp status">
       <span class="lbl">Status</span>
       <span><span class="dot"></span>daemon <b id="foot-daemon">running</b></span>
-      <span>vetting <b id="foot-vetting">ON</b></span>
-      <span>give-back <b id="foot-giveback">OFF</b></span>
-      <span class="foot-msg" id="foot-status-msg"></span>
+      <span class="foot-tele" id="foot-traffic" title="Live traffic bandwidth (download / upload)">↓ <b id="foot-down">0.0</b> ↑ <b id="foot-up">0.0</b> <span class="foot-unit">MB/s</span></span>
+      <span class="foot-tele" id="foot-disk" title="Free disk space"><span id="foot-staging-part">staging <b id="foot-staging-free">–</b> free</span><span id="foot-archive-part"> · archive <b id="foot-archive-free">–</b> free</span></span>
     </div>
     <div class="grp hints">
       <span class="lbl">Hints</span>
