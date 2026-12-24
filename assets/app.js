@@ -76,6 +76,11 @@
     inspectData: null,
     selectedVariantId: null,
     wizardStep: 1,
+    firstRunMode: false,
+    firstRunSkipped: false,
+    setupDetected: null,
+    wizardReturnTab: "dashboard",
+    wizardFocusTopic: "step1",
     refreshInFlight: false,
     trafficStatus: "all",
     trafficSource: "all",
@@ -751,7 +756,7 @@
     vetVal.innerHTML = (vettingOn ? "ON" : "OFF") + " <small>· " + vettedLib + " vetted</small>";
     $("#vital-vetting-sub").textContent = (vettingOn ? "scan gate ON" : "UNVETTED MODE") + " · " + unvettedLib + " unvetted";
 
-    $("#vital-gpu-val").innerHTML = (cfg.rig_vram_gb || 110) + " <small>GB rig</small>";
+    $("#vital-gpu-val").innerHTML = (cfg.rig_vram_gb || 16) + " <small>GB rig</small>";
     const gbVal = $("#vital-giveback-val");
     gbVal.classList.toggle("off", !gbOn);
     gbVal.textContent = gbOn ? "ON" : "OFF";
@@ -896,7 +901,7 @@
       renderSearchIdlePrompt();
       return;
     }
-    const rigVram = Number((state.settings && state.settings.config && state.settings.config.rig_vram_gb) || 110);
+    const rigVram = Number((state.settings && state.settings.config && state.settings.config.rig_vram_gb) || 16);
     let list = state.drops.slice();
     if (state.searchFits) {
       list = list.filter((it) => Number(it.min_vram_gb || 0) <= rigVram);
@@ -2110,7 +2115,7 @@
         + "<div>Bind Addresses</div><div class=\"mono\">" + esc((cfg.bind_addrs || []).join(", ")) + "</div>"
         + "<div>BitTorrent Port</div><div class=\"mono\">" + esc(cfg.bt_listen_port || 6881) + " · UPnP " + (cfg.bt_upnp_enabled !== false ? "ON" : "OFF") + "</div>"
         + "<div>Default Trackers</div><div class=\"mono\">" + trackers.length + " configured</div>"
-        + "<div>Rig VRAM</div><div class=\"mono\">" + esc(cfg.rig_vram_gb || 110) + " GB</div>"
+        + "<div>Rig VRAM</div><div class=\"mono\">" + esc(cfg.rig_vram_gb || 16) + " GB</div>"
         + "<div>Setup Completed</div><div>" + (cfg.setup_completed ? "Yes" : "Not yet") + "</div>";
     }
   }
@@ -2448,20 +2453,262 @@
   }
 
   /* ---------- Setup Wizard (#view=onboarding) ---------- */
+  function setFirstRunMode(on) {
+    state.firstRunMode = !!on;
+    document.body.classList.toggle("first-run-wizard", state.firstRunMode);
+    const exitBtn = $("#wiz-exit");
+    if (exitBtn) {
+      if (state.firstRunMode) {
+        exitBtn.textContent = "Skip Setup";
+      } else {
+        exitBtn.textContent = state.wizardReturnTab === "settings" ? "Back to Settings" : "Back to Dashboard";
+      }
+    }
+  }
+
+  function openWizSkipModal(trigger) {
+    openBackdrop("wiz-skip-backdrop", trigger, "#btn-wiz-skip-continue");
+  }
+
+  function fmtDriveGb(gb) {
+    const n = Number(gb || 0);
+    if (n >= 1024) return (n / 1024).toFixed(1) + " TB";
+    return Math.round(n) + " GB";
+  }
+
+  function syncWizardLayoutVisibility() {
+    const layout = ($("#wiz-layout") && $("#wiz-layout").value) || "two_tier";
+    const isSingle = layout === "single_drive";
+    const archWrap = $("#wiz-archive-fields");
+    if (archWrap) archWrap.hidden = isSingle;
+    const floorWrap = $("#wiz-free-floor-wrap");
+    if (floorWrap) floorWrap.hidden = isSingle;
+  }
+
+  function renderWizardDetectedCard(det) {
+    const badge = $("#wiz-det-badge");
+    const grid = $("#wiz-det-grid");
+    const strip = $("#wiz-drives-strip");
+    if (!det) return;
+
+    const vendorLabels = { amd: "AMD", nvidia: "NVIDIA", intel: "Intel", cpu: "CPU-Only" };
+    const vLabel = vendorLabels[det.gpu_vendor] || "Generic";
+    const memType = det.unified_memory ? "Unified Memory" : "Dedicated VRAM";
+    if (badge) {
+      badge.className = "pill " + (det.gpu_vendor === "cpu" ? "warn" : "ok");
+      badge.textContent = vLabel + " · " + (det.gpu_vendor === "cpu" ? "System RAM" : memType);
+    }
+
+    let gpuDesc = det.gpu_name || "Unknown GPU";
+    if (det.gpu_vendor === "amd" && det.unified_memory) {
+      gpuDesc += " (" + Math.round(det.gpu_vram_gb || 0) + " GB VRAM + " + Math.round(det.gpu_gtt_gb || 0) + " GB GTT)";
+    } else if (det.gpu_vram_gb > 0) {
+      gpuDesc += " (" + Math.round(det.gpu_vram_gb) + " GB VRAM)";
+    }
+
+    const drives = Array.isArray(det.drives) ? det.drives : [];
+    const drivesSummary = drives.length
+      ? drives.map((d) => d.path + " (" + fmtDriveGb(d.free_gb) + " free)").join(" · ")
+      : "No extra mounts detected";
+
+    if (grid) {
+      grid.innerHTML = ""
+        + "<div class=\"wiz-det-item\"><span class=\"lbl\">CPU</span><span class=\"val mono\">" + esc((det.cpu_cores || 1) + " cores · " + (det.cpu_arch || "unknown")) + "</span></div>"
+        + "<div class=\"wiz-det-item\"><span class=\"lbl\">System RAM</span><span class=\"val mono\">" + esc(det.ram_gb ? det.ram_gb.toFixed(1) + " GB" : "Unknown") + "</span></div>"
+        + "<div class=\"wiz-det-item\"><span class=\"lbl\">GPU / Accelerator</span><span class=\"val\">" + esc(gpuDesc) + "</span></div>"
+        + "<div class=\"wiz-det-item\"><span class=\"lbl\">Suggested Model Budget</span><span class=\"val mono\">" + esc(Math.round(det.recommended_vram_gb || 16) + " GB") + "</span></div>"
+        + "<div class=\"wiz-det-item\" style=\"grid-column:1 / -1\"><span class=\"lbl\">Detected Drives</span><span class=\"val mono\">" + esc(drivesSummary) + "</span></div>";
+    }
+
+    if (strip) {
+      if (drives.length) {
+        strip.hidden = false;
+        strip.innerHTML = drives.map((d) =>
+          "<span class=\"wiz-drive-chip\"><b>" + esc(d.path) + "</b> " + esc(fmtDriveGb(d.free_gb)) + " free / " + esc(fmtDriveGb(d.total_gb)) + "</span>"
+        ).join("");
+      } else {
+        strip.hidden = true;
+        strip.innerHTML = "";
+      }
+    }
+  }
+
+  function recommendedQuotasFromDetected(det) {
+    const drives = (det && Array.isArray(det.drives)) ? det.drives : [];
+    const stagingDrive = drives.find((d) => d.role_hint === "staging") || drives[0];
+    const archiveDrive = drives.find((d) => d.role_hint === "archive") || drives[drives.length - 1];
+    let stagingQuota = 500;
+    if (stagingDrive && stagingDrive.free_gb > 0) {
+      stagingQuota = Math.max(20, Math.min(500, Math.floor((stagingDrive.free_gb * 0.4) / 10) * 10));
+    }
+    let freeFloor = 200;
+    if (archiveDrive && archiveDrive.free_gb > 0) {
+      freeFloor = Math.max(20, Math.min(200, Math.floor((archiveDrive.free_gb * 0.1) / 10) * 10));
+    }
+    return { stagingQuota, freeFloor };
+  }
+
+  function applyDetectedDefaultsToWizard() {
+    const det = state.setupDetected;
+    if (!det) return;
+    if (det.recommended_vram_gb > 0) {
+      $("#wiz-vram").value = Math.round(det.recommended_vram_gb);
+    }
+    const q = recommendedQuotasFromDetected(det);
+    $("#wiz-nvme-quota").value = q.stagingQuota;
+    $("#wiz-free-floor").value = q.freeFloor;
+    updateWizardInfo("vram");
+    toast("Applied detected hardware defaults");
+  }
+
+  function updateWizardInfo(topic) {
+    const det = state.setupDetected || {};
+    const step = state.wizardStep || 1;
+    const t = topic || ("step" + step);
+    state.wizardFocusTopic = t;
+
+    const kicker = $("#wiz-info-kicker");
+    const title = $("#wiz-info-title");
+    const body = $("#wiz-info-body");
+    const defBox = $("#wiz-info-default");
+    const warnBox = $("#wiz-info-warn");
+    if (!kicker || !title || !body || !defBox || !warnBox) return;
+
+    let k = "Step " + step + " Guide";
+    let h = "Setup Guidance";
+    let b = "Configure Omog for your machine. You can always change any of these later in Settings.";
+    let d = "";
+    let w = "";
+
+    const layout = ($("#wiz-layout") && $("#wiz-layout").value) || "two_tier";
+    const vramVal = Number(($("#wiz-vram") && $("#wiz-vram").value) || 0);
+    const vetOn = $("#wiz-vetting") ? $("#wiz-vetting").checked : true;
+    const gbOn = $("#wiz-giveback") ? $("#wiz-giveback").checked : false;
+
+    if (t === "step1" || t === "layout") {
+      k = "Step 1 · Storage Layout";
+      h = "Two-Tier vs. Single Drive";
+      b = "An ideal two-drive setup uses a faster drive for Staging (active downloads and safety scans) and a larger drive for your permanent Archive / Library — but Omog adapts cleanly to any drive combo you have, including a single drive.";
+      if (det.layout_rationale) d = "Why this default: " + det.layout_rationale;
+      if (layout === "single_drive") {
+        w = "Single Drive hides separate Archive folders and keeps Staging and your Library on one volume. Make sure that drive has plenty of free space for large AI models.";
+      }
+    } else if (t === "staging") {
+      k = "Step 1 · Staging Folder";
+      h = "Active Downloads & Safety Scans";
+      b = "In-progress downloads, safety scans, and active seeding files live here. If you have a faster drive, it is the ideal home for Staging; otherwise any folder with free space works fine.";
+      if (det.drives && det.drives.length) {
+        const stg = det.drives.find((x) => x.role_hint === "staging") || det.drives[0];
+        if (stg) d = "Detected Staging candidate: " + stg.path + " (" + fmtDriveGb(stg.free_gb) + " free).";
+      }
+    } else if (t === "weights") {
+      k = "Step 1 · Models Archive";
+      h = "Long-Term AI Models Library";
+      b = "After a model passes safety vetting, Omog moves it here for permanent storage so your Staging folder stays free. If you have a larger secondary drive, it is a great fit for your Archive / Library.";
+      if (det.drives && det.drives.length) {
+        const arch = det.drives.find((x) => x.role_hint === "archive");
+        if (arch) d = "Largest detected volume: " + arch.path + " (" + fmtDriveGb(arch.free_gb) + " free).";
+      }
+    } else if (t === "tools") {
+      k = "Step 1 · AI Tools Archive";
+      h = "Separate Folder for AI Tools";
+      b = "Keeps downloaded AI utilities, runners, and scripts neatly separated from multi-gigabyte model weight files.";
+    } else if (t === "datasets") {
+      k = "Step 1 · Datasets Archive";
+      h = "Separate Folder for Datasets";
+      b = "Stores Parquet, Arrow, JSONL, and CSV training datasets in their own Archive / Library folder so they do not clutter your models list.";
+    } else if (t === "step2" || t === "vram") {
+      k = "Step 2 · Hardware Budget";
+      h = "Rig VRAM / Unified Memory Budget";
+      b = "Omog uses this number for the \"Fits my rig\" filter and hardware badges so you can see at a glance which models will run smoothly on your machine.";
+      if (det.vram_rationale) d = "Why this default: " + det.vram_rationale;
+      const ceiling = det.unified_memory ? (det.ram_gb || 0) : (det.gpu_vram_gb || 0);
+      if (ceiling > 0 && vramVal > ceiling) {
+        w = "Warning: " + vramVal + " GB is above your detected " + Math.round(ceiling) + " GB hardware memory. Models marked \"Fits my rig\" may run out of memory or spill to disk.";
+      }
+    } else if (t === "nvme_quota") {
+      k = "Step 2 · Staging Quota";
+      h = "Staging Seeding Space Limit";
+      b = "Caps how much disk space active seeding can use in your Staging folder before Omog trims older cached files.";
+      d = "Keeping a modest quota prevents downloads from ever filling up your Staging drive.";
+    } else if (t === "free_floor") {
+      k = "Step 2 · Free-Space Floor";
+      h = "Archive / Library Safety Buffer";
+      b = "Omog will warn and pause promotions if your Archive / Library drive drops below this amount of free space, protecting your drive from hitting 100% full.";
+    } else if (t === "step3" || t === "vetting") {
+      k = "Step 3 · Safety Vetting";
+      h = "Malicious-Code Vetting Gate";
+      b = "Before any file enters your library, Omog scans GGUF headers, chat templates, archives, scripts, and datasets offline with zero cloud uploads. Keep this ON unless you know exactly what you are doing.";
+      if (!vetOn) {
+        w = "HIGH RISK: Turning off Vetting lets unverified pickle payloads, zip-slip archives, and poisoned chat templates straight into your library. All items saved while OFF are tagged unvetted.";
+      }
+    } else if (t === "giveback") {
+      k = "Step 3 · Community Give-Back";
+      h = "Opt-in Give-Back Seeding";
+      b = "When enabled, Omog helps keep rare open-source AI swarms alive by seeding files with very few peers—always capped by your disk quota and share ratio. It is strictly OFF by default.";
+      if (gbOn) {
+        w = "Heads up: Give-Back uses upstream internet bandwidth and up to your configured disk cap to seed open-source swarms. You can turn it off anytime in Settings.";
+      }
+    } else if (t === "step4") {
+      k = "Step 4 · Review & Save";
+      h = "Ready to Save Your Setup";
+      b = "Double-check your folders, memory budget, and safety switches on the left. Saving writes your config.toml and marks setup complete.";
+      if (!vetOn) {
+        w = "Reminder: Vetting is OFF. Make sure you typed DISABLE VETTING on Step 3 if you truly intend to run unvetted.";
+      } else if (det.recommended_vram_gb) {
+        d = "Hardware profile will be saved as " + Math.round(vramVal || det.recommended_vram_gb) + " GB so \"Fits my rig\" works immediately.";
+      }
+    }
+
+    kicker.textContent = k;
+    title.textContent = h;
+    body.textContent = b;
+    defBox.hidden = !d;
+    defBox.textContent = d;
+    warnBox.hidden = !w;
+    warnBox.textContent = w;
+  }
+
   async function loadSetupWizard() {
     try {
       const data = await api("/v1/setup");
       const cfg = data.config || {};
-      $("#wiz-layout").value = cfg.storage_layout || "two_tier";
+      const det = data.detected || {};
+      state.setupDetected = det;
+      const isFirstRun = cfg.setup_completed === false;
+
+      if (isFirstRun && !state.firstRunSkipped) {
+        setFirstRunMode(true);
+      } else {
+        setFirstRunMode(false);
+      }
+
+      const defaultLayout = isFirstRun ? (det.detected_layout || cfg.storage_layout || "single_drive") : (cfg.storage_layout || "two_tier");
+      $("#wiz-layout").value = defaultLayout;
       $("#wiz-staging").value = cfg.staging_dir || "";
       $("#wiz-weights").value = cfg.weights_library_dir || "";
       $("#wiz-tools").value = cfg.tools_library_dir || "";
-      $("#wiz-vram").value = cfg.rig_vram_gb || 110;
-      $("#wiz-nvme-quota").value = cfg.nvme_seeding_quota_gb || 500;
-      $("#wiz-free-floor").value = cfg.archive_free_floor_gb || 200;
+      if ($("#wiz-datasets")) $("#wiz-datasets").value = cfg.datasets_library_dir || "";
+
+      if (isFirstRun) {
+        const q = recommendedQuotasFromDetected(det);
+        $("#wiz-vram").value = Math.round(det.recommended_vram_gb || cfg.rig_vram_gb || 16);
+        $("#wiz-nvme-quota").value = q.stagingQuota;
+        $("#wiz-free-floor").value = q.freeFloor;
+      } else {
+        $("#wiz-vram").value = cfg.rig_vram_gb || Math.round(det.recommended_vram_gb || 16);
+        $("#wiz-nvme-quota").value = cfg.nvme_seeding_quota_gb || 500;
+        $("#wiz-free-floor").value = cfg.archive_free_floor_gb || 200;
+      }
+
       $("#wiz-vetting").checked = cfg.vetting_enabled !== false;
       $("#wiz-giveback").checked = !!cfg.give_back_enabled;
       $("#wiz-vetting-phrase-wrap").hidden = $("#wiz-vetting").checked;
+      if ($("#wiz-vetting-warn")) $("#wiz-vetting-warn").hidden = $("#wiz-vetting").checked;
+      if ($("#wiz-restart-banner")) $("#wiz-restart-banner").hidden = true;
+
+      renderWizardDetectedCard(det);
+      syncWizardLayoutVisibility();
       setWizardStep(1);
     } catch (err) {
       toast("Failed to load setup: " + err.message);
@@ -2477,15 +2724,33 @@
     $("#wiz-next").hidden = state.wizardStep === 4;
     $("#wiz-save").hidden = state.wizardStep !== 4;
     if (state.wizardStep === 4) {
-      $("#wiz-review-kv").innerHTML = ""
-        + "<div>Layout</div><div>" + esc($("#wiz-layout").value) + "</div>"
-        + "<div>Staging</div><div class=\"mono\">" + esc($("#wiz-staging").value) + "</div>"
-        + "<div>Models Archive</div><div class=\"mono\">" + esc($("#wiz-weights").value) + "</div>"
-        + "<div>Tools Archive</div><div class=\"mono\">" + esc($("#wiz-tools").value) + "</div>"
-        + "<div>Rig VRAM</div><div class=\"mono\">" + esc($("#wiz-vram").value) + " GB</div>"
-        + "<div>Vetting</div><div>" + ($("#wiz-vetting").checked ? "ON" : "OFF") + "</div>"
-        + "<div>Give-Back</div><div>" + ($("#wiz-giveback").checked ? "ON" : "OFF") + "</div>";
+      const layout = $("#wiz-layout").value;
+      const isSingle = layout === "single_drive";
+      const det = state.setupDetected || {};
+      const hwNote = det.gpu_name ? " (" + det.gpu_name + ")" : "";
+      let rows = ""
+        + "<div>Storage Layout</div><div>" + esc(layout) + "</div>"
+        + "<div>Staging Directory</div><div class=\"mono\">" + esc($("#wiz-staging").value) + "</div>";
+      if (isSingle) {
+        rows += "<div>Archive / Library Mode</div><div>Single Drive (same volume as Staging)</div>";
+      } else {
+        rows += ""
+          + "<div>Models Archive</div><div class=\"mono\">" + esc($("#wiz-weights").value) + "</div>"
+          + "<div>Tools Archive</div><div class=\"mono\">" + esc($("#wiz-tools").value) + "</div>"
+          + "<div>Datasets Archive</div><div class=\"mono\">" + esc($("#wiz-datasets") ? $("#wiz-datasets").value : "") + "</div>";
+      }
+      rows += ""
+        + "<div>Rig Memory / VRAM</div><div class=\"mono\">" + esc($("#wiz-vram").value) + " GB" + esc(hwNote) + "</div>"
+        + "<div>Staging Seeding Quota</div><div class=\"mono\">" + esc($("#wiz-nvme-quota").value) + " GB</div>";
+      if (!isSingle) {
+        rows += "<div>Archive Free Floor</div><div class=\"mono\">" + esc($("#wiz-free-floor").value) + " GB</div>";
+      }
+      rows += ""
+        + "<div>Malicious-Code Vetting</div><div>" + ($("#wiz-vetting").checked ? "ON (Recommended)" : "OFF (Unvetted Mode)") + "</div>"
+        + "<div>Give-Back Seeding</div><div>" + ($("#wiz-giveback").checked ? "ON (Opt-in)" : "OFF") + "</div>";
+      $("#wiz-review-kv").innerHTML = rows;
     }
+    updateWizardInfo("step" + state.wizardStep);
   }
 
   /* ---------- Context-Aware & Global Refresh ---------- */
@@ -4570,7 +4835,10 @@
       saveGiveBack(on);
     });
 
-    $("#btn-open-wizard").addEventListener("click", () => go("onboarding"));
+    $("#btn-open-wizard").addEventListener("click", () => {
+      state.wizardReturnTab = "settings";
+      go("onboarding");
+    });
     bindSettingsForms();
     bindFolderPicker();
     bindFooterHints();
@@ -4579,22 +4847,88 @@
     bindFloatTips();
 
     /* Setup Wizard controls */
-    $("#wiz-exit").addEventListener("click", () => go("dashboard"));
+    $("#wiz-exit").addEventListener("click", (e) => {
+      if (state.firstRunMode) {
+        openWizSkipModal(e.currentTarget);
+      } else {
+        go(state.wizardReturnTab || "dashboard");
+      }
+    });
     $("#wiz-prev").addEventListener("click", () => setWizardStep(state.wizardStep - 1));
     $("#wiz-next").addEventListener("click", () => setWizardStep(state.wizardStep + 1));
+    $("#wiz-layout").addEventListener("change", () => {
+      syncWizardLayoutVisibility();
+      updateWizardInfo("layout");
+    });
+    $("#wiz-vram").addEventListener("input", () => updateWizardInfo("vram"));
     $("#wiz-vetting").addEventListener("change", (e) => {
       $("#wiz-vetting-phrase-wrap").hidden = e.target.checked;
+      if ($("#wiz-vetting-warn")) $("#wiz-vetting-warn").hidden = e.target.checked;
+      updateWizardInfo("vetting");
     });
+    $("#wiz-giveback").addEventListener("change", () => updateWizardInfo("giveback"));
+    if ($("#btn-wiz-use-detected")) {
+      $("#btn-wiz-use-detected").addEventListener("click", applyDetectedDefaultsToWizard);
+    }
+    const wizScreen = $("#screen-onboarding");
+    if (wizScreen) {
+      wizScreen.addEventListener("focusin", (e) => {
+        const el = e.target && e.target.closest ? e.target.closest("[data-wiz-topic]") : null;
+        if (el && el.dataset.wizTopic) updateWizardInfo(el.dataset.wizTopic);
+      });
+      wizScreen.addEventListener("click", (e) => {
+        const el = e.target && e.target.closest ? e.target.closest("[data-wiz-topic]") : null;
+        if (el && el.dataset.wizTopic) updateWizardInfo(el.dataset.wizTopic);
+      });
+    }
+
+    /* First-Run Skip Warning Modal controls */
+    const skipBd = $("#wiz-skip-backdrop");
+    if (skipBd) {
+      skipBd.addEventListener("mousedown", (e) => { if (e.target === e.currentTarget) closeAnyModal(); });
+    }
+    if ($("#wiz-skip-close")) $("#wiz-skip-close").addEventListener("click", closeAnyModal);
+    if ($("#btn-wiz-skip-continue")) $("#btn-wiz-skip-continue").addEventListener("click", closeAnyModal);
+    if ($("#btn-wiz-skip-anyway")) {
+      $("#btn-wiz-skip-anyway").addEventListener("click", () => {
+        state.firstRunSkipped = true;
+        setFirstRunMode(false);
+        closeAnyModal();
+        toast("Setup skipped — configure folders and hardware anytime in Settings");
+        go("dashboard");
+      });
+    }
+
+    if ($("#btn-wiz-restart-now")) {
+      $("#btn-wiz-restart-now").addEventListener("click", (e) => requestDaemonRestart(e.currentTarget));
+    }
+    if ($("#btn-wiz-continue-dash")) {
+      $("#btn-wiz-continue-dash").addEventListener("click", () => {
+        setFirstRunMode(false);
+        go("dashboard");
+      });
+    }
+
     $("#wiz-save").addEventListener("click", async () => {
       try {
-        await api("/v1/setup", {
+        const layout = $("#wiz-layout").value;
+        const isSingle = layout === "single_drive";
+        const weightsVal = $("#wiz-weights").value.trim();
+        const toolsVal = $("#wiz-tools").value.trim();
+        const datasetsVal = ($("#wiz-datasets") ? $("#wiz-datasets").value : "").trim();
+        const fallbackVram = (state.setupDetected && state.setupDetected.recommended_vram_gb) || 16;
+        const res = await api("/v1/setup", {
           method: "POST",
           body: JSON.stringify({
-            storage_layout: $("#wiz-layout").value,
-            staging_dir: $("#wiz-staging").value,
-            weights_library_dir: $("#wiz-weights").value,
-            tools_library_dir: $("#wiz-tools").value,
-            rig_vram_gb: Number($("#wiz-vram").value || 110),
+            storage_layout: layout,
+            archive_enabled: !isSingle,
+            staging_dir: $("#wiz-staging").value.trim(),
+            weights_library_dir: isSingle ? undefined : (weightsVal || undefined),
+            separate_tools_dir: !isSingle && !!toolsVal,
+            tools_library_dir: isSingle ? undefined : (toolsVal || undefined),
+            separate_datasets_dir: !isSingle && !!datasetsVal && datasetsVal !== weightsVal,
+            datasets_library_dir: isSingle ? undefined : (datasetsVal || undefined),
+            rig_vram_gb: Number($("#wiz-vram").value || fallbackVram),
             nvme_seeding_quota_gb: Number($("#wiz-nvme-quota").value || 500),
             archive_free_floor_gb: Number($("#wiz-free-floor").value || 200),
             vetting_enabled: $("#wiz-vetting").checked,
@@ -4602,9 +4936,22 @@
             give_back_enabled: $("#wiz-giveback").checked,
           }),
         });
+        state.firstRunSkipped = false;
         await Promise.all([loadHealth(), loadSettings()]);
-        toast("Setup configuration saved");
-        go("dashboard");
+        const restartList = (res && Array.isArray(res.restart_required)) ? res.restart_required : [];
+        if (restartList.length > 0 && $("#wiz-restart-banner")) {
+          setFirstRunMode(false);
+          const reasonsEl = $("#wiz-restart-reasons");
+          if (reasonsEl) {
+            reasonsEl.textContent = restartList.map((r) => r.field + " (" + r.reason + ")").join(" · ");
+          }
+          $("#wiz-restart-banner").hidden = false;
+          toast("Setup saved — restart daemon to apply startup changes");
+        } else {
+          setFirstRunMode(false);
+          toast("Setup configuration saved");
+          go("dashboard");
+        }
       } catch (err) {
         toast("Setup save failed: " + err.message);
       }
@@ -4795,6 +5142,8 @@
       /* Closed <select> / checkbox keep their native keys; don't trigger tab/refresh shortcuts. */
       if (isSelect || isCheck) return;
 
+      if (state.firstRunMode) return;
+
       if (e.key === "/") {
         e.preventDefault();
         if (state.tab === "library") { $("#library-search").focus(); return; }
@@ -4858,6 +5207,11 @@
         loadNewsFeeds(),
       ]);
       setFootStatus("ready");
+      const cfg = state.settings && state.settings.config;
+      if (cfg && cfg.setup_completed === false && !state.firstRunSkipped) {
+        setFirstRunMode(true);
+        go("onboarding");
+      }
     } catch (err) {
       setFootStatus("init warning");
       toast("Initial sync warning: " + err.message);

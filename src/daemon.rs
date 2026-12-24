@@ -516,6 +516,7 @@ async fn post_setup_handler(
     if let Err(e) = validate_vetting_override(body.vetting_enabled, body.confirm_disable_vetting.as_deref()) {
         return (StatusCode::BAD_REQUEST, Json(json!({ "error": e.to_string() }))).into_response();
     }
+    let before = st.cfg.read().expect("cfg lock").clone();
     {
         let mut cfg = st.cfg.write().expect("cfg lock");
         cfg.storage_layout = body.storage_layout;
@@ -574,7 +575,27 @@ async fn post_setup_handler(
     let _ = st.events_tx.send("setup:completed".into());
     let persist_error = persist_config(&st);
     let cfg = st.cfg.read().expect("cfg lock");
-    let mut out = json!({ "saved": persist_error.is_none(), "config": &*cfg });
+    let mut restart_required: Vec<serde_json::Value> = Vec::new();
+    for (field, why) in RESTART_FIELDS {
+        let changed = match *field {
+            "bind_addrs" => cfg.bind_addrs != before.bind_addrs,
+            "bind_interface" => cfg.bind_interface != before.bind_interface,
+            "state_dir" => cfg.state_dir != before.state_dir,
+            "staging_dir" => cfg.staging_dir != before.staging_dir,
+            "omarchy_theme_dir" => cfg.omarchy_theme_dir != before.omarchy_theme_dir,
+            "bt_listen_port" => cfg.bt_listen_port != before.bt_listen_port,
+            "bt_upnp_enabled" => cfg.bt_upnp_enabled != before.bt_upnp_enabled,
+            _ => false,
+        };
+        if changed {
+            restart_required.push(json!({ "field": field, "reason": why }));
+        }
+    }
+    let mut out = json!({
+        "saved": persist_error.is_none(),
+        "config": &*cfg,
+        "restart_required": restart_required
+    });
     if let Some(e) = persist_error {
         out["persist_error"] = json!(e);
     }

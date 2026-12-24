@@ -57,7 +57,7 @@
               <div class="sub" id="vital-swarms-sub">0 downloading · 0 seeding</div>
             </div>
             <div class="vbox" data-vital="nvme_staging">
-              <div class="lbl">NVMe Staging</div>
+              <div class="lbl">Staging Space</div>
               <div class="val" id="vital-staging-val">0 <small>/ 500 GB</small></div>
               <div class="meter"><i id="vital-staging-bar" style="width:0%"></i></div>
               <div class="sub" id="vital-staging-sub">staging dir</div>
@@ -74,7 +74,7 @@
             </div>
             <div class="vbox" data-vital="gpu_vram" hidden>
               <div class="lbl">GPU / VRAM</div>
-              <div class="val" id="vital-gpu-val">110 <small>GB rig</small></div>
+              <div class="val" id="vital-gpu-val">– <small>GB rig</small></div>
               <div class="sub" id="vital-gpu-sub">configured rig ceiling</div>
             </div>
             <div class="vbox" data-vital="give_back_ratio" hidden>
@@ -437,7 +437,7 @@
               <div class="vital-picks" id="settings-vitals-picks">
                 <label class="check"><input type="checkbox" data-vital="live_throughput" checked><span class="box"></span>Live Throughput</label>
                 <label class="check"><input type="checkbox" data-vital="active_swarms" checked><span class="box"></span>Active Swarms</label>
-                <label class="check"><input type="checkbox" data-vital="nvme_staging" checked><span class="box"></span>NVMe Staging</label>
+                <label class="check"><input type="checkbox" data-vital="nvme_staging" checked><span class="box"></span>Staging Space</label>
                 <label class="check"><input type="checkbox" data-vital="archive_space" checked><span class="box"></span>Archive Space</label>
                 <label class="check"><input type="checkbox" data-vital="vetting_gate" checked><span class="box"></span>Vetting Gate</label>
                 <label class="check"><input type="checkbox" data-vital="gpu_vram"><span class="box"></span>GPU / VRAM <span class="opt">opt</span></label>
@@ -463,7 +463,7 @@
               <div class="storage-mode-row">
                 <div class="set-field storage-mode-select">
                   <select id="set-storage-mode" name="storage_mode" aria-label="Storage Mode">
-                    <option value="two_tier">Two-Tier (NVMe Staging → Archive)</option>
+                    <option value="two_tier">Two-Tier (Staging → Archive / Library)</option>
                     <option value="single_drive">Single Drive (Fast rename to Library)</option>
                     <option value="staging_only">Staging Only (No separate Archive)</option>
                   </select>
@@ -489,7 +489,7 @@
             <div class="set-group">
               <h3>Quotas &amp; hardware budget</h3>
               <div class="set-grid">
-                <label class="set-field" for="set-nvme-quota"><span>NVMe Seeding Quota (GB)</span><input id="set-nvme-quota" type="number" min="1" step="10"></label>
+                <label class="set-field" for="set-nvme-quota"><span>Staging Seeding Quota (GB)</span><input id="set-nvme-quota" type="number" min="1" step="10"></label>
                 <label class="set-field" id="set-free-floor-wrap" for="set-free-floor"><span>Archive Free Floor (GB)</span><input id="set-free-floor" type="number" min="0" step="10"></label>
                 <label class="set-field" for="set-vram"><span>Rig VRAM / Unified Memory (GB)</span><input id="set-vram" type="number" min="1" step="1"></label>
               </div>
@@ -657,73 +657,157 @@
 
     <!-- ======================= ONBOARDING WIZARD (#view=onboarding) ======================= -->
     <section class="screen" id="screen-onboarding" aria-label="Setup Wizard">
-      <div class="panel">
+      <div class="panel wizard-panel">
         <header class="panel-head">
           <span class="eyebrow">Omog Setup Wizard</span>
           <span class="count" id="wiz-step-label">Step 1 of 4</span>
           <button class="btn sm" type="button" id="wiz-exit" style="margin-left:auto">Back to Dashboard</button>
         </header>
         <div class="wizard-body">
-          <div class="wizard-steps">
-            <div class="wizard-step active" data-wiz-ind="1">1 · Storage Layout</div>
-            <div class="wizard-step" data-wiz-ind="2">2 · Hardware &amp; Quotas</div>
-            <div class="wizard-step" data-wiz-ind="3">3 · Vetting &amp; Give-Back</div>
-            <div class="wizard-step" data-wiz-ind="4">4 · Review &amp; Save</div>
+          <div class="wizard-steps" role="list" aria-label="Setup steps">
+            <div class="wizard-step active" data-wiz-ind="1" role="listitem">1 · Storage Layout</div>
+            <div class="wizard-step" data-wiz-ind="2" role="listitem">2 · Hardware &amp; Quotas</div>
+            <div class="wizard-step" data-wiz-ind="3" role="listitem">3 · Vetting &amp; Give-Back</div>
+            <div class="wizard-step" data-wiz-ind="4" role="listitem">4 · Review &amp; Save</div>
           </div>
 
-          <div data-wiz-step="1" class="wizard-grid">
-            <div class="wizard-field">
-              <label for="wiz-layout">Storage Layout</label>
-              <select id="wiz-layout">
-                <option value="two_tier">Two-Tier (NVMe Staging + Archive)</option>
-                <option value="single_drive">Single Drive</option>
-                <option value="custom">Custom Paths</option>
-              </select>
-            </div>
-            <div class="wizard-field">
-              <label for="wiz-staging">Staging Directory</label>
-              <input id="wiz-staging" type="text">
-            </div>
-            <div class="wizard-field">
-              <label for="wiz-weights">Models / Weights Archive Directory</label>
-              <input id="wiz-weights" type="text">
-            </div>
-            <div class="wizard-field">
-              <label for="wiz-tools">AI Tools Directory</label>
-              <input id="wiz-tools" type="text">
-            </div>
-          </div>
+          <div class="wizard-split">
+            <div class="wizard-main">
+              <!-- Step 1: Storage Layout & Folders -->
+              <div data-wiz-step="1" class="wizard-step-pane">
+                <div class="wiz-drives-strip" id="wiz-drives-strip" hidden></div>
 
-          <div data-wiz-step="2" class="wizard-grid" hidden>
-            <div class="wizard-field">
-              <label for="wiz-vram">Rig VRAM / Unified Memory (GB)</label>
-              <input id="wiz-vram" type="number" step="1" min="4">
-            </div>
-            <div class="wizard-field">
-              <label for="wiz-nvme-quota">NVMe Seeding Quota (GB)</label>
-              <input id="wiz-nvme-quota" type="number" step="10" min="10">
-            </div>
-            <div class="wizard-field">
-              <label for="wiz-free-floor">Archive Free Floor (GB)</label>
-              <input id="wiz-free-floor" type="number" step="10" min="10">
-            </div>
-          </div>
+                <div class="wizard-grid">
+                  <div class="wizard-field wizard-field-full" data-wiz-topic="layout">
+                    <label for="wiz-layout">Storage Layout</label>
+                    <select id="wiz-layout" data-wiz-topic="layout">
+                      <option value="two_tier">Two-Tier (Staging → Archive / Library)</option>
+                      <option value="single_drive">Single Drive (One Folder for Everything)</option>
+                      <option value="custom">Custom Paths</option>
+                    </select>
+                  </div>
 
-          <div data-wiz-step="3" class="wizard-grid" hidden>
-            <div class="wizard-field">
-              <label><input type="checkbox" id="wiz-vetting" checked> Enable Malicious-Code Vetting Gate (Recommended ON)</label>
-            </div>
-            <div class="wizard-field">
-              <label><input type="checkbox" id="wiz-giveback"> Enable Opt-in Give-Back Seeding (Default OFF)</label>
-            </div>
-            <div class="wizard-field" id="wiz-vetting-phrase-wrap" hidden>
-              <label for="wiz-vetting-phrase">Type DISABLE VETTING to confirm disabling vetting</label>
-              <input id="wiz-vetting-phrase" type="text" placeholder="DISABLE VETTING">
-            </div>
-          </div>
+                  <div class="wizard-field wizard-field-full" data-wiz-topic="staging">
+                    <label for="wiz-staging">Staging Directory (Active Downloads)</label>
+                    <div class="path-row">
+                      <input id="wiz-staging" type="text" data-wiz-topic="staging">
+                      <button class="btn sm browse-btn" type="button" data-browse-for="wiz-staging" data-browse-label="Staging Directory">Browse</button>
+                    </div>
+                  </div>
+                </div>
 
-          <div data-wiz-step="4" hidden>
-            <div class="kv" id="wiz-review-kv"></div>
+                <div id="wiz-archive-fields" class="wizard-grid" style="margin-top:12px">
+                  <div class="wizard-field wizard-field-full" data-wiz-topic="weights">
+                    <label for="wiz-weights">Models / Weights Archive Directory</label>
+                    <div class="path-row">
+                      <input id="wiz-weights" type="text" data-wiz-topic="weights">
+                      <button class="btn sm browse-btn" type="button" data-browse-for="wiz-weights" data-browse-label="Models Archive Directory">Browse</button>
+                    </div>
+                  </div>
+
+                  <div class="wizard-field wizard-field-full" data-wiz-topic="tools">
+                    <label for="wiz-tools">AI Tools Archive Directory</label>
+                    <div class="path-row">
+                      <input id="wiz-tools" type="text" data-wiz-topic="tools">
+                      <button class="btn sm browse-btn" type="button" data-browse-for="wiz-tools" data-browse-label="AI Tools Directory">Browse</button>
+                    </div>
+                  </div>
+
+                  <div class="wizard-field wizard-field-full" data-wiz-topic="datasets">
+                    <label for="wiz-datasets">Datasets Archive Directory</label>
+                    <div class="path-row">
+                      <input id="wiz-datasets" type="text" data-wiz-topic="datasets">
+                      <button class="btn sm browse-btn" type="button" data-browse-for="wiz-datasets" data-browse-label="Datasets Archive Directory">Browse</button>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              <!-- Step 2: Hardware & Quotas -->
+              <div data-wiz-step="2" class="wizard-step-pane" hidden>
+                <div class="wiz-detected-card" id="wiz-detected-card">
+                  <div class="wiz-detected-head">
+                    <div>
+                      <span class="eyebrow">Detected on this machine</span>
+                      <span class="pill" id="wiz-det-badge">Scanning…</span>
+                    </div>
+                    <button class="btn sm" type="button" id="btn-wiz-use-detected">Use Detected Defaults</button>
+                  </div>
+                  <div class="wiz-det-grid" id="wiz-det-grid"></div>
+                </div>
+
+                <div class="wizard-grid" style="margin-top:14px">
+                  <div class="wizard-field" data-wiz-topic="vram">
+                    <label for="wiz-vram">Rig VRAM / Unified Memory Budget (GB)</label>
+                    <input id="wiz-vram" type="number" step="1" min="4" data-wiz-topic="vram">
+                  </div>
+                  <div class="wizard-field" data-wiz-topic="nvme_quota">
+                    <label for="wiz-nvme-quota">Staging Seeding Quota (GB)</label>
+                    <input id="wiz-nvme-quota" type="number" step="10" min="10" data-wiz-topic="nvme_quota">
+                  </div>
+                  <div class="wizard-field" id="wiz-free-floor-wrap" data-wiz-topic="free_floor">
+                    <label for="wiz-free-floor">Archive / Library Free-Space Floor (GB)</label>
+                    <input id="wiz-free-floor" type="number" step="10" min="10" data-wiz-topic="free_floor">
+                  </div>
+                </div>
+              </div>
+
+              <!-- Step 3: Vetting & Give-Back -->
+              <div data-wiz-step="3" class="wizard-step-pane" hidden>
+                <div class="wizard-stack">
+                  <div class="wizard-check-card" data-wiz-topic="vetting">
+                    <label class="wizard-check-label">
+                      <input type="checkbox" id="wiz-vetting" checked data-wiz-topic="vetting">
+                      <span>
+                        <strong>Enable Malicious-Code Vetting Gate</strong>
+                        <span class="muted"> (Recommended ON) — Automatically scans downloaded models, datasets, and tools before they reach your library.</span>
+                      </span>
+                    </label>
+                    <div class="wiz-inline-warn" id="wiz-vetting-warn" hidden>
+                      <strong>Warning: Vetting Disabled.</strong> Unsafe pickle files, poisoned chat templates, zip-slip archives, and disguised executables will bypass automatic quarantine, and saved items will be marked <code>unvetted</code>.
+                    </div>
+                    <div class="wizard-field" id="wiz-vetting-phrase-wrap" hidden style="margin-top:10px">
+                      <label for="wiz-vetting-phrase">Type <code>DISABLE VETTING</code> to confirm turning off safety scans</label>
+                      <input id="wiz-vetting-phrase" type="text" placeholder="DISABLE VETTING" data-wiz-topic="vetting">
+                    </div>
+                  </div>
+
+                  <div class="wizard-check-card" data-wiz-topic="giveback">
+                    <label class="wizard-check-label">
+                      <input type="checkbox" id="wiz-giveback" data-wiz-topic="giveback">
+                      <span>
+                        <strong>Enable Opt-in Give-Back Seeding</strong>
+                        <span class="muted"> (Default OFF) — Uses your spare upload bandwidth to keep rare open-source swarms alive within your quota.</span>
+                      </span>
+                    </label>
+                  </div>
+                </div>
+              </div>
+
+              <!-- Step 4: Review & Save -->
+              <div data-wiz-step="4" class="wizard-step-pane" hidden>
+                <div class="kv" id="wiz-review-kv"></div>
+                <div class="wiz-restart-banner" id="wiz-restart-banner" hidden>
+                  <div class="wiz-restart-text">
+                    <strong>Setup saved — restart required to apply startup changes.</strong>
+                    <span class="muted" id="wiz-restart-reasons"></span>
+                  </div>
+                  <div class="wiz-restart-actions">
+                    <button class="btn warn" type="button" id="btn-wiz-restart-now">Restart Daemon Now</button>
+                    <button class="btn" type="button" id="btn-wiz-continue-dash">Continue to Dashboard</button>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <!-- Right-side plain-English Info Pane -->
+            <aside class="wizard-info-pane" id="wiz-info-pane" aria-live="polite">
+              <span class="eyebrow" id="wiz-info-kicker">Step 1 · Storage</span>
+              <h3 class="wiz-info-title" id="wiz-info-title">Choose where Omog stores files</h3>
+              <p class="wiz-info-body" id="wiz-info-body">Pick whether Staging and your Archive / Library live on one drive or two separate drives.</p>
+              <div class="wiz-info-default" id="wiz-info-default" hidden></div>
+              <div class="wiz-info-warn" id="wiz-info-warn" hidden></div>
+            </aside>
           </div>
         </div>
         <footer class="wizard-foot">
@@ -954,7 +1038,7 @@
           </div>
           <div class="legend-row">
             <span class="legend-key"><span class="mono">staging · archive</span></span>
-            <span class="legend-desc"><strong>Staging</strong> holds active NVMe downloads &amp; verification; <strong>Archive</strong> holds promoted, verified Library items.</span>
+            <span class="legend-desc"><strong>Staging</strong> holds active downloads &amp; safety scans; <strong>Archive</strong> holds promoted, verified Library items.</span>
           </div>
         </div>
       </section>
@@ -1014,6 +1098,30 @@
     </div>
     <footer class="modal-foot">
       <span class="mono muted" id="restart-modal-foot">Esc closes</span>
+    </footer>
+  </div>
+</div>
+
+<!-- ============ First-Run Skip Setup Warning Modal ============ -->
+<div class="modal-backdrop" id="wiz-skip-backdrop" hidden>
+  <div class="modal restart-modal" id="wiz-skip-modal" role="dialog" aria-modal="true" aria-labelledby="wiz-skip-title" tabindex="-1">
+    <header class="modal-head">
+      <div class="modal-title">
+        <div class="modal-kicker"><span class="pill warn">▲ Setup Incomplete</span></div>
+        <h2 id="wiz-skip-title">Skip Setup Wizard?</h2>
+      </div>
+      <button class="modal-x" id="wiz-skip-close" type="button" aria-label="Close Skip Setup warning" title="Close (Esc)">×</button>
+    </header>
+    <div class="restart-modal-body">
+      <p>Skipping initial setup means there is <strong>no guarantee Omog will work out of the box</strong> on this machine.</p>
+      <p class="muted">Your storage folders, drive quotas, and GPU/memory budget will stay on generic defaults until you configure them manually in the <strong>Settings</strong> tab.</p>
+      <div class="restart-modal-actions">
+        <button class="btn primary" type="button" id="btn-wiz-skip-continue">Continue Setup</button>
+        <button class="btn danger" type="button" id="btn-wiz-skip-anyway">Skip Anyway</button>
+      </div>
+    </div>
+    <footer class="modal-foot">
+      <span class="mono muted">Esc returns to setup</span>
     </footer>
   </div>
 </div>

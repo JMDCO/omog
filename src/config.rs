@@ -424,7 +424,7 @@ impl Default for OmogConfig {
             omarchy_theme_dir: home.join(".local/state/omarchy/current"),
             default_theme_mode: "omarchy".to_string(),
             theme_follow_omarchy: true,
-            rig_vram_gb: 110.0,
+            rig_vram_gb: 16.0,
             nvme_seeding_quota_gb: 500,
             archive_free_floor_gb: 200,
             vetting_enabled: true,
@@ -458,7 +458,16 @@ pub fn validate_vetting_override(vetting_enabled: bool, confirm_phrase: Option<&
     Ok(())
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct DetectedDrive {
+    pub path: String,
+    pub total_gb: u64,
+    pub free_gb: u64,
+    pub is_root: bool,
+    pub role_hint: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct DetectedEnvironment {
     pub detected_layout: String,
     pub vault_exists: bool,
@@ -466,6 +475,459 @@ pub struct DetectedEnvironment {
     pub expansion_tools_exists: bool,
     pub omarchy_theme_present: bool,
     pub recommended_vram_gb: f32,
+    pub cpu_arch: String,
+    pub cpu_cores: usize,
+    pub ram_gb: f32,
+    pub gpu_vendor: String,
+    pub gpu_name: String,
+    pub gpu_vram_gb: f32,
+    pub gpu_gtt_gb: f32,
+    pub unified_memory: bool,
+    pub vram_rationale: String,
+    pub layout_rationale: String,
+    pub drives: Vec<DetectedDrive>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct GpuDetection {
+    pub vendor: String,
+    pub name: String,
+    pub vram_gb: f32,
+    pub gtt_gb: f32,
+    pub unified_memory: bool,
+    pub recommended_vram_gb: f32,
+    pub rationale: String,
+}
+
+fn round1(v: f64) -> f32 {
+    ((v * 10.0).round() / 10.0) as f32
+}
+
+fn bytes_to_gb_f32(bytes: u64) -> f32 {
+    round1(bytes as f64 / (1024.0 * 1024.0 * 1024.0))
+}
+
+/// Parses Linux `/proc/meminfo` content and returns total system RAM in GiB (rounded to 0.1).
+pub fn parse_proc_meminfo_gb(content: &str) -> Option<f32> {
+    for line in content.lines() {
+        if let Some(rest) = line.strip_prefix("MemTotal:") {
+            let kb: u64 = rest.split_whitespace().next()?.parse().ok()?;
+            return Some(round1(kb as f64 / (1024.0 * 1024.0)));
+        }
+    }
+    None
+}
+
+fn read_system_ram_gb() -> f32 {
+    std::fs::read_to_string("/proc/meminfo")
+        .ok()
+        .and_then(|s| parse_proc_meminfo_gb(&s))
+        .unwrap_or(0.0)
+}
+
+/// Parses `nvidia-smi --query-gpu=name,memory.total --format=csv,noheader,nounits` output.
+/// Returns aggregated GPU label and total VRAM in GiB.
+pub fn parse_nvidia_smi_csv(output: &str) -> Option<(String, f32)> {
+    let mut names: Vec<String> = Vec::new();
+    let mut total_mib: f64 = 0.0;
+    for raw in output.lines() {
+        let line = raw.trim();
+        if line.is_empty() {
+            continue;
+        }
+        let mut parts = line.rsplitn(2, ',');
+        let mem_str = parts.next()?.trim();
+        let name = parts.next()?.trim();
+        let mib: f64 = mem_str.parse().ok()?;
+        if mib <= 0.0 {
+            continue;
+        }
+        total_mib += mib;
+        if !name.is_empty() {
+            names.push(name.to_string());
+        }
+    }
+    if names.is_empty() || total_mib <= 0.0 {
+        return None;
+    }
+    let label = if names.len() == 1 {
+        names[0].clone()
+    } else if names.iter().all(|n| n == &names[0]) {
+        format!("{}× {}", names.len(), names[0])
+    } else {
+        names.join(" + ")
+    };
+    Some((label, round1(total_mib / 1024.0)))
+}
+
+/// Computes a safe VRAM/unified-memory budget for an AMD discrete GPU or APU.
+pub fn compute_amd_budget(name: &str, vram_bytes: u64, gtt_bytes: u64, ram_gb: f32) -> GpuDetection {
+    let vram_gb = bytes_to_gb_f32(vram_bytes);
+    let gtt_gb = bytes_to_gb_f32(gtt_bytes);
+    let is_unified = (vram_gb < 4.0 && gtt_gb >= 8.0)
+        || (gtt_gb >= 16.0
+            && gtt_gb > vram_gb * 2.0
+            && ram_gb > 0.0
+            && (vram_gb + gtt_gb) >= ram_gb * 0.55);
+
+    if is_unified {
+        let pool = gtt_gb.max(vram_gb);
+        let safe_cap = if ram_gb > 0.0 {
+            (ram_gb * 0.85).floor().max(4.0)
+        } else {
+            pool.floor().max(4.0)
+        };
+        let recommended = pool.min(safe_cap).floor().max(4.0);
+        let rationale = if ram_gb > 0.0 {
+            format!(
+                "AMD unified-memory GPU detected ({:.0} GB dedicated + {:.0} GB GTT on {:.0} GB RAM); capped near 85% of system RAM so the OS keeps breathing room.",
+                vram_gb, gtt_gb, ram_gb
+            )
+        } else {
+            format!(
+                "AMD unified-memory GPU detected ({:.0} GB GTT pool); using {:.0} GB safe budget.",
+                gtt_gb, recommended
+            )
+        };
+        GpuDetection {
+            vendor: "amd".into(),
+            name: name.to_string(),
+            vram_gb,
+            gtt_gb,
+            unified_memory: true,
+            recommended_vram_gb: recommended,
+            rationale,
+        }
+    } else if vram_gb >= 4.0 {
+        let recommended = (vram_gb * 0.90).floor().max(4.0);
+        GpuDetection {
+            vendor: "amd".into(),
+            name: name.to_string(),
+            vram_gb,
+            gtt_gb,
+            unified_memory: false,
+            recommended_vram_gb: recommended,
+            rationale: format!(
+                "AMD discrete GPU detected ({:.0} GB VRAM); set to ~90% of VRAM to leave room for context and display.",
+                vram_gb
+            ),
+        }
+    } else {
+        let fallback = compute_cpu_fallback(ram_gb);
+        GpuDetection {
+            vendor: "amd".into(),
+            name: name.to_string(),
+            vram_gb,
+            gtt_gb,
+            unified_memory: true,
+            recommended_vram_gb: fallback.recommended_vram_gb,
+            rationale: format!(
+                "AMD integrated graphics detected ({:.1} GB dedicated); using ~65% of system RAM ({:.0} GB) for safe model sizing.",
+                vram_gb, ram_gb
+            ),
+        }
+    }
+}
+
+/// Computes a safe VRAM budget for NVIDIA discrete GPUs.
+pub fn compute_nvidia_budget(name: &str, vram_gb: f32) -> GpuDetection {
+    let recommended = (vram_gb * 0.90).floor().max(4.0);
+    GpuDetection {
+        vendor: "nvidia".into(),
+        name: name.to_string(),
+        vram_gb,
+        gtt_gb: 0.0,
+        unified_memory: false,
+        recommended_vram_gb: recommended,
+        rationale: format!(
+            "NVIDIA GPU detected ({}, {:.0} GB VRAM); set to ~90% of VRAM to leave room for context and desktop.",
+            name, vram_gb
+        ),
+    }
+}
+
+/// Computes a safe VRAM/unified-memory budget for Intel Arc discrete or integrated GPUs.
+pub fn compute_intel_budget(name: &str, vram_bytes: Option<u64>, ram_gb: f32) -> GpuDetection {
+    if let Some(bytes) = vram_bytes {
+        let vram_gb = bytes_to_gb_f32(bytes);
+        if vram_gb >= 4.0 {
+            let recommended = (vram_gb * 0.90).floor().max(4.0);
+            return GpuDetection {
+                vendor: "intel".into(),
+                name: name.to_string(),
+                vram_gb,
+                gtt_gb: 0.0,
+                unified_memory: false,
+                recommended_vram_gb: recommended,
+                rationale: format!(
+                    "Intel discrete GPU detected ({:.0} GB VRAM); set to ~90% of VRAM for safe model sizing.",
+                    vram_gb
+                ),
+            };
+        }
+    }
+    let recommended = if ram_gb > 0.0 {
+        (ram_gb * 0.65).floor().max(4.0)
+    } else {
+        16.0
+    };
+    let rationale = if ram_gb > 0.0 {
+        format!(
+            "Intel integrated GPU shares system RAM ({:.0} GB); set conservatively to ~65% of RAM.",
+            ram_gb
+        )
+    } else {
+        "Intel integrated GPU detected; defaulted to a conservative 16 GB budget.".into()
+    };
+    GpuDetection {
+        vendor: "intel".into(),
+        name: name.to_string(),
+        vram_gb: 0.0,
+        gtt_gb: 0.0,
+        unified_memory: true,
+        recommended_vram_gb: recommended,
+        rationale,
+    }
+}
+
+/// Generic CPU-only fallback when no dedicated GPU is detected.
+pub fn compute_cpu_fallback(ram_gb: f32) -> GpuDetection {
+    let recommended = if ram_gb > 0.0 {
+        (ram_gb * 0.65).floor().max(4.0)
+    } else {
+        16.0
+    };
+    let rationale = if ram_gb > 0.0 {
+        format!(
+            "No dedicated GPU detected; using ~65% of system RAM ({:.0} GB) for CPU-based model sizing.",
+            ram_gb
+        )
+    } else {
+        "No dedicated GPU detected; defaulted to a conservative 16 GB budget.".into()
+    };
+    GpuDetection {
+        vendor: "cpu".into(),
+        name: "CPU-only (no discrete GPU detected)".into(),
+        vram_gb: 0.0,
+        gtt_gb: 0.0,
+        unified_memory: true,
+        recommended_vram_gb: recommended,
+        rationale,
+    }
+}
+
+fn read_u64_sysfs(path: &Path) -> Option<u64> {
+    std::fs::read_to_string(path).ok()?.trim().parse::<u64>().ok()
+}
+
+fn read_pci_label(device_dir: &Path, fallback_prefix: &str) -> String {
+    if let Ok(name) = std::fs::read_to_string(device_dir.join("product_name")) {
+        let trimmed = name.trim();
+        if !trimmed.is_empty() {
+            return trimmed.to_string();
+        }
+    }
+    if let Ok(uevent) = std::fs::read_to_string(device_dir.join("uevent")) {
+        for line in uevent.lines() {
+            if let Some(pci_id) = line.strip_prefix("PCI_ID=") {
+                let id = pci_id.trim();
+                if !id.is_empty() {
+                    return format!("{fallback_prefix} (PCI {id})");
+                }
+            }
+        }
+    }
+    fallback_prefix.to_string()
+}
+
+fn probe_nvidia_smi() -> Option<GpuDetection> {
+    let out = std::process::Command::new("nvidia-smi")
+        .args(["--query-gpu=name,memory.total", "--format=csv,noheader,nounits"])
+        .output()
+        .ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let (name, vram_gb) = parse_nvidia_smi_csv(&stdout)?;
+    Some(compute_nvidia_budget(&name, vram_gb))
+}
+
+fn detect_gpu(ram_gb: f32) -> GpuDetection {
+    let mut saw_nvidia = false;
+    let mut amd_best: Option<GpuDetection> = None;
+    let mut intel_best: Option<GpuDetection> = None;
+
+    if let Ok(entries) = std::fs::read_dir("/sys/class/drm") {
+        for entry in entries.flatten() {
+            let fname = entry.file_name();
+            let name = fname.to_string_lossy();
+            if !name.starts_with("card") || name.contains('-') {
+                continue;
+            }
+            let dev = entry.path().join("device");
+            let vendor = match std::fs::read_to_string(dev.join("vendor")) {
+                Ok(v) => v.trim().to_ascii_lowercase(),
+                Err(_) => continue,
+            };
+            match vendor.as_str() {
+                "0x10de" => {
+                    saw_nvidia = true;
+                }
+                "0x1002" => {
+                    let vram = read_u64_sysfs(&dev.join("mem_info_vram_total")).unwrap_or(0);
+                    let gtt = read_u64_sysfs(&dev.join("mem_info_gtt_total")).unwrap_or(0);
+                    let label = read_pci_label(&dev, "AMD Radeon GPU");
+                    let cand = compute_amd_budget(&label, vram, gtt, ram_gb);
+                    let replace = amd_best
+                        .as_ref()
+                        .map(|cur| cand.recommended_vram_gb > cur.recommended_vram_gb)
+                        .unwrap_or(true);
+                    if replace {
+                        amd_best = Some(cand);
+                    }
+                }
+                "0x8086" => {
+                    let vram = read_u64_sysfs(&dev.join("lmem_total_bytes"))
+                        .or_else(|| read_u64_sysfs(&dev.join("mem_info_vram_total")));
+                    let label = read_pci_label(&dev, "Intel Graphics");
+                    let cand = compute_intel_budget(&label, vram, ram_gb);
+                    let replace = intel_best
+                        .as_ref()
+                        .map(|cur| cand.recommended_vram_gb > cur.recommended_vram_gb)
+                        .unwrap_or(true);
+                    if replace {
+                        intel_best = Some(cand);
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+
+    if saw_nvidia && let Some(nv) = probe_nvidia_smi() {
+        return nv;
+    }
+    if let Some(amd) = amd_best {
+        if !amd.unified_memory || amd.gtt_gb >= 8.0 {
+            return amd;
+        }
+        if let Some(intel) = intel_best && !intel.unified_memory {
+            return intel;
+        }
+        return amd;
+    }
+    if let Some(intel) = intel_best {
+        return intel;
+    }
+    if let Some(nv) = probe_nvidia_smi() {
+        return nv;
+    }
+    compute_cpu_fallback(ram_gb)
+}
+
+fn statvfs_gb(path: &Path) -> Option<(u64, u64)> {
+    let c = std::ffi::CString::new(path.as_os_str().as_encoded_bytes()).ok()?;
+    let mut st: libc::statvfs = unsafe { std::mem::zeroed() };
+    if unsafe { libc::statvfs(c.as_ptr(), &mut st) } != 0 {
+        return None;
+    }
+    let frsize = st.f_frsize as u64;
+    let total_bytes = (st.f_blocks as u64).saturating_mul(frsize);
+    let free_bytes = (st.f_bavail as u64).saturating_mul(frsize);
+    const GIB: u64 = 1024 * 1024 * 1024;
+    Some((total_bytes / GIB, free_bytes / GIB))
+}
+
+fn detect_drives() -> Vec<DetectedDrive> {
+    use std::collections::HashSet;
+    use std::os::unix::fs::MetadataExt;
+
+    let mut candidates: Vec<PathBuf> = vec![PathBuf::from("/")];
+    let home = home_dir();
+    if home.exists() && home != Path::new("/") {
+        candidates.push(home);
+    }
+    for base in ["/mnt", "/media"] {
+        let bp = Path::new(base);
+        if let Ok(entries) = std::fs::read_dir(bp) {
+            let mut dirs: Vec<PathBuf> = entries
+                .flatten()
+                .map(|e| e.path())
+                .filter(|p| p.is_dir())
+                .collect();
+            dirs.sort();
+            candidates.extend(dirs);
+        }
+    }
+    if let Ok(user) = std::env::var("USER") {
+        let user_media = Path::new("/media").join(user);
+        if let Ok(entries) = std::fs::read_dir(&user_media) {
+            let mut dirs: Vec<PathBuf> = entries
+                .flatten()
+                .map(|e| e.path())
+                .filter(|p| p.is_dir())
+                .collect();
+            dirs.sort();
+            candidates.extend(dirs);
+        }
+    }
+
+    let mut seen_devs: HashSet<u64> = HashSet::new();
+    let mut drives: Vec<DetectedDrive> = Vec::new();
+    for path in candidates {
+        let meta = match std::fs::metadata(&path) {
+            Ok(m) => m,
+            Err(_) => continue,
+        };
+        let dev = meta.dev();
+        if !seen_devs.insert(dev) {
+            continue;
+        }
+        let Some((total_gb, free_gb)) = statvfs_gb(&path) else {
+            continue;
+        };
+        if total_gb < 1 {
+            continue;
+        }
+        let is_root = path == Path::new("/");
+        if !is_root && path == home_dir() && drives.iter().any(|d| d.is_root && d.total_gb == total_gb && d.free_gb == free_gb) {
+            continue;
+        }
+        drives.push(DetectedDrive {
+            path: path.display().to_string(),
+            total_gb,
+            free_gb,
+            is_root,
+            role_hint: "single_drive".into(),
+        });
+    }
+
+    if drives.len() >= 2 {
+        // Assign largest non-root drive (or overall largest) as archive, others as staging.
+        let archive_idx = drives
+            .iter()
+            .enumerate()
+            .filter(|(_, d)| !d.is_root)
+            .max_by_key(|(_, d)| d.total_gb)
+            .map(|(i, _)| i)
+            .or_else(|| {
+                drives
+                    .iter()
+                    .enumerate()
+                    .max_by_key(|(_, d)| d.total_gb)
+                    .map(|(i, _)| i)
+            });
+        for (i, d) in drives.iter_mut().enumerate() {
+            d.role_hint = if Some(i) == archive_idx {
+                "archive".into()
+            } else {
+                "staging".into()
+            };
+        }
+    }
+
+    drives
 }
 
 /// Default separate Datasets folder: "Datasets" beside the Models library.
@@ -567,17 +1029,39 @@ impl OmogConfig {
 
     pub fn detect_environment(&self) -> DetectedEnvironment {
         let vault_exists = self.staging_dir.exists();
-        let expansion_models_exists =
-            self.weights_library_dir.exists();
-        let expansion_tools_exists =
-            self.effective_tools_dir().exists();
+        let expansion_models_exists = self.weights_library_dir.exists();
+        let expansion_tools_exists = self.effective_tools_dir().exists();
         let omarchy_theme_present = self.omarchy_theme_dir.join("theme/colors.toml").exists();
-        let detected_layout = if vault_exists && expansion_models_exists {
-            "two_tier"
+
+        let cpu_arch = std::env::consts::ARCH.to_string();
+        let cpu_cores = std::thread::available_parallelism()
+            .map(|n| n.get())
+            .unwrap_or(1);
+        let ram_gb = read_system_ram_gb();
+        let gpu = detect_gpu(ram_gb);
+        let drives = detect_drives();
+
+        let non_root_drives = drives.iter().filter(|d| !d.is_root).count();
+        let large_secondary = drives.iter().any(|d| !d.is_root && d.total_gb >= 100);
+        let two_tier = (vault_exists && expansion_models_exists && self.staging_dir != self.weights_library_dir)
+            || non_root_drives >= 2
+            || (drives.len() >= 2 && large_secondary);
+
+        let detected_layout = if two_tier { "two_tier" } else { "single_drive" }.to_string();
+        let layout_rationale = if two_tier {
+            let max_free = drives.iter().map(|d| d.free_gb).max().unwrap_or(0);
+            format!(
+                "Detected {} storage volumes (up to {} GB free); Two-Tier keeps fast downloads separate from your long-term library.",
+                drives.len().max(2),
+                max_free
+            )
         } else {
-            "single_drive"
-        }
-        .to_string();
+            let free = drives.first().map(|d| d.free_gb).unwrap_or(0);
+            format!(
+                "Single primary drive detected ({} GB free); Single Drive keeps staging and library together under one folder.",
+                free
+            )
+        };
 
         DetectedEnvironment {
             detected_layout,
@@ -585,7 +1069,18 @@ impl OmogConfig {
             expansion_models_exists,
             expansion_tools_exists,
             omarchy_theme_present,
-            recommended_vram_gb: self.rig_vram_gb,
+            recommended_vram_gb: gpu.recommended_vram_gb,
+            cpu_arch,
+            cpu_cores,
+            ram_gb,
+            gpu_vendor: gpu.vendor,
+            gpu_name: gpu.name,
+            gpu_vram_gb: gpu.vram_gb,
+            gpu_gtt_gb: gpu.gtt_gb,
+            unified_memory: gpu.unified_memory,
+            vram_rationale: gpu.rationale,
+            layout_rationale,
+            drives,
         }
     }
 
@@ -1040,5 +1535,99 @@ mod datasets_dir_tests {
         assert_eq!(loaded.datasets_library_dir, ds);
         cfg.separate_datasets_dir = false;
         assert_eq!(cfg.effective_datasets_dir(), dir.path().join("Models"));
+    }
+}
+
+#[cfg(test)]
+mod hardware_detection_tests {
+    use super::*;
+
+    #[test]
+    fn default_config_never_hardcodes_110_vram() {
+        let cfg = OmogConfig::default();
+        assert_ne!(cfg.rig_vram_gb, 110.0);
+        assert_eq!(cfg.rig_vram_gb, 16.0);
+    }
+
+    #[test]
+    fn parse_proc_meminfo_extracts_gib() {
+        let sample = "MemTotal:       130477800 kB
+MemFree:        94271464 kB
+";
+        let gb = parse_proc_meminfo_gb(sample).unwrap();
+        assert!((gb - 124.4).abs() < 0.2, "got {gb}");
+        assert!(parse_proc_meminfo_gb("NoMemTotalHere: 123
+").is_none());
+    }
+
+    #[test]
+    fn amd_discrete_vs_unified_apu_detection() {
+        // Strix Halo / AMD APU with 1 GiB carveout + 110 GiB GTT on 124.4 GiB RAM
+        let apu = compute_amd_budget(
+            "AMD Radeon (PCI 1002:1586)",
+            1024 * 1024 * 1024,
+            110 * 1024 * 1024 * 1024,
+            124.4,
+        );
+        assert_eq!(apu.vendor, "amd");
+        assert!(apu.unified_memory);
+        assert_eq!(apu.recommended_vram_gb, 105.0);
+        assert_ne!(apu.recommended_vram_gb, 110.0);
+
+        // AMD discrete 24 GiB GPU (e.g. RX 7900 XTX)
+        let dgpu = compute_amd_budget(
+            "AMD Radeon RX 7900 XTX",
+            24 * 1024 * 1024 * 1024,
+            16 * 1024 * 1024 * 1024,
+            64.0,
+        );
+        assert_eq!(dgpu.vendor, "amd");
+        assert!(!dgpu.unified_memory);
+        assert_eq!(dgpu.recommended_vram_gb, 21.0);
+    }
+
+    #[test]
+    fn nvidia_smi_csv_single_and_multi_gpu() {
+        let single = "NVIDIA GeForce RTX 4090, 24564
+";
+        let (name, gb) = parse_nvidia_smi_csv(single).unwrap();
+        assert_eq!(name, "NVIDIA GeForce RTX 4090");
+        assert!((gb - 24.0).abs() < 0.2, "got {gb}");
+        let det = compute_nvidia_budget(&name, gb);
+        assert_eq!(det.vendor, "nvidia");
+        assert!(!det.unified_memory);
+        assert_eq!(det.recommended_vram_gb, 21.0);
+
+        let dual = "NVIDIA GeForce RTX 3090, 24576
+NVIDIA GeForce RTX 3090, 24576
+";
+        let (dname, dgb) = parse_nvidia_smi_csv(dual).unwrap();
+        assert_eq!(dname, "2× NVIDIA GeForce RTX 3090");
+        assert!((dgb - 48.0).abs() < 0.2, "got {dgb}");
+    }
+
+    #[test]
+    fn intel_arc_discrete_and_igpu_fallback() {
+        let arc = compute_intel_budget("Intel Arc A770", Some(16 * 1024 * 1024 * 1024), 32.0);
+        assert_eq!(arc.vendor, "intel");
+        assert!(!arc.unified_memory);
+        assert_eq!(arc.recommended_vram_gb, 14.0);
+
+        let igpu = compute_intel_budget("Intel UHD Graphics", None, 32.0);
+        assert_eq!(igpu.vendor, "intel");
+        assert!(igpu.unified_memory);
+        assert_eq!(igpu.recommended_vram_gb, 20.0);
+    }
+
+    #[test]
+    fn cpu_only_fallback_scales_with_ram_and_never_uses_110() {
+        let cpu32 = compute_cpu_fallback(32.0);
+        assert_eq!(cpu32.vendor, "cpu");
+        assert!(cpu32.unified_memory);
+        assert_eq!(cpu32.recommended_vram_gb, 20.0);
+
+        let cpu_unknown = compute_cpu_fallback(0.0);
+        assert_eq!(cpu_unknown.recommended_vram_gb, 16.0);
+        assert_ne!(cpu_unknown.recommended_vram_gb, 110.0);
     }
 }
