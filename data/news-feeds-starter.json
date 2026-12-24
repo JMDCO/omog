@@ -30,7 +30,7 @@
       "default_enabled": false,
       "zero_network_when_disabled": true,
       "note": "While unchecked, the client must not fetch any policy_access feed (DESIGN-SPEC §7.5 tooltip; Settings → News & Feeds).",
-      "feed_count": 9
+      "feed_count": 8
     }
   },
   "feeds": [
@@ -769,58 +769,6 @@
         "xml_root": "rss",
         "item_count": 21,
         "content_type": "application/rss+xml; charset=UTF-8"
-      },
-      "keyword_filters": [
-        "AI",
-        "artificial intelligence",
-        "open weights",
-        "open-weight",
-        "open source",
-        "open-source",
-        "model",
-        "export control",
-        "export controls",
-        "Bureau of Industry and Security",
-        "BIS",
-        "Entity List",
-        "chip",
-        "GPU",
-        "semiconductor",
-        "regulation",
-        "AI Act",
-        "executive order",
-        "takedown",
-        "DMCA",
-        "copyright",
-        "censorship",
-        "dataset",
-        "training data"
-      ],
-      "keyword_filter_mode": "include (recommended, user-adjustable)"
-    },
-    {
-      "id": "chinatalk",
-      "name": "ChinaTalk",
-      "category": "policy_access",
-      "default_enabled": false,
-      "url": "https://www.chinatalk.media/feed",
-      "format": "rss",
-      "poll_interval_minutes": 360,
-      "supports_etag": true,
-      "conditional_get": {
-        "validator": "etag",
-        "etag_header_present": true,
-        "last_modified_header_present": false,
-        "conditional_status": 304,
-        "supports_if_modified_since": false
-      },
-      "notes": "US-China tech competition, export controls, AI policy.",
-      "verified": {
-        "checked_at": "Mon Dec 21, 2026 10:19 PM CT",
-        "http_status": 200,
-        "xml_root": "rss",
-        "item_count": 20,
-        "content_type": "application/xml; charset=utf-8"
       },
       "keyword_filters": [
         "AI",

@@ -387,6 +387,64 @@ fn purge_replaced_starter_news(conn: &Connection) -> Result<()> {
             conn.execute("DELETE FROM news_feed_cache WHERE feed_id = ?1", params![r.feed_id])?;
         }
     }
+    purge_retired_starter_news(conn)?;
+    Ok(())
+}
+
+/// A built-in starter feed that was removed entirely (not replaced).
+struct RetiredStarterFeed {
+    feed_id: &'static str,
+    urls: &'static [&'static str],
+    names: &'static [&'static str],
+    /// Host of the retired feed; any cached feed URL or story URL on this host is purged.
+    host: Option<&'static str>,
+}
+
+const RETIRED_STARTER_FEEDS: &[RetiredStarterFeed] = &[RetiredStarterFeed {
+    // Mick, Dec 24, 2026: ChinaTalk dropped from the Policy starter feeds.
+    feed_id: "chinatalk",
+    urls: &[
+        "https://www.chinatalk.media/feed",
+        "https://www.chinatalk.media/feed/",
+        "https://chinatalk.media/feed",
+        "https://chinatalk.media/feed/",
+    ],
+    names: &["ChinaTalk"],
+    host: Some("chinatalk.media"),
+}];
+
+/// Startup sync for retired starter feeds. Runs on every \`Database::open\` and is idempotent.
+///
+/// Drops the retired feed's `news_feed_cache` rows (its stored feed entry: validators + status) and
+/// every `news_items` row attributed to it. A cache row is dropped when its `feed_id` is the retired
+/// starter id, or when its `last_url` points at the retired feed's host. A story is dropped when its
+/// `source` is the retired display name or feed id (case-insensitive), or when its `url` is on the
+/// retired feed's host. User custom feeds live in `config.toml` under `custom-*` ids and are only
+/// touched if they point at the retired host itself.
+fn purge_retired_starter_news(conn: &Connection) -> Result<()> {
+    for r in RETIRED_STARTER_FEEDS {
+        conn.execute("DELETE FROM news_feed_cache WHERE feed_id = ?1", params![r.feed_id])?;
+        for url in r.urls {
+            conn.execute(
+                "DELETE FROM news_feed_cache WHERE lower(COALESCE(last_url, '')) = lower(?1)",
+                params![url],
+            )?;
+        }
+        if let Some(host) = r.host {
+            let like = format!("%{host}%");
+            conn.execute(
+                "DELETE FROM news_feed_cache WHERE lower(COALESCE(last_url, '')) LIKE ?1",
+                params![like],
+            )?;
+            conn.execute("DELETE FROM news_items WHERE lower(url) LIKE ?1", params![like])?;
+        }
+        for name in r.names.iter().chain(std::iter::once(&r.feed_id)) {
+            conn.execute(
+                "DELETE FROM news_items WHERE lower(trim(source)) = lower(?1)",
+                params![name],
+            )?;
+        }
+    }
     Ok(())
 }
 
@@ -3001,5 +3059,123 @@ mod replaced_starter_feed_tests {
         assert_eq!(count_source(&db, "Ars Technica AI"), 0);
         assert_eq!(count_source(&db, "ars-tech-policy"), 0);
         assert!(db.get_news_feed_cache("ars-tech-policy").unwrap().is_none());
+    }
+}
+
+#[cfg(test)]
+mod retired_starter_feed_tests {
+    use super::*;
+
+    fn item(id: &str, source: &str, url: &str) -> NewsItem {
+        NewsItem {
+            id: id.into(),
+            kind: "policy".into(),
+            source: source.into(),
+            title: format!("Story {id}"),
+            url: url.into(),
+            summary: String::new(),
+            published_ts: "2026-12-20T00:00:00+00:00".into(),
+            is_breaking: false,
+            read_at: None,
+            fetched_ts: "2026-12-24T00:00:00+00:00".into(),
+        }
+    }
+
+    fn count_source(db: &Database, source: &str) -> i64 {
+        let conn = db.conn.lock().unwrap();
+        conn.query_row("SELECT COUNT(*) FROM news_items WHERE source = ?1", params![source], |r| r.get(0))
+            .unwrap()
+    }
+
+    #[test]
+    fn chinatalk_is_dropped_from_policy_starter_feeds() {
+        let feeds = crate::news::starter_feeds();
+        assert_eq!(feeds.len(), 33);
+        assert_eq!(feeds.iter().filter(|f| f.kind == crate::news::NewsKind::Policy).count(), 8);
+        assert!(feeds.iter().all(|f| f.id != "chinatalk" && !f.url.contains("chinatalk")));
+    }
+
+    #[test]
+    fn startup_sync_purges_retired_chinatalk_feed_and_items_but_keeps_custom_feeds() {
+        let dir = std::env::temp_dir().join(format!("omog-chinatalk-retire-{}", Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("omog.db");
+        {
+            let db = Database::open(&path).unwrap();
+            db.upsert_news_item(&item("c1", "ChinaTalk", "https://www.chinatalk.media/p/one")).unwrap();
+            db.upsert_news_item(&item("c2", "ChinaTalk", "https://www.chinatalk.media/p/two")).unwrap();
+            db.upsert_news_item(&item("c3", "chinatalk", "https://www.chinatalk.media/p/three")).unwrap();
+            // User custom feeds (custom-* ids) must survive, including one with its own name.
+            db.upsert_news_item(&item("u1", "My Lab Blog", "https://lab.example/1")).unwrap();
+            db.upsert_news_item(&item("e1", "EFF Deeplinks", "https://eff.org/1")).unwrap();
+            db.set_news_feed_cache_for_url("chinatalk", "https://www.chinatalk.media/feed", Some("ct-etag"), None)
+                .unwrap();
+            db.set_news_feed_cache_for_url("custom-my-lab-blog", "https://lab.example/feed", Some("u-etag"), None)
+                .unwrap();
+        }
+        // Daemon restart: startup sync runs in Database::open.
+        let db = Database::open(&path).unwrap();
+        assert_eq!(count_source(&db, "ChinaTalk"), 0, "retired ChinaTalk stories must be purged");
+        assert_eq!(count_source(&db, "chinatalk"), 0);
+        assert!(db.get_news_feed_cache("chinatalk").unwrap().is_none(), "retired ChinaTalk feed row must be purged");
+        assert_eq!(count_source(&db, "My Lab Blog"), 1, "custom feed stories untouched");
+        assert!(db.get_news_feed_cache("custom-my-lab-blog").unwrap().is_some(), "custom feed row untouched");
+        assert_eq!(count_source(&db, "EFF Deeplinks"), 1);
+        // Idempotent on the next restart.
+        drop(db);
+        let db = Database::open(&path).unwrap();
+        assert_eq!(count_source(&db, "My Lab Blog"), 1);
+        assert!(db.get_news_feed_cache("custom-my-lab-blog").unwrap().is_some());
+        drop(db);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+    #[test]
+    fn startup_sync_purges_retired_chinatalk_items_and_cache() {
+        let dir = std::env::temp_dir().join(format!("omog-chinatalk-retire-{}-{}", std::process::id(), Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("omog.db");
+        {
+            let db = Database::open(&path).unwrap();
+            // Old live state: ChinaTalk stories under its name, its id, and a host-only match.
+            db.upsert_news_item(&item("c1", "ChinaTalk", "https://www.chinatalk.media/p/one")).unwrap();
+            db.upsert_news_item(&item("c2", "chinatalk", "https://example.org/mirror")).unwrap();
+            db.upsert_news_item(&item("c3", "China Talk Weekly", "https://chinatalk.media/p/three")).unwrap();
+            // Other feeds that must survive.
+            db.upsert_news_item(&item("e1", "EFF Deeplinks", "https://eff.org/1")).unwrap();
+            db.upsert_news_item(&item("n1", "Ars Technica AI", "https://arstechnica.com/ai/2026/12/new/")).unwrap();
+            db.set_news_feed_cache_for_url("chinatalk", "https://www.chinatalk.media/feed", Some("ct-etag"), None)
+                .unwrap();
+            db.set_news_feed_cache_for_url("custom-china-mirror", "https://chinatalk.media/feed/", Some("m"), None)
+                .unwrap();
+            db.set_news_feed_cache_for_url("eff-deeplinks", "https://www.eff.org/rss/updates.xml", Some("eff"), None)
+                .unwrap();
+            db.set_news_feed_cache_for_url("ars-tech-policy", "https://arstechnica.com/ai/feed/", Some("ars"), None)
+                .unwrap();
+            // Old Ars Technica Tech Policy rows seeded alongside, so both cleanups run together.
+            db.upsert_news_item(&item("a1", "Ars Technica Tech Policy", "https://arstechnica.com/tech-policy/2026/12/x/")).unwrap();
+        }
+        let feeds = crate::news::starter_feeds();
+        assert!(feeds.iter().all(|f| f.id != "chinatalk" && !f.url.contains("chinatalk")), "ChinaTalk dropped from starters");
+        assert_eq!(feeds.len(), 33);
+
+        // Daemon restart on the new build: startup sync runs in Database::open.
+        let db = Database::open(&path).unwrap();
+        assert_eq!(count_source(&db, "ChinaTalk"), 0);
+        assert_eq!(count_source(&db, "chinatalk"), 0);
+        assert_eq!(count_source(&db, "China Talk Weekly"), 0);
+        assert_eq!(count_source(&db, "Ars Technica Tech Policy"), 0);
+        assert_eq!(count_source(&db, "EFF Deeplinks"), 1, "other feeds untouched");
+        assert_eq!(count_source(&db, "Ars Technica AI"), 1, "other feeds untouched");
+        assert!(db.get_news_feed_cache("chinatalk").unwrap().is_none(), "ChinaTalk cache/status dropped");
+        assert!(db.get_news_feed_cache("custom-china-mirror").unwrap().is_none(), "chinatalk.media cache dropped by URL");
+        assert!(db.get_news_feed_cache("eff-deeplinks").unwrap().is_some(), "other cache untouched");
+        assert!(db.get_news_feed_cache("ars-tech-policy").unwrap().is_some(), "other cache untouched");
+        drop(db);
+        // Idempotent on the next restart.
+        let db = Database::open(&path).unwrap();
+        assert_eq!(count_source(&db, "EFF Deeplinks"), 1);
+        assert_eq!(count_source(&db, "Ars Technica AI"), 1);
+        drop(db);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

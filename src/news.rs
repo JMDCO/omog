@@ -57,7 +57,7 @@ pub enum FeedFormat {
     Auto,
 }
 
-/// Mimir's live-verified Dec 25 beta starter feed pack (33 feeds + the OIF AI Legislation Tracker flagship Policy source:
+/// Mimir's live-verified Dec 25 beta starter feed pack (32 feeds + the OIF AI Legislation Tracker flagship Policy source:
 /// models 12, tools 8, datasets 5, policy_access 8). Embedded verbatim.
 pub const STARTER_NEWS_FEEDS_JSON: &str = include_str!("../data/news-feeds-starter.json");
 
