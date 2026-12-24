@@ -415,7 +415,36 @@
     const data = await api("/v1/news?" + params.toString());
     state.news = data.items || [];
     renderNews();
+    updateNewsMarkAllState();
     return data;
+  }
+
+  /* News: "Mark all read" is disabled when no unread story is currently listed. */
+  function updateNewsMarkAllState() {
+    const btn = $("#news-mark-all-btn");
+    if (!btn) return;
+    const unread = (state.news || []).some((n) => !n.read_at);
+    btn.disabled = !unread;
+    btn.setAttribute("aria-disabled", String(!unread));
+    btn.title = unread ? "Mark every unread story as read" : "No unread stories";
+  }
+
+  async function markAllNewsRead() {
+    const btn = $("#news-mark-all-btn");
+    if (btn && btn.disabled) return;
+    try {
+      const res = await api("/v1/news/read-all", { method: "POST" });
+      const stamp = (res && res.read_at) || new Date().toISOString();
+      const policyEnabled = !!(state.settings && state.settings.news_policy_enabled);
+      (state.news || []).forEach((n) => { if (!n.read_at && (policyEnabled || n.kind !== "policy")) n.read_at = stamp; });
+      renderNews();
+      updateNewsMarkAllState();
+      const n = (res && res.marked) || 0;
+      toast(n ? "Marked " + n + " " + (n === 1 ? "story" : "stories") + " as read" : "No unread stories");
+      loadNewsTicker().catch(() => {});
+    } catch (err) {
+      toast("Could not mark all read: " + err.message);
+    }
   }
 
   async function loadNewsTicker() {
@@ -557,19 +586,35 @@
   /* Keep the Search Hub dropdown one constant width: size it to the longest hub
      label seen across every category, and never shrink it, so switching
      All / Models / Tools / Datasets never shifts the neighbouring Sort dropdown. */
+  /* Measure the width a closed <select> needs to show its longest label without
+     clipping. The labels are rendered in a hidden clone of the real <select>
+     (width:auto), so the browser's own layout accounts for padding, borders,
+     the chevron and font metrics on every platform. Extra buffer covers font
+     metric differences (macOS vs Linux) and late-loading web fonts. */
+  const SELECT_FIT_BUFFER_PX = 14;
+  function measureSelectFitWidth(sel, labels) {
+    const clone = sel.cloneNode(false);
+    clone.removeAttribute("id");
+    clone.removeAttribute("style");
+    clone.setAttribute("aria-hidden", "true");
+    clone.tabIndex = -1;
+    clone.style.cssText = "position:absolute;visibility:hidden;left:-9999px;top:0;width:auto;min-width:0;max-width:none;pointer-events:none";
+    Array.from(new Set(labels)).forEach((t) => { const o = document.createElement("option"); o.textContent = t; clone.appendChild(o); });
+    (sel.parentNode || document.body).appendChild(clone);
+    let w = 0;
+    Array.from(clone.options).forEach((o, i) => { clone.selectedIndex = i; w = Math.max(w, clone.getBoundingClientRect().width); });
+    clone.remove();
+    return Math.ceil(w) + SELECT_FIT_BUFFER_PX;
+  }
+  function refitSelectWidthsOnFontsLoaded(fn) {
+    if (document.fonts && document.fonts.ready) document.fonts.ready.then(() => { try { fn(); } catch (_) {} }).catch(() => {});
+    if (document.fonts && document.fonts.addEventListener) document.fonts.addEventListener("loadingdone", () => { try { fn(); } catch (_) {} });
+  }
+
   const hubLabelsSeen = new Set(["Hub: All"]);
   let hubWidthPx = 0;
   function stabilizeHubWidth(sel) {
-    const cs = getComputedStyle(sel);
-    const probe = document.createElement("span");
-    probe.style.cssText = "position:absolute;visibility:hidden;white-space:pre;left:-9999px;top:0";
-    probe.style.font = cs.font;
-    document.body.appendChild(probe);
-    let textW = 0;
-    hubLabelsSeen.forEach((label) => { probe.textContent = label; textW = Math.max(textW, probe.getBoundingClientRect().width); });
-    probe.remove();
-    const extra = ["paddingLeft", "paddingRight", "borderLeftWidth", "borderRightWidth"].reduce((n, k) => n + (parseFloat(cs[k]) || 0), 0);
-    const want = Math.ceil(textW + extra);
+    const want = measureSelectFitWidth(sel, Array.from(hubLabelsSeen));
     if (want > hubWidthPx) hubWidthPx = want;
     sel.style.width = hubWidthPx + "px";
     sel.style.maxWidth = "100%";
@@ -729,22 +774,71 @@
     for (const [q, label, values] of specs) {
       const sel = $(q);
       if (!sel) continue;
-      const cs = getComputedStyle(sel);
-      const probe = document.createElement("span");
-      probe.style.cssText = "position:absolute;visibility:hidden;white-space:pre;left:-9999px;top:0";
-      probe.style.font = cs.font;
-      document.body.appendChild(probe);
-      let textW = 0;
       const labels = [label + ": All"].concat(Array.from(new Set(values.filter(Boolean))).map((v) => label + ": " + v));
-      labels.forEach((t) => { probe.textContent = t; textW = Math.max(textW, probe.getBoundingClientRect().width); });
-      probe.remove();
-      const extra = ["paddingLeft", "paddingRight", "borderLeftWidth", "borderRightWidth"].reduce((n, k) => n + (parseFloat(cs[k]) || 0), 0);
-      const want = Math.ceil(textW + extra);
+      const want = measureSelectFitWidth(sel, labels);
       if (want > (libSelectWidths[q] || 0)) libSelectWidths[q] = want;
       sel.style.width = libSelectWidths[q] + "px";
       sel.style.maxWidth = "100%";
     }
   }
+
+  /* Static filter dropdowns (Search sort, Traffic filters/sort, Library sort) use
+     native sizing, which leaves only ~0-1px spare beside the longest label, so
+     platform font differences (macOS vs Linux) can clip it. Size each to the
+     browser-measured width of its longest option plus the same buffer, never
+     below its native width, and never above 100% of its container. */
+  const STATIC_FIT_SELECTS = ["#filter-sort", "#traffic-filter-status", "#traffic-filter-source", "#traffic-filter-size", "#traffic-filter-stage", "#traffic-sort", "#library-sort"];
+  function fitStaticFilterSelects() {
+    STATIC_FIT_SELECTS.forEach((q) => {
+      const sel = $(q);
+      if (!sel || !sel.options.length || !sel.getClientRects().length) return;
+      const labels = Array.from(sel.options).map((o) => o.textContent);
+      sel.style.width = "";
+      const native = Math.ceil(sel.getBoundingClientRect().width);
+      const want = Math.max(native, measureSelectFitWidth(sel, labels));
+      sel.style.width = want + "px";
+      sel.style.maxWidth = "100%";
+    });
+  }
+
+  /* Re-fit the stabilized dropdowns once web fonts finish loading. */
+  refitSelectWidthsOnFontsLoaded(() => {
+    const hub = $("#filter-hub");
+    if (hub && hubWidthPx) { hubWidthPx = 0; stabilizeHubWidth(hub); }
+    if (Object.keys(libSelectWidths).length) {
+      Object.keys(libSelectWidths).forEach((k) => { libSelectWidths[k] = 0; });
+      stabilizeLibrarySelectWidths();
+    }
+    fitStaticFilterSelects();
+  });
+  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", () => fitStaticFilterSelects());
+  else fitStaticFilterSelects();
+  window.addEventListener("load", () => fitStaticFilterSelects());
+  /* Selects on hidden tabs/sections can't be measured, and theme swaps (e.g.
+     High-Contrast larger type) change font metrics: re-fit whenever either changes. */
+  const refitAllSelectWidths = () => {
+    fitStaticFilterSelects();
+    const hub = $("#filter-hub");
+    if (hub && hubWidthPx && hub.getClientRects().length) { hubWidthPx = 0; stabilizeHubWidth(hub); }
+    if (Object.keys(libSelectWidths).length) {
+      const lib = $("#library-filter-org");
+      if (lib && lib.getClientRects().length) {
+        Object.keys(libSelectWidths).forEach((k) => { libSelectWidths[k] = 0; });
+        stabilizeLibrarySelectWidths();
+      }
+    }
+  };
+  let refitQueued = false;
+  const queueSelectRefit = () => {
+    if (refitQueued) return;
+    refitQueued = true;
+    requestAnimationFrame(() => { refitQueued = false; try { refitAllSelectWidths(); } catch (_) {} });
+  };
+  new MutationObserver(queueSelectRefit).observe(document.body, { attributes: true, subtree: true, attributeFilter: ["hidden", "data-tab", "class"] });
+  new MutationObserver(queueSelectRefit).observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme", "data-mode", "style"] });
+  const themeLink = $("#omog-theme-css");
+  if (themeLink) themeLink.addEventListener("load", queueSelectRefit);
+  window.addEventListener("resize", queueSelectRefit);
 
   function fillSelect(sel, label, values, current) {
     if (!sel) return;
@@ -1006,6 +1100,7 @@
   function renderNews() {
     const grid = $("#news-grid");
     if (!grid) return;
+    updateNewsMarkAllState();
     if (!state.news.length) {
       grid.innerHTML = '<div class="empty-state" style="grid-column:1/-1">No news articles yet. Press <strong>Refresh feeds</strong> or <kbd>r</kbd> to poll configured RSS/Atom feeds.</div>';
       return;
@@ -3618,10 +3713,20 @@
     $("#news-search-btn").addEventListener("click", () => loadNews().catch(() => {}));
     $$('#screen-news .check input[data-cat]').forEach((i) => i.addEventListener("change", () => loadNews().catch(() => {})));
     $("#news-refresh-btn").addEventListener("click", () => refreshActiveTab());
+    $("#news-mark-all-btn").addEventListener("click", () => markAllNewsRead());
     $("#btn-enable-policy-inline").addEventListener("click", async () => {
       try {
-        await api("/v1/settings", { method: "POST", body: JSON.stringify({ news_policy_enabled: true }) });
-        await Promise.all([loadSettings(), loadNewsFeeds(), loadNews()]);
+        const res = await api("/v1/settings", { method: "POST", body: JSON.stringify({ news_policy_enabled: true }) });
+        // Settings must be current BEFORE News reloads: loadNews reads
+        // state.settings.news_policy_enabled to decide whether to show the opt-in
+        // bar and include Policy stories, so loading them in parallel raced.
+        if (res && typeof res === "object" && "news_policy_enabled" in res) state.settings = res;
+        await loadSettings();
+        const polBox = $('#screen-news input[data-cat="policy"]');
+        if (polBox) polBox.checked = true;
+        const hint = $("#news-policy-hint");
+        if (hint && state.settings && state.settings.news_policy_enabled) hint.hidden = true;
+        await Promise.all([loadNewsFeeds(), loadNews(), loadNewsTicker()]);
         toast("Policy & Access news opt-in enabled");
       } catch (err) {
         toast("Failed to enable Policy feeds: " + err.message);

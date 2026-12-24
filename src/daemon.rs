@@ -176,6 +176,7 @@ pub fn build_router(state: AppState) -> Router {
         .route("/v1/news/refresh", post(news_refresh_handler))
         .route("/v1/news/feeds", get(news_feeds_handler))
         .route("/v1/news/{id}/read", post(news_read_handler))
+        .route("/v1/news/read-all", post(news_read_all_handler))
         .route("/v1/news/{id}/pull", get(news_pull_preview_handler).post(news_pull_handler))
         .route("/v1/tools/refresh", post(tools_refresh_handler))
         .route("/v1/tools/discover", post(tools_refresh_handler))
@@ -2004,6 +2005,15 @@ async fn news_read_handler(State(st): State<AppState>, AxumPath(id): AxumPath<St
     match result {
         Ok(item) => Json(json!({ "item": item })).into_response(),
         Err(OmogError::NotFound(m)) => json_error(StatusCode::NOT_FOUND, m),
+        Err(e) => json_error(StatusCode::INTERNAL_SERVER_ERROR, e),
+    }
+}
+
+/// POST /v1/news/read-all: persist every unread story as read. Returns the count marked.
+async fn news_read_all_handler(State(st): State<AppState>) -> Response {
+    let policy_enabled = st.cfg.read().expect("cfg lock").news_policy_enabled;
+    match st.db.mark_all_news_read(policy_enabled) {
+        Ok(marked) => Json(json!({ "marked": marked, "read_at": chrono::Utc::now().to_rfc3339() })).into_response(),
         Err(e) => json_error(StatusCode::INTERNAL_SERVER_ERROR, e),
     }
 }

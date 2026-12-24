@@ -2836,3 +2836,37 @@ select:focus-visible {
 @media (max-width: 600px) {
   .filterbar .filter-line > .filter-group + .filter-group { padding-left: 0; border-left: 0; }
 }
+
+/* --- News: "Mark all read" + "Refresh feeds" grouped on the right of line 2 --- */
+.news-controls .news-actions {
+  justify-self: end;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+  min-width: 0;
+}
+.news-controls .news-actions .news-refresh-btn { justify-self: auto; }
+.news-mark-all-btn { white-space: nowrap; }
+.news-mark-all-btn:disabled { opacity: 0.5; cursor: not-allowed; }
+@media (max-width: 600px) {
+  .news-controls .news-actions { justify-self: start; justify-content: flex-start; }
+}
+
+/* --- Settings alignment: checkbox cards bottom-flush with the neighbouring control --- */
+/* 07 BitTorrent engine: UPnP card flush with the Listen Port input (overrides .set-check center). */
+/* Stretch so the card matches the input height exactly even when its label wraps or HC type differs. */
+/* 07 BitTorrent engine: UPnP card bottom-aligned with the Listen Port input (overrides .set-check center).
+   Its height is locked to the input's rendered height (42px normally; 43px in High-Contrast, whose 2px borders
+   make the input 43.1px), with compact padding so a wrapped label still fits, so top and bottom edges line up. */
+.set-grid > .check.set-check[for="set-bt-upnp-enabled"] {
+  align-self: end;
+  box-sizing: border-box;
+  height: 42px;
+  min-height: 0;
+  padding-top: 3px;
+  padding-bottom: 3px;
+  line-height: 1.15;
+}
+:root[data-theme="high-contrast"] .set-grid > .check.set-check[for="set-bt-upnp-enabled"] { height: 43px; }

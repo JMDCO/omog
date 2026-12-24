@@ -1879,6 +1879,23 @@ impl Database {
         self.get_news_item(id)
     }
 
+    /// Marks every unread news item as read (persisted in SQLite). Policy items are
+    /// left untouched while Policy feeds are opted out, since they are hidden then.
+    /// Returns the number of stories that changed from unread to read.
+    pub fn mark_all_news_read(&self, include_policy: bool) -> Result<usize> {
+        let conn = self.conn.lock().expect("db lock poisoned");
+        let now = Utc::now().to_rfc3339();
+        let n = if include_policy {
+            conn.execute("UPDATE news_items SET read_at = ?1 WHERE read_at IS NULL", params![now])?
+        } else {
+            conn.execute(
+                "UPDATE news_items SET read_at = ?1 WHERE read_at IS NULL AND kind <> 'policy'",
+                params![now],
+            )?
+        };
+        Ok(n)
+    }
+
     /// Marks a news item unread (clears read_at) so it shows as unread again after reload.
     pub fn mark_news_unread(&self, id: &str) -> Result<NewsItem> {
         {
