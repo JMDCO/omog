@@ -833,9 +833,22 @@
   <footer class="footer">
     <div class="grp status">
       <span class="lbl">Status</span>
-      <span><span class="dot"></span>daemon <b id="foot-daemon">running</b></span>
-      <span class="foot-tele" id="foot-traffic" data-tooltip="Live traffic bandwidth (download / upload)" data-tooltip-pos="top" data-tooltip-align="left">↓ <b id="foot-down">0.0</b> ↑ <b id="foot-up">0.0</b> <span class="foot-unit">MB/s</span></span>
-      <span class="foot-tele" id="foot-disk" data-tooltip="Free disk space on Staging and Archive" data-tooltip-pos="top" data-tooltip-align="left"><span id="foot-staging-part">staging <b id="foot-staging-free">–</b> free</span><span id="foot-archive-part"> · archive <b id="foot-archive-free">–</b> free</span></span>
+      <span class="foot-widget" id="foot-daemon-widget">
+        <span class="fw-lbl">Daemon</span>
+        <span class="fw-val"><span class="dot"></span><b id="foot-daemon">running</b></span>
+      </span>
+      <span class="foot-widget" id="foot-traffic" data-tooltip="Live traffic bandwidth (download / upload)" data-tooltip-pos="top" data-tooltip-align="left">
+        <span class="fw-lbl">Traffic</span>
+        <span class="fw-val">↓ <b id="foot-down">0.0</b> ↑ <b id="foot-up">0.0</b> <span class="foot-unit">MB/s</span></span>
+      </span>
+      <span class="foot-widget" id="foot-staging-part" data-tooltip="Free disk space on Staging" data-tooltip-pos="top" data-tooltip-align="left">
+        <span class="fw-lbl" id="foot-staging-label">Staging</span>
+        <span class="fw-val"><b id="foot-staging-free">–</b> free</span>
+      </span>
+      <span class="foot-widget" id="foot-archive-part" data-tooltip="Free disk space on Archive / Library" data-tooltip-pos="top" data-tooltip-align="left">
+        <span class="fw-lbl">Archive</span>
+        <span class="fw-val"><b id="foot-archive-free">–</b> free</span>
+      </span>
     </div>
     <div class="grp hints">
       <span class="lbl">Hints</span>

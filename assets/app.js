@@ -228,12 +228,9 @@
     if (stEl) stEl.textContent = fmtFreeCompact(h.staging_free_bytes);
     const stagingOnly = h.archive_enabled === false || cfg.archive_enabled === false;
     const archPart = $("#foot-archive-part");
-    const stPart = $("#foot-staging-part");
     if (archPart) archPart.hidden = stagingOnly;
-    if (stPart) {
-      const lbl = stPart.firstChild;
-      if (lbl && lbl.nodeType === 3) lbl.textContent = stagingOnly ? "disk " : "staging ";
-    }
+    const stLbl = $("#foot-staging-label");
+    if (stLbl) stLbl.textContent = stagingOnly ? "Disk" : "Staging";
     const arEl = $("#foot-archive-free");
     if (arEl) arEl.textContent = fmtFreeCompact(h.archive_free_bytes);
   }

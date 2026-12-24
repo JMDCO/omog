@@ -3652,3 +3652,46 @@ body.first-run-wizard #screen-onboarding {
   .news-controls .news-source-label { display: none; }
   .news-controls #news-source-filter { width: 150px; flex: 0 1 150px; }
 }
+
+/* Footer STATUS as compact 2-line miniature Vitals widgets (ask-cr55lg). */
+.footer .grp.status { align-items: center; flex-wrap: nowrap; gap: 6px; }
+.footer .status > .lbl { align-self: center; }
+.footer .foot-widget {
+  display: inline-flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 1px;
+  padding: 3px 9px 4px;
+  border: 1px solid var(--omog-border);
+  background: var(--omog-bg);
+  white-space: nowrap;
+  flex: 0 0 auto;
+  line-height: 1.15;
+}
+.footer .foot-widget[hidden] { display: none; }
+.footer .foot-widget .fw-lbl {
+  font-family: var(--font-mono);
+  font-size: 9px;
+  letter-spacing: var(--omog-track-label);
+  text-transform: uppercase;
+  color: var(--omog-text-muted);
+  white-space: nowrap;
+}
+.footer .foot-widget .fw-val {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 3px;
+  font-family: var(--font-mono);
+  font-size: var(--omog-fs-xs);
+  font-weight: 600;
+  color: var(--omog-text-strong);
+  white-space: nowrap;
+}
+.footer .foot-widget .fw-val .dot { align-self: center; margin-right: 3px; }
+.footer .foot-widget .foot-unit { font-weight: 500; }
+[data-theme="high-contrast"] .footer .foot-widget { border-width: 2px; }
+[data-theme="high-contrast"] .footer .foot-widget .fw-lbl { color: var(--omog-text); }
+@media (max-width: 700px) {
+  .footer .grp.status { flex-wrap: wrap; }
+  .footer .foot-widget { padding: 2px 7px 3px; }
+}
