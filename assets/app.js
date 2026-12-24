@@ -665,7 +665,7 @@
     if (!sel) return;
     const names = newsSourceOptions();
     const want = state.newsSource || "";
-    sel.innerHTML = '<option value="">All sources</option>'
+    sel.innerHTML = '<option value="">All Feeds</option>'
       + names.map((n) => '<option value="' + esc(n) + '">' + esc(n) + "</option>").join("");
     if (want && !names.includes(want)) state.newsSource = "";
     sel.value = state.newsSource || "";
