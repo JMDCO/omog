@@ -186,10 +186,10 @@
     },
     {
       "id": "nostrface-listings",
-      "name": "NostrFace RSS (new archives)",
+      "name": "NostrFace (Models)",
       "category": "models",
       "default_enabled": true,
-      "url": "https://nostrface.co/feed.xml",
+      "url": "https://nostrface.co/feed.xml?type=model",
       "format": "rss",
       "poll_interval_minutes": 60,
       "supports_etag": false,
@@ -200,18 +200,146 @@
         "conditional_status": null,
         "supports_if_modified_since": false
       },
-      "notes": "Hub listing feed: new model and dataset archives. Items carry \"(model|dataset, size, N files, N seeders)\". keyword_filters here is an EXCLUDE list for the Models view; the same feed is reused under Datasets with an include filter. Shown as a Models news source in the v2 mockup.",
+      "notes": "Server-filtered NostrFace RSS feed of newest model archives (50 items). Verified Thu Dec 24, 2026.",
       "verified": {
-        "checked_at": "Mon Dec 21, 2026 10:19 PM CT",
+        "checked_at": "Thu Dec 24, 2026",
         "http_status": 200,
         "xml_root": "rss",
         "item_count": 50,
         "content_type": "application/rss+xml; charset=utf-8"
       },
-      "keyword_filters": [
-        "dataset"
-      ],
-      "keyword_filter_mode": "exclude"
+      "keyword_filters": [],
+      "keyword_filter_mode": "include"
+    },
+    {
+      "id": "openface-models",
+      "name": "OpenFace (Models)",
+      "category": "models",
+      "default_enabled": true,
+      "url": "https://openface.co/feed.json?type=model",
+      "format": "json",
+      "poll_interval_minutes": 60,
+      "supports_etag": true,
+      "conditional_get": {
+        "validator": "etag",
+        "etag_header_present": true,
+        "last_modified_header_present": false,
+        "conditional_status": 304,
+        "supports_if_modified_since": false
+      },
+      "notes": "OpenFace JSON Feed 1.1 for models (real date_published listing dates and human-readable repo URLs). Verified Thu Dec 24, 2026.",
+      "verified": {
+        "checked_at": "Thu Dec 24, 2026",
+        "http_status": 200,
+        "format": "jsonfeed-1.1",
+        "content_type": "application/feed+json"
+      },
+      "keyword_filters": [],
+      "keyword_filter_mode": "include"
+    },
+    {
+      "id": "swarmfinder-popular",
+      "name": "Swarm Finder · Popular",
+      "category": "models",
+      "default_enabled": true,
+      "url": "https://swarm.qcai.uk/feeds/popular.atom",
+      "format": "atom",
+      "poll_interval_minutes": 60,
+      "supports_etag": false,
+      "conditional_get": {
+        "validator": null,
+        "etag_header_present": false,
+        "last_modified_header_present": false,
+        "conditional_status": null,
+        "supports_if_modified_since": false
+      },
+      "notes": "Swarm Finder cross-hub popular models Atom feed (human-readable web link + related magnet). Verified Thu Dec 24, 2026.",
+      "verified": {
+        "checked_at": "Thu Dec 24, 2026",
+        "http_status": 200,
+        "xml_root": "feed",
+        "content_type": "application/atom+xml"
+      },
+      "keyword_filters": [],
+      "keyword_filter_mode": "include"
+    },
+    {
+      "id": "swarmfinder-at-risk",
+      "name": "Swarm Finder · At Risk",
+      "category": "models",
+      "default_enabled": true,
+      "url": "https://swarm.qcai.uk/feeds/at-risk.atom",
+      "format": "atom",
+      "poll_interval_minutes": 60,
+      "supports_etag": false,
+      "conditional_get": {
+        "validator": null,
+        "etag_header_present": false,
+        "last_modified_header_present": false,
+        "conditional_status": null,
+        "supports_if_modified_since": false
+      },
+      "notes": "Swarm Finder cross-hub at-risk/endangered swarms Atom feed (great for Give-Back seeding). Verified Thu Dec 24, 2026.",
+      "verified": {
+        "checked_at": "Thu Dec 24, 2026",
+        "http_status": 200,
+        "xml_root": "feed",
+        "content_type": "application/atom+xml"
+      },
+      "keyword_filters": [],
+      "keyword_filter_mode": "include"
+    },
+    {
+      "id": "swarmfinder-worth-saving",
+      "name": "Swarm Finder · Worth Saving",
+      "category": "models",
+      "default_enabled": true,
+      "url": "https://swarm.qcai.uk/feeds/worth-saving.atom",
+      "format": "atom",
+      "poll_interval_minutes": 60,
+      "supports_etag": false,
+      "conditional_get": {
+        "validator": null,
+        "etag_header_present": false,
+        "last_modified_header_present": false,
+        "conditional_status": null,
+        "supports_if_modified_since": false
+      },
+      "notes": "Swarm Finder cross-hub worth-saving swarms Atom feed. Verified Thu Dec 24, 2026.",
+      "verified": {
+        "checked_at": "Thu Dec 24, 2026",
+        "http_status": 200,
+        "xml_root": "feed",
+        "content_type": "application/atom+xml"
+      },
+      "keyword_filters": [],
+      "keyword_filter_mode": "include"
+    },
+    {
+      "id": "modelregistry-commits",
+      "name": "Model Registry",
+      "category": "models",
+      "default_enabled": true,
+      "url": "https://github.com/marella/modelregistry/commits.atom",
+      "format": "atom",
+      "poll_interval_minutes": 60,
+      "supports_etag": true,
+      "conditional_get": {
+        "validator": "etag",
+        "etag_header_present": true,
+        "last_modified_header_present": false,
+        "conditional_status": 304,
+        "supports_if_modified_since": false
+      },
+      "notes": "GitHub commits Atom feed for marella/modelregistry (curated open-weight model catalog). Verified Thu Dec 24, 2026.",
+      "verified": {
+        "checked_at": "Thu Dec 24, 2026",
+        "http_status": 200,
+        "xml_root": "feed",
+        "content_type": "application/atom+xml"
+      },
+      "keyword_filters": [],
+      "keyword_filter_mode": "include"
     },
     {
       "id": "llama-cpp-releases",
@@ -490,10 +618,10 @@
     },
     {
       "id": "nostrface-datasets",
-      "name": "NostrFace RSS (dataset archives)",
+      "name": "NostrFace (Datasets)",
       "category": "datasets",
       "default_enabled": true,
-      "url": "https://nostrface.co/feed.xml",
+      "url": "https://nostrface.co/feed.xml?type=dataset",
       "format": "rss",
       "poll_interval_minutes": 60,
       "supports_etag": false,
@@ -504,26 +632,24 @@
         "conditional_status": null,
         "supports_if_modified_since": false
       },
-      "notes": "Same feed as nostrface-listings, filtered to dataset items by the \"(dataset,\" marker in the description.",
+      "notes": "Server-filtered NostrFace RSS feed of newest dataset archives (50 items). Verified Thu Dec 24, 2026.",
       "verified": {
-        "checked_at": "Mon Dec 21, 2026 10:19 PM CT",
+        "checked_at": "Thu Dec 24, 2026",
         "http_status": 200,
         "xml_root": "rss",
         "item_count": 50,
         "content_type": "application/rss+xml; charset=utf-8"
       },
-      "keyword_filters": [
-        "(dataset,"
-      ],
+      "keyword_filters": [],
       "keyword_filter_mode": "include"
     },
     {
       "id": "openface-listings",
-      "name": "OpenFace RSS (new listings)",
+      "name": "OpenFace (Datasets)",
       "category": "datasets",
       "default_enabled": true,
-      "url": "https://openface.co/feed.xml",
-      "format": "rss",
+      "url": "https://openface.co/feed.json?type=dataset",
+      "format": "json",
       "poll_interval_minutes": 60,
       "supports_etag": true,
       "conditional_get": {
@@ -533,17 +659,14 @@
         "conditional_status": 304,
         "supports_if_modified_since": false
       },
-      "notes": "Hub listing feed for models and datasets; items carry \"Type: model|dataset\". Filtered to datasets here. All 50 items shared one timestamp at check, so it behaves like a current-listings snapshot; dedupe by link/guid.",
+      "notes": "OpenFace JSON Feed 1.1 for datasets (real date_published listing dates and human-readable repo URLs). Verified Thu Dec 24, 2026.",
       "verified": {
-        "checked_at": "Mon Dec 21, 2026 10:19 PM CT",
+        "checked_at": "Thu Dec 24, 2026",
         "http_status": 200,
-        "xml_root": "rss",
-        "item_count": 50,
-        "content_type": "application/rss+xml; charset=utf-8"
+        "format": "jsonfeed-1.1",
+        "content_type": "application/feed+json"
       },
-      "keyword_filters": [
-        "Type: dataset"
-      ],
+      "keyword_filters": [],
       "keyword_filter_mode": "include"
     },
     {

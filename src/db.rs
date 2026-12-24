@@ -495,6 +495,7 @@ impl Database {
         ensure_column(&conn, "news_feed_cache", "last_status", "TEXT NOT NULL DEFAULT 'ok'");
         ensure_column(&conn, "news_feed_cache", "last_error", "TEXT");
         ensure_column(&conn, "news_feed_cache", "last_items", "INTEGER NOT NULL DEFAULT 0");
+        ensure_column(&conn, "news_feed_cache", "last_url", "TEXT");
         ensure_column(&conn, "catalog_items", "slug", "TEXT NOT NULL DEFAULT ''");
         ensure_column(&conn, "catalog_items", "category", "TEXT NOT NULL DEFAULT 'llm'");
         ensure_column(&conn, "catalog_items", "repo_id", "TEXT NOT NULL DEFAULT ''");
@@ -1966,6 +1967,36 @@ impl Database {
         Ok(row)
     }
 
+    /// Returns cached (etag, last_modified) only if the cached URL matches the current feed URL.
+    /// Prevents stale validators from being replayed when a starter feed upgrades its URL.
+    pub fn get_news_feed_cache_for_url(
+        &self,
+        feed_id: &str,
+        url: &str,
+    ) -> Result<Option<(Option<String>, Option<String>)>> {
+        let conn = self.conn.lock().expect("db lock poisoned");
+        let row = conn
+            .query_row(
+                "SELECT etag, last_modified, last_url FROM news_feed_cache WHERE feed_id = ?1",
+                params![feed_id],
+                |r| {
+                    Ok((
+                        r.get::<_, Option<String>>(0)?,
+                        r.get::<_, Option<String>>(1)?,
+                        r.get::<_, Option<String>>(2)?,
+                    ))
+                },
+            )
+            .optional()?;
+        Ok(row.and_then(|(etag, lm, last_url)| {
+            if last_url.as_deref() == Some(url) {
+                Some((etag, lm))
+            } else {
+                None
+            }
+        }))
+    }
+
     pub fn get_github_tools_cache(&self, key: &str) -> Result<Option<(Option<String>, Option<String>)>> {
         let conn = self.conn.lock().expect("db lock poisoned");
         let row = conn
@@ -2022,6 +2053,22 @@ impl Database {
             "INSERT INTO news_feed_cache (feed_id, etag, last_modified, fetched_ts, last_status, last_error) VALUES (?1, ?2, ?3, ?4, 'ok', NULL)
              ON CONFLICT(feed_id) DO UPDATE SET etag = excluded.etag, last_modified = excluded.last_modified, fetched_ts = excluded.fetched_ts, last_status = 'ok', last_error = NULL",
             params![feed_id, etag, last_modified, Utc::now().to_rfc3339()],
+        )?;
+        Ok(())
+    }
+
+    pub fn set_news_feed_cache_for_url(
+        &self,
+        feed_id: &str,
+        url: &str,
+        etag: Option<&str>,
+        last_modified: Option<&str>,
+    ) -> Result<()> {
+        let conn = self.conn.lock().expect("db lock poisoned");
+        conn.execute(
+            "INSERT INTO news_feed_cache (feed_id, etag, last_modified, last_url, fetched_ts, last_status, last_error) VALUES (?1, ?2, ?3, ?4, ?5, 'ok', NULL)
+             ON CONFLICT(feed_id) DO UPDATE SET etag = excluded.etag, last_modified = excluded.last_modified, last_url = excluded.last_url, fetched_ts = excluded.fetched_ts, last_status = 'ok', last_error = NULL",
+            params![feed_id, etag, last_modified, url, Utc::now().to_rfc3339()],
         )?;
         Ok(())
     }

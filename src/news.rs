@@ -57,8 +57,8 @@ pub enum FeedFormat {
     Auto,
 }
 
-/// Mimir's live-verified Dec 25 beta starter feed pack (omog_news_feeds_v2, 28 feeds:
-/// models 7, tools 8, datasets 5, policy_access 8). Embedded verbatim.
+/// Mimir's live-verified Dec 25 beta starter feed pack (33 feeds:
+/// models 12, tools 8, datasets 5, policy_access 8). Embedded verbatim.
 pub const STARTER_NEWS_FEEDS_JSON: &str = include_str!("../data/news-feeds-starter.json");
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
@@ -737,13 +737,32 @@ fn parse_json_feed(body: &str) -> Vec<ParsedEntry> {
         .iter()
         .filter_map(|it| {
             let title = it.get("title").and_then(|x| x.as_str()).unwrap_or("").to_string();
-            let url = it
+            let raw_url = it
                 .get("url")
-                .or_else(|| it.get("external_url"))
-                .or_else(|| it.get("id"))
                 .and_then(|x| x.as_str())
                 .unwrap_or("")
-                .to_string();
+                .trim();
+            let openface_hf = it.get("_openface").and_then(|of| {
+                let repo_id = of.get("repo_id").and_then(|r| r.as_str())?.trim();
+                if repo_id.is_empty() { return None; }
+                let rtype = of.get("repo_type").and_then(|t| t.as_str()).unwrap_or("model");
+                if rtype.eq_ignore_ascii_case("dataset") {
+                    Some(format!("https://huggingface.co/datasets/{repo_id}"))
+                } else {
+                    Some(format!("https://huggingface.co/{repo_id}"))
+                }
+            });
+            let url = if !raw_url.is_empty() && !raw_url.starts_with("magnet:") && !raw_url.contains("/api/v1/repos/") {
+                raw_url.to_string()
+            } else if let Some(hf) = openface_hf {
+                hf
+            } else {
+                it.get("external_url")
+                    .or_else(|| it.get("id"))
+                    .and_then(|x| x.as_str())
+                    .unwrap_or("")
+                    .to_string()
+            };
             if title.is_empty() && url.is_empty() {
                 return None;
             }
@@ -843,7 +862,7 @@ impl NewsPoller {
             if feed.kind == NewsKind::Policy && !policy_enabled {
                 continue;
             }
-            let cache = db.get_news_feed_cache(&feed.id)?;
+            let cache = db.get_news_feed_cache_for_url(&feed.id, &feed.url)?;
             let req = FetchRequest {
                 url: feed.url.clone(),
                 etag: if feed.supports_etag { cache.as_ref().and_then(|c| c.0.clone()) } else { None },
@@ -883,7 +902,7 @@ impl NewsPoller {
                         db.upsert_news_item(&item)?;
                         n += 1;
                     }
-                    db.set_news_feed_cache(&feed.id, etag.as_deref(), last_modified.as_deref())?;
+                    db.set_news_feed_cache_for_url(&feed.id, &feed.url, etag.as_deref(), last_modified.as_deref())?;
                     let _ = db.record_news_feed_status(&feed.id, "ok", None, n);
                     results.push(FeedRefreshResult {
                         feed_id: feed.id.clone(),
@@ -1286,5 +1305,75 @@ mod human_readable_tests {
         normalize_news_item(&mut a);
         assert_eq!(a.url, once.url);
         assert_eq!(a.summary, once.summary);
+    }
+
+    #[test]
+    fn openface_json_feed_and_swarmfinder_atom_parse_cleanly() {
+        let of_json = r#"{
+            "version": "https://jsonfeed.org/version/1.1",
+            "title": "OpenFace Verified AI Archive Feed",
+            "items": [
+                {
+                    "id": "urn:openface:1",
+                    "url": "https://openface.co/models/google/gemma-4-26B-A4B-it",
+                    "external_url": "magnet:?xt=urn:btih:070392006e62a9ff2f9322f823a8094c3d15d173",
+                    "title": "google/gemma-4-26B-A4B-it",
+                    "summary": "Google Gemma 4 26B MoE.",
+                    "date_published": "2026-12-10T22:32:20Z",
+                    "_openface": { "repo_id": "google/gemma-4-26B-A4B-it", "repo_type": "model" }
+                },
+                {
+                    "id": "urn:openface:2",
+                    "url": "https://openface.co/api/v1/repos/dataset/cais/mmlu",
+                    "external_url": "magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567",
+                    "title": "cais/mmlu",
+                    "summary": "MMLU benchmark.",
+                    "date_published": "2026-11-15T10:00:00Z",
+                    "_openface": { "repo_id": "cais/mmlu", "repo_type": "dataset" }
+                }
+            ]
+        }"#;
+        let entries = parse_feed(of_json);
+        assert_eq!(entries.len(), 2);
+        assert_eq!(entries[0].url, "https://openface.co/models/google/gemma-4-26B-A4B-it");
+        assert_eq!(entries[0].published.unwrap().to_rfc3339(), "2026-12-10T22:32:20+00:00");
+        assert_eq!(entries[1].url, "https://huggingface.co/datasets/cais/mmlu");
+
+        let sf_atom = r#"<?xml version="1.0" encoding="utf-8"?>
+<feed xmlns="http://www.w3.org/2005/Atom">
+  <title>Popular models</title>
+  <entry>
+    <id>https://swarm.qcai.uk/feeds/popular#1</id>
+    <title>mistralai/NemoChonk-Nano-95B-A7B-Preview</title>
+    <link href="https://swarm.qcai.uk/?q=mistralai%2FNemoChonk-Nano-95B-A7B-Preview"/>
+    <link rel="related" href="magnet:?xt=urn:btih:2300356313d680587c85537f8f58f04e8ef73f67"/>
+    <updated>2026-12-24T15:44:36Z</updated>
+    <summary>140 seeders across 3 hubs</summary>
+  </entry>
+</feed>"#;
+        let sf = parse_feed(sf_atom);
+        assert_eq!(sf.len(), 1);
+        assert_eq!(sf[0].url, "https://swarm.qcai.uk/?q=mistralai%2FNemoChonk-Nano-95B-A7B-Preview");
+        assert!(!sf[0].url.starts_with("magnet:"));
+    }
+
+    #[test]
+    fn feed_url_upgrade_invalidates_stale_etag_cache() {
+        let db = Database::open_in_memory().unwrap();
+        db.set_news_feed_cache_for_url(
+            "nostrface-listings",
+            "https://nostrface.co/feed.xml",
+            Some("old-etag"),
+            None,
+        )
+        .unwrap();
+        assert!(db
+            .get_news_feed_cache_for_url("nostrface-listings", "https://nostrface.co/feed.xml")
+            .unwrap()
+            .is_some());
+        assert!(db
+            .get_news_feed_cache_for_url("nostrface-listings", "https://nostrface.co/feed.xml?type=model")
+            .unwrap()
+            .is_none());
     }
 }

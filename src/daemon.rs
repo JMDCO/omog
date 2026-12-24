@@ -88,6 +88,8 @@ struct DropsQuery {
     q: Option<String>,
     #[serde(default)]
     vetting: Option<String>,
+    #[serde(default)]
+    live: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -327,6 +329,11 @@ async fn health_handler(State(st): State<AppState>) -> Response {
 
 async fn drops_handler(State(st): State<AppState>, Query(q): Query<DropsQuery>) -> Response {
     let kind = q.item_type.as_deref().or(q.asset_type.as_deref());
+    if matches!(q.live.as_deref().map(|v| v.to_ascii_lowercase()).as_deref(), Some("1" | "true" | "yes"))
+        && let Some(query) = q.q.as_deref().map(str::trim).filter(|s| !s.is_empty())
+    {
+        let _ = crate::adapters::live_search_adapters(&st.db, query, kind).await;
+    }
     let vetting = crate::db::default_vetting_for_kind(kind, q.vetting.as_deref());
     match st
         .db
@@ -3254,16 +3261,16 @@ mod v2_phase1_tests {
     #[test]
     fn starter_feeds_load_mimirs_verified_pack() {
         let feeds = crate::news::starter_feeds();
-        assert_eq!(feeds.len(), 28);
+        assert_eq!(feeds.len(), 33);
         let count = |k: crate::news::NewsKind| feeds.iter().filter(|f| f.kind == k).count();
-        assert_eq!(count(crate::news::NewsKind::Models), 7);
+        assert_eq!(count(crate::news::NewsKind::Models), 12);
         assert_eq!(count(crate::news::NewsKind::Tools), 8);
         assert_eq!(count(crate::news::NewsKind::Datasets), 5);
         assert_eq!(count(crate::news::NewsKind::Policy), 8);
         assert!(feeds.iter().filter(|f| f.kind == crate::news::NewsKind::Policy).all(|f| !f.enabled || !f.enabled));
         let polled = crate::news::feeds_to_poll(&feeds, false);
         assert!(polled.iter().all(|f| f.kind != crate::news::NewsKind::Policy));
-        assert_eq!(polled.len(), 20);
+        assert_eq!(polled.len(), 25);
         // oMLX ETag is unstable -> never send If-None-Match
         assert!(!feeds.iter().find(|f| f.id == "omlx-releases").unwrap().supports_etag);
         // Simon Willison supports Last-Modified
@@ -3330,7 +3337,7 @@ mod v2_phase1_tests {
         let policy_urls: Vec<String> = feeds.iter().filter(|f| f.kind == crate::news::NewsKind::Policy).map(|f| f.url.clone()).collect();
         assert!(mock.requested_urls().iter().all(|u| !policy_urls.contains(u)));
         let (_, body) = call(&app, "GET", "/v1/news/feeds", None).await;
-        assert_eq!(j(&body)["feeds"].as_array().unwrap().len(), 28);
+        assert_eq!(j(&body)["feeds"].as_array().unwrap().len(), 33);
     }
 
     #[test]

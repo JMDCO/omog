@@ -11,6 +11,12 @@ pub const NOSTRFACE_STATS_URL: &str = "https://nostrface.co/api/stats.json";
 pub const NOSTRFACE_CATALOG_INDEX_URL: &str = "https://nostrface.co/api/catalog-index.json";
 pub const NOSTRFACE_PATCHES_URL: &str = "https://nostrface.co/api/patches.json";
 pub const NOSTRFACE_RSS_URL: &str = "https://nostrface.co/feed.xml";
+pub const NOSTRFACE_TORZNAB_URL: &str = "https://nostrface.co/api/torznab";
+/// Verified live NostrFace relays (relay.nostrface.co UK timed out Dec 24, 2026).
+pub const NOSTRFACE_RELAYS: &[&str] = &[
+    "wss://relay2.nostrface.co",
+    "wss://relay3.nostrface.co",
+];
 pub const NOSTRFACE_CACHE_KV_KEY: &str = "nostrface_cache_v1";
 
 pub const NOSTRFACE_DEFAULT_TRACKERS: &[&str] = &[
@@ -1050,6 +1056,208 @@ pub async fn fetch_nostrface_drops(limit: usize) -> Result<Vec<CatalogBundle>> {
     }
 }
 
+
+fn extract_xml_tag(block: &str, tag: &str) -> Option<String> {
+    let open = format!("<{tag}>");
+    let close = format!("</{tag}>");
+    let start = block.find(&open)? + open.len();
+    let end = block[start..].find(&close)? + start;
+    Some(
+        block[start..end]
+            .trim()
+            .replace("&amp;", "&")
+            .replace("&lt;", "<")
+            .replace("&gt;", ">")
+            .replace("&quot;", "\""),
+    )
+}
+
+fn extract_torznab_attr(block: &str, name: &str) -> Option<String> {
+    let needle = format!(r#"name="{name}""#);
+    let pos = block.find(&needle)?;
+    let tail = &block[pos..];
+    let end = tail.find('>')?;
+    let tag = &tail[..end];
+    let vpos = tag.find(r#"value=""#)? + 7;
+    let vrest = &tag[vpos..];
+    let vend = vrest.find('"')?;
+    Some(vrest[..vend].replace("&amp;", "&"))
+}
+
+pub fn parse_nostrface_torznab_xml(xml: &str, default_type: &str) -> Vec<CatalogBundle> {
+    let mut out = Vec::new();
+    let mut from = 0;
+    while let Some(rel) = xml[from..].find("<item>") {
+        let start = from + rel;
+        let Some(end_rel) = xml[start..].find("</item>") else { break };
+        let block = &xml[start..start + end_rel + 7];
+        from = start + end_rel + 7;
+
+        let title = extract_xml_tag(block, "title").unwrap_or_default();
+        if title.is_empty() {
+            continue;
+        }
+        let magnet = extract_torznab_attr(block, "magneturl")
+            .or_else(|| extract_xml_tag(block, "link").filter(|u| u.starts_with("magnet:")))
+            .unwrap_or_default();
+        if magnet.is_empty() {
+            continue;
+        }
+        let infohash_v1 = extract_torznab_attr(block, "infohash")
+            .map(|h| h.to_ascii_lowercase())
+            .filter(|h| !h.is_empty());
+        let seeders = extract_torznab_attr(block, "seeders")
+            .and_then(|v| v.parse::<u32>().ok())
+            .unwrap_or(0);
+        let peers = extract_torznab_attr(block, "peers")
+            .and_then(|v| v.parse::<u32>().ok())
+            .unwrap_or(seeders);
+        let leechers = peers.saturating_sub(seeders);
+        let size_bytes = extract_xml_tag(block, "size")
+            .or_else(|| extract_torznab_attr(block, "size"))
+            .and_then(|v| v.parse::<u64>().ok())
+            .unwrap_or(0);
+        let cat = extract_torznab_attr(block, "category").unwrap_or_default();
+        let item_type = if cat == "8020" || default_type == "dataset" {
+            "dataset".to_string()
+        } else {
+            "model".to_string()
+        };
+
+        let (org, name) = title
+            .split_once('/')
+            .map(|(o, n)| (o.to_string(), n.to_string()))
+            .unwrap_or_else(|| ("nostrface".into(), title.clone()));
+        let quant = if item_type == "model" {
+            crate::quant::parse_quant_label(&name).map(|q| q.label)
+        } else {
+            None
+        };
+        let (est_vram, est_kv) = if item_type == "model" {
+            crate::quant::estimate_vram_and_kv(size_bytes, quant.as_deref())
+        } else {
+            (0.0, 0.0)
+        };
+        let mut badges = vec!["nostr-verified".to_string()];
+        if seeders > 0 {
+            badges.push("swarm-seeded".into());
+        }
+        if seeders > 0 && seeders < 5 {
+            badges.push("endangered".into());
+        }
+        let item_id = format!("{item_type}:{title}");
+        let variant_id = format!(
+            "nf-{}",
+            infohash_v1
+                .as_deref()
+                .unwrap_or(&title)
+                .chars()
+                .take(16)
+                .collect::<String>()
+        );
+
+        out.push(CatalogBundle {
+            item: CatalogItem {
+                id: item_id.clone(),
+                item_type: item_type.clone(),
+                slug: title.to_ascii_lowercase().replace('/', "-"),
+                org,
+                name,
+                category: if item_type == "dataset" { "dataset".into() } else { "llm".into() },
+                repo_id: title,
+                version: "main".into(),
+                revision: "main".into(),
+                family: "nostrface".into(),
+                summary: "NostrFace Torznab swarm".into(),
+                license: "UNKNOWN".into(),
+                platforms_json: r#"["linux-x86_64","vulkan","rocm"]"#.into(),
+                formats_json: if item_type == "dataset" {
+                    r#"["parquet"]"#.into()
+                } else {
+                    r#"["safetensors"]"#.into()
+                },
+                packages_json: "[]".into(),
+                upstream_status: "active".into(),
+                trust_source: "indexer_key".into(),
+                badges_json: serde_json::to_string(&badges).unwrap_or_else(|_| "[]".into()),
+                tags_json: r#"["nostrface","torznab"]"#.into(),
+                source_adapter: "nostrface".into(),
+                release_ts: Utc::now().to_rfc3339(),
+                min_vram_gb: est_vram,
+                vetting_status: "vetted".into(),
+                likes: 0,
+                hf_likes: 0,
+                trending_score: 0.0,
+                seeders,
+            },
+            variants: vec![VariantRecord {
+                id: variant_id,
+                item_id,
+                infohash_v1,
+                infohash_v2: None,
+                quant_label: quant,
+                files_json: "[]".into(),
+                size_bytes,
+                est_vram_gb: est_vram,
+                est_kv_gb_per_8k: est_kv,
+                magnet_uri: magnet,
+                magnet_v2_only: false,
+                seeds: seeders,
+                leechers,
+                has_pickle: false,
+                terms_gated: false,
+                terms_accepted_at: None,
+                trust_source: "indexer_key".into(),
+                packing_version: None,
+                webseeds_json: "[]".into(),
+                badges_json: serde_json::to_string(&badges).unwrap_or_else(|_| "[]".into()),
+                trust_json: "{}".into(),
+            }],
+        });
+    }
+    out
+}
+
+/// Targeted live search against NostrFace Torznab (/api/torznab?t=search&q=...).
+pub async fn search_nostrface_torznab(
+    query: &str,
+    item_type: Option<&str>,
+    limit: usize,
+) -> Result<Vec<CatalogBundle>> {
+    let q = query.trim();
+    if q.is_empty() {
+        return Ok(Vec::new());
+    }
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(10))
+        .user_agent("omog/0.2.0 (read-only-indexer)")
+        .build()
+        .map_err(|e| OmogError::Http(e.to_string()))?;
+    let (cat, default_type) = match item_type.map(|s| s.to_ascii_lowercase()).as_deref() {
+        Some("model") | Some("models") => (Some("8010"), "model"),
+        Some("dataset") | Some("datasets") => (Some("8020"), "dataset"),
+        _ => (None, "model"),
+    };
+    let mut req = client.get(NOSTRFACE_TORZNAB_URL).query(&[
+        ("t", "search"),
+        ("q", q),
+        ("limit", &limit.clamp(1, 50).to_string()),
+    ]);
+    if let Some(c) = cat {
+        req = req.query(&[("cat", c)]);
+    }
+    let xml = req
+        .send()
+        .await
+        .map_err(|e| OmogError::Http(e.to_string()))?
+        .error_for_status()
+        .map_err(|e| OmogError::Http(e.to_string()))?
+        .text()
+        .await
+        .map_err(|e| OmogError::Http(e.to_string()))?;
+    Ok(parse_nostrface_torznab_xml(&xml, default_type))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1243,5 +1451,39 @@ mod tests {
 
         let view = db.inspect_item(&hits[0].item.id).expect("inspect");
         assert_eq!(view.variants.len(), 2);
+    }
+
+    #[test]
+    fn relays_use_live_relay2_and_relay3_and_torznab_parses_models_and_datasets() {
+        assert!(NOSTRFACE_RELAYS.contains(&"wss://relay2.nostrface.co"));
+        assert!(NOSTRFACE_RELAYS.contains(&"wss://relay3.nostrface.co"));
+        assert!(!NOSTRFACE_RELAYS.contains(&"wss://relay.nostrface.co"));
+
+        let xml = r#"<rss version="2.0" xmlns:torznab="http://torznab.com/schemas/2015/feed"><channel>
+          <item>
+            <title>Qwen/Qwen4-35B-A3B</title>
+            <link>magnet:?xt=urn:btih:085314b1060beaae0dd4d64e3fbbe374e13be638&amp;dn=Qwen</link>
+            <size>113675734170</size>
+            <torznab:attr name="category" value="8010"/>
+            <torznab:attr name="infohash" value="085314b1060beaae0dd4d64e3fbbe374e13be638"/>
+            <torznab:attr name="seeders" value="42"/>
+            <torznab:attr name="peers" value="50"/>
+          </item>
+          <item>
+            <title>cais/mmlu</title>
+            <link>magnet:?xt=urn:btih:abcdef0123456789abcdef0123456789abcdef01</link>
+            <size>165000000</size>
+            <torznab:attr name="category" value="8020"/>
+            <torznab:attr name="infohash" value="abcdef0123456789abcdef0123456789abcdef01"/>
+            <torznab:attr name="seeders" value="5"/>
+            <torznab:attr name="peers" value="6"/>
+          </item>
+        </channel></rss>"#;
+        let items = parse_nostrface_torznab_xml(xml, "model");
+        assert_eq!(items.len(), 2);
+        assert_eq!(items[0].item.item_type, "model");
+        assert_eq!(items[0].item.seeders, 42);
+        assert_eq!(items[1].item.item_type, "dataset");
+        assert_eq!(items[1].item.id, "dataset:cais/mmlu");
     }
 }

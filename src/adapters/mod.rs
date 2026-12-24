@@ -6,6 +6,7 @@ pub mod modeltorrent;
 pub mod nostrface;
 pub mod openface;
 pub mod starter_catalog;
+pub mod swarmfinder;
 
 use crate::db::{CatalogItem, Database, VariantRecord};
 use crate::error::Result;
@@ -272,19 +273,20 @@ pub async fn sync_live_adapters(db: &Database, adapter: Option<&str>) -> Result<
     }
 
     if target == "all" || target == "openface" {
-        match openface::fetch_openface_stats().await {
-            Ok(stats) => summaries.push(SyncSummary {
-                adapter: "openface".into(),
-                fetched_items: 0,
-                merged_swarms: 0,
-                notes: vec![format!(
-                    "OpenFace /api/v1/stats reachable (keys: {})",
-                    stats
-                        .as_object()
-                        .map(|m| m.len())
-                        .unwrap_or(0)
-                )],
-            }),
+        match openface::fetch_openface_catalog().await {
+            Ok(bundles) => {
+                let models = bundles.iter().filter(|b| b.item.item_type == "model").count();
+                let datasets = bundles.iter().filter(|b| b.item.item_type == "dataset").count();
+                let (fetched, merged) = db.upsert_catalog_bundles(&bundles)?;
+                summaries.push(SyncSummary {
+                    adapter: "openface".into(),
+                    fetched_items: fetched,
+                    merged_swarms: merged,
+                    notes: vec![format!(
+                        "Polled https://openface.co/api/v1/repos?slim=1 ({models} models, {datasets} datasets)"
+                    )],
+                });
+            }
             Err(e) => summaries.push(SyncSummary {
                 adapter: "openface".into(),
                 fetched_items: 0,
@@ -347,6 +349,26 @@ pub async fn sync_live_adapters(db: &Database, adapter: Option<&str>) -> Result<
         }
     }
 
+    if target == "all" || target == "swarmfinder" || target == "swarm" {
+        match swarmfinder::fetch_swarmfinder_catalog().await {
+            Ok(bundles) => {
+                let (fetched, merged) = db.upsert_catalog_bundles(&bundles)?;
+                summaries.push(SyncSummary {
+                    adapter: "swarmfinder".into(),
+                    fetched_items: fetched,
+                    merged_swarms: merged,
+                    notes: vec!["Polled https://swarm.qcai.uk/api/catalog (cross-hub aggregator)".into()],
+                });
+            }
+            Err(e) => summaries.push(SyncSummary {
+                adapter: "swarmfinder".into(),
+                fetched_items: 0,
+                merged_swarms: 0,
+                notes: vec![format!("Poll error: {e}")],
+            }),
+        }
+    }
+
     if target == "github_releases" || target == "tools" {
         let mut checked = 0usize;
         let mut notes = Vec::new();
@@ -395,4 +417,46 @@ pub async fn sync_live_adapters(db: &Database, adapter: Option<&str>) -> Result<
     }
 
     Ok(summaries)
+}
+
+/// Runs parallel read-only live search queries across OpenFace (models+datasets),
+/// Bit Face (models), NostrFace Torznab (models+datasets), and Swarm Finder,
+/// upserting returned matches into SQLite so /v1/drops serves unified results.
+pub async fn live_search_adapters(
+    db: &Database,
+    query: &str,
+    item_type: Option<&str>,
+) -> usize {
+    let q = query.trim();
+    if q.is_empty() {
+        return 0;
+    }
+    let kind = item_type.map(|s| s.to_ascii_lowercase());
+    let include_models = !matches!(kind.as_deref(), Some("dataset") | Some("datasets") | Some("tool") | Some("tools"));
+    let include_tools_only = matches!(kind.as_deref(), Some("tool") | Some("tools"));
+    if include_tools_only {
+        return 0;
+    }
+
+    let (of_res, bf_res, nf_res, sf_res) = tokio::join!(
+        openface::search_openface_repos(q, item_type, 25),
+        async {
+            if include_models {
+                bitface::search_bitface_models(q, 25).await
+            } else {
+                Ok(Vec::new())
+            }
+        },
+        nostrface::search_nostrface_torznab(q, item_type, 25),
+        swarmfinder::search_swarmfinder(q, 25),
+    );
+
+    let mut bundles = Vec::new();
+    for items in [of_res, bf_res, nf_res, sf_res].into_iter().flatten() {
+        bundles.extend(items);
+    }
+    if bundles.is_empty() {
+        return 0;
+    }
+    db.upsert_catalog_bundles(&bundles).map(|(n, _)| n).unwrap_or(0)
 }
