@@ -642,6 +642,7 @@ impl TuiState {
             kinds: self.allowed_news_kinds(),
             limit: 200,
             breaking_only: false,
+            source: None,
         })?;
         if self.selected_news >= self.news.len() {
             self.selected_news = self.news.len().saturating_sub(1);

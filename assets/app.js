@@ -95,6 +95,8 @@
     libSort: "name",
     newsItem: null,
     newsReadFilter: "all",
+    newsSource: "",
+    feedsLoaded: false,
   };
 
   function esc(s) {
@@ -306,6 +308,9 @@
     updateRefreshTooltip();
     if (t === "onboarding") {
       loadSetupWizard();
+    }
+    if (t === "news" && !state.feedsLoaded) {
+      ensureNewsFeedsLoaded().then(() => loadNews()).catch(() => {});
     }
   }
 
@@ -634,7 +639,47 @@
     return data;
   }
 
+  /* News: context-aware Sources dropdown. Lists only feeds whose category is
+     currently checked (Policy feeds only when Policy is opted in AND checked),
+     sorted alphabetically by display name. */
+  function newsSourceOptions() {
+    const checked = $$('#screen-news .check input[data-cat]:checked').map((i) => i.dataset.cat);
+    const policyEnabled = !!(state.settings && state.settings.news_policy_enabled);
+    const allowed = new Set(checked.filter((k) => k !== "policy" || policyEnabled));
+    const names = [];
+    (state.feeds || []).forEach((f) => {
+      if (!f || f.active === false || f.enabled === false) return;
+      const kind = String(f.kind || "");
+      if (!allowed.has(kind)) return;
+      if (kind === "policy" && !(policyEnabled && checked.includes("policy"))) return;
+      const name = String(f.name || "").trim();
+      if (name && !names.includes(name)) names.push(name);
+    });
+    names.sort((a, b) => a.localeCompare(b, undefined, { sensitivity: "base" }) || a.localeCompare(b));
+    return names;
+  }
+
+  /* Rebuild the dropdown; if the selected source is no longer available, reset to All sources. */
+  function syncNewsSourceFilter() {
+    const sel = $("#news-source-filter");
+    if (!sel) return;
+    const names = newsSourceOptions();
+    const want = state.newsSource || "";
+    sel.innerHTML = '<option value="">All sources</option>'
+      + names.map((n) => '<option value="' + esc(n) + '">' + esc(n) + "</option>").join("");
+    if (want && !names.includes(want)) state.newsSource = "";
+    sel.value = state.newsSource || "";
+    if (sel.selectedIndex < 0) { sel.selectedIndex = 0; state.newsSource = ""; }
+  }
+
+  async function ensureNewsFeedsLoaded() {
+    if (state.feedsLoaded) return;
+    try { await loadNewsFeeds(); } catch (_) { /* dropdown stays at All sources */ }
+  }
+
   async function loadNews() {
+    await ensureNewsFeedsLoaded();
+    syncNewsSourceFilter();
     const qVal = ($("#news-search") ? $("#news-search").value : "").trim();
     const checked = $$('.check input[data-cat]:checked').map((i) => i.dataset.cat);
     const policyEnabled = !!(state.settings && state.settings.news_policy_enabled);
@@ -651,6 +696,7 @@
     const params = new URLSearchParams();
     params.set("kinds", allowed.join(","));
     if (qVal) params.set("q", qVal);
+    if (state.newsSource) params.set("source", state.newsSource);
     const data = await api("/v1/news?" + params.toString());
     state.news = data.items || [];
     renderNews();
@@ -701,7 +747,9 @@
   async function loadNewsFeeds() {
     const data = await api("/v1/news/feeds");
     state.feeds = data.feeds || [];
+    state.feedsLoaded = true;
     renderNewsFeedsSettings(data);
+    syncNewsSourceFilter();
     return data;
   }
 
@@ -4588,6 +4636,13 @@
     });
     $("#news-search-btn").addEventListener("click", () => loadNews().catch(() => {}));
     $$('#screen-news .check input[data-cat]').forEach((i) => i.addEventListener("change", () => loadNews().catch(() => {})));
+    const newsSourceSel = $("#news-source-filter");
+    if (newsSourceSel) {
+      newsSourceSel.addEventListener("change", () => {
+        state.newsSource = newsSourceSel.value || "";
+        loadNews().catch(() => {});
+      });
+    }
     $("#news-refresh-btn").addEventListener("click", () => refreshActiveTab());
     $("#news-mark-all-btn").addEventListener("click", () => markAllNewsRead());
     $("#btn-enable-policy-inline").addEventListener("click", async () => {

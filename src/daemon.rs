@@ -2219,6 +2219,9 @@ struct NewsQueryParams {
     limit: Option<usize>,
     #[serde(default)]
     breaking_only: Option<bool>,
+    /// Optional single feed source (feed display name). Blank = all sources.
+    #[serde(default)]
+    source: Option<String>,
 }
 
 async fn news_handler(State(st): State<AppState>, Query(q): Query<NewsQueryParams>) -> Response {
@@ -2232,6 +2235,12 @@ async fn news_handler(State(st): State<AppState>, Query(q): Query<NewsQueryParam
         kinds: kinds.clone(),
         limit: q.limit.unwrap_or(100),
         breaking_only: q.breaking_only.unwrap_or(false),
+        source: q
+            .source
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string),
     };
     match st.db.list_news(&query) {
         Ok(items) => Json(json!({
@@ -3372,7 +3381,7 @@ mod v2_phase1_tests {
         assert!(!reqs.is_empty());
         assert!(reqs.iter().all(|u| !policy_urls.contains(u)), "policy feed contacted while opted out");
         let policy_items = db
-            .list_news(&crate::db::NewsQuery { q: None, kinds: vec!["policy".into()], limit: 50, breaking_only: false })
+            .list_news(&crate::db::NewsQuery { q: None, kinds: vec!["policy".into()], limit: 50, breaking_only: false, source: None })
             .unwrap();
         assert!(policy_items.is_empty());
 
@@ -3633,6 +3642,112 @@ mod v2_phase1_tests {
         let s = String::from_utf8(out).unwrap();
         assert_eq!(s, "d7:comment23:vetting_status=unvetted10:created by17:Omog x (unvetted)4:infod4:name4:testee");
     }
+
+    fn src_story(id: &str, kind: &str, source: &str, title: &str, minute: usize) -> NewsItem {
+        let ts = format!("2026-12-{:02}T{:02}:{:02}:00Z", 1 + minute / 1440, (minute / 60) % 24, minute % 60);
+        NewsItem {
+            id: id.into(),
+            kind: kind.into(),
+            source: source.into(),
+            title: title.into(),
+            url: format!("https://example.invalid/{id}"),
+            summary: format!("summary of {title}"),
+            published_ts: ts.clone(),
+            is_breaking: false,
+            read_at: None,
+            fetched_ts: ts,
+        }
+    }
+
+    fn sources_of(v: &serde_json::Value) -> Vec<String> {
+        v["items"].as_array().unwrap().iter().map(|i| i["source"].as_str().unwrap().to_string()).collect()
+    }
+
+    /// 40 older "Hugging Face Blog" model stories, 30 newer llama.cpp tool stories,
+    /// 25 newer OIF policy stories.
+    fn seed_sources(db: &Database) {
+        for n in 0..40 {
+            db.upsert_news_item(&src_story(&format!("hf{n}"), "models", "Hugging Face Blog", &format!("HF story {n}"), 1000 + n)).unwrap();
+        }
+        for n in 0..30 {
+            db.upsert_news_item(&src_story(&format!("ll{n}"), "tools", "llama.cpp releases", &format!("llama story {n}"), 5000 + n)).unwrap();
+        }
+        for n in 0..25 {
+            db.upsert_news_item(&src_story(&format!("oif{n}"), "policy", "OIF AI Legislation Tracker", &format!("OIF bill {n}"), 8000 + n)).unwrap();
+        }
+    }
+
+    #[tokio::test]
+    async fn news_source_param_filters_single_feed_without_cap_or_starvation() {
+        let st = state();
+        seed_sources(&st.db);
+        let app = build_router(st.clone());
+
+        // Browsing all sources keeps the 15-per-source cap.
+        let (_, body) = call(&app, "GET", "/v1/news?kinds=models,tools&limit=200", None).await;
+        let all = sources_of(&j(&body));
+        assert_eq!(all.iter().filter(|s| *s == "Hugging Face Blog").count(), 15);
+
+        // Drilling into one (older) source returns its full stream, not starved by newer feeds.
+        let (code, body) = call(&app, "GET", "/v1/news?kinds=models,tools&source=Hugging%20Face%20Blog", None).await;
+        assert_eq!(code, StatusCode::OK);
+        let got = sources_of(&j(&body));
+        assert_eq!(got.len(), 40);
+        assert!(got.iter().all(|s| s == "Hugging Face Blog"));
+
+        // Blank / whitespace source behaves like no source (cap still applies).
+        let (_, body) = call(&app, "GET", "/v1/news?kinds=models,tools&limit=200&source=%20%20", None).await;
+        let blank = sources_of(&j(&body));
+        assert_eq!(blank.iter().filter(|s| *s == "Hugging Face Blog").count(), 15);
+
+        // kinds: source outside the requested kinds returns nothing.
+        let (_, body) = call(&app, "GET", "/v1/news?kinds=tools&source=Hugging%20Face%20Blog", None).await;
+        assert!(sources_of(&j(&body)).is_empty());
+
+        // q combines with source.
+        let (_, body) = call(&app, "GET", "/v1/news?kinds=models,tools&source=Hugging%20Face%20Blog&q=story%203", None).await;
+        let q = j(&body);
+        let titles: Vec<String> = q["items"].as_array().unwrap().iter().map(|i| i["title"].as_str().unwrap().to_string()).collect();
+        assert_eq!(titles.len(), 11, "{titles:?}");
+        assert!(sources_of(&q).iter().all(|s| s == "Hugging Face Blog"));
+
+        // Read state: mark two HF stories read; rows keep read_at so All/Unread/Read can split them.
+        for id in ["hf1", "hf2"] {
+            let (c, _) = call(&app, "POST", &format!("/v1/news/{id}/read"), None).await;
+            assert_eq!(c, StatusCode::OK);
+        }
+        let (_, body) = call(&app, "GET", "/v1/news?kinds=models&source=Hugging%20Face%20Blog", None).await;
+        let items = j(&body)["items"].as_array().unwrap().clone();
+        assert_eq!(items.len(), 40);
+        assert_eq!(items.iter().filter(|i| i["read_at"].is_string()).count(), 2);
+        assert_eq!(items.iter().filter(|i| i["read_at"].is_null()).count(), 38);
+    }
+
+    #[tokio::test]
+    async fn news_source_param_never_leaks_policy_when_opted_out() {
+        let st = state();
+        seed_sources(&st.db);
+        assert!(!st.cfg.read().unwrap().news_policy_enabled);
+        let app = build_router(st.clone());
+        for uri in [
+            "/v1/news?kinds=policy&source=OIF%20AI%20Legislation%20Tracker",
+            "/v1/news?kinds=all&source=OIF%20AI%20Legislation%20Tracker",
+            "/v1/news?source=OIF%20AI%20Legislation%20Tracker",
+            "/v1/news?kinds=models,tools,datasets,policy&source=OIF%20AI%20Legislation%20Tracker&q=bill",
+        ] {
+            let (code, body) = call(&app, "GET", uri, None).await;
+            assert_eq!(code, StatusCode::OK, "{uri}");
+            assert!(sources_of(&j(&body)).is_empty(), "policy leaked via {uri}");
+        }
+
+        let (code, _) = call(&app, "POST", "/v1/settings", Some(r#"{"news_policy_enabled":true}"#)).await;
+        assert_eq!(code, StatusCode::OK);
+        let (_, body) = call(&app, "GET", "/v1/news?kinds=policy&source=OIF%20AI%20Legislation%20Tracker", None).await;
+        let got = sources_of(&j(&body));
+        assert_eq!(got.len(), 25, "opted-in policy drill-down bypasses the 15 cap");
+        assert!(got.iter().all(|s| s == "OIF AI Legislation Tracker"));
+    }
+
 }
 
 

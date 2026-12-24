@@ -1947,7 +1947,7 @@ mod oif_tests {
         for d in OifDataset::ALL {
             assert!(mock.requested_urls().contains(&d.data_url()));
         }
-        let browse = db.list_news(&NewsQuery { q: None, kinds: vec!["policy".into()], limit: 500, breaking_only: false }).unwrap();
+        let browse = db.list_news(&NewsQuery { q: None, kinds: vec!["policy".into()], limit: 500, breaking_only: false, source: None }).unwrap();
         let oif_browse: Vec<_> = browse.iter().filter(|i| i.source == OIF_SOURCE_NAME).collect();
         assert_eq!(oif_browse.len(), NEWS_BROWSE_PER_SOURCE_CAP);
         assert_eq!(oif_browse[0].url, "https://legislationtracker.ai/legal?case=umg-recordings-v-distrokid-ddel-2026");
@@ -1956,7 +1956,7 @@ mod oif_tests {
         }
         assert!(oif_browse.iter().all(|i| i.url.starts_with("https://legislationtracker.ai/") && !i.url.contains("/data/")));
         // Search reaches the full stored dataset beyond the 15-item browse cap.
-        let all = db.list_news(&NewsQuery { q: Some("H.R.".into()), kinds: vec!["policy".into()], limit: 500, breaking_only: false }).unwrap();
+        let all = db.list_news(&NewsQuery { q: Some("H.R.".into()), kinds: vec!["policy".into()], limit: 500, breaking_only: false, source: None }).unwrap();
         assert_eq!(all.iter().filter(|i| i.source == OIF_SOURCE_NAME).count(), 25);
     }
 

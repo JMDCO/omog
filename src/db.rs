@@ -1837,6 +1837,11 @@ pub struct NewsQuery {
     pub kinds: Vec<String>,
     pub limit: usize,
     pub breaking_only: bool,
+    /// Optional single feed source (the feed display name stored in `news_items.source`).
+    /// When set (non-blank), only that source's stories are returned and the
+    /// per-source browse cap is bypassed, so drilling into one feed shows its
+    /// full recent stream up to `limit`.
+    pub source: Option<String>,
 }
 
 impl Database {
@@ -1952,8 +1957,15 @@ impl Database {
         if query.breaking_only {
             sql.push_str(" AND is_breaking = 1");
         }
+        // Single-source drill-down: filter in SQL (before LIMIT) so newer stories
+        // from other feeds can never starve the selected feed's page.
+        let source = query.source.as_deref().map(str::trim).filter(|s| !s.is_empty());
+        if let Some(src) = source {
+            sql.push_str(" AND source = ?");
+            binds.push(src.to_string());
+        }
         let searching = query.q.as_deref().map(str::trim).is_some_and(|q| !q.is_empty());
-        if browse_cap && !searching {
+        if browse_cap && !searching && source.is_none() {
             // Per-source cap while browsing: rank each source's stories newest
             // first and keep only the top NEWS_BROWSE_PER_SOURCE_CAP of each.
             // `source` holds the feed's display name, which is unique per feed.
@@ -2964,6 +2976,142 @@ mod news_per_source_cap_tests {
         // Default limit (0 -> 100) behaves like the API default.
         let def = db.list_news(&NewsQuery { kinds: vec!["models".into()], ..Default::default() }).unwrap();
         assert_eq!(def.len(), 39);
+    }
+
+    fn mark_read(db: &Database, id: &str) {
+        db.mark_news_read(id).unwrap();
+    }
+
+    #[test]
+    fn single_source_filter_returns_only_that_source_and_bypasses_browse_cap() {
+        let db = seeded();
+        // NostrFace has 40 stories; browsing caps it at 15, drilling in must not.
+        let items = db
+            .list_news(&NewsQuery {
+                kinds: vec!["models".into()],
+                limit: 100,
+                source: Some("NostrFace RSS (new archives)".into()),
+                ..Default::default()
+            })
+            .unwrap();
+        assert_eq!(items.len(), 40);
+        assert!(items.iter().all(|i| i.source == "NostrFace RSS (new archives)"));
+        assert_newest_first(&items);
+        assert!(items.len() > NEWS_BROWSE_PER_SOURCE_CAP);
+
+        // Whitespace around the source is trimmed; blank means "all sources".
+        let trimmed = db
+            .list_news(&NewsQuery {
+                kinds: vec!["models".into()],
+                limit: 100,
+                source: Some("  NostrFace RSS (new archives) ".into()),
+                ..Default::default()
+            })
+            .unwrap();
+        assert_eq!(trimmed.len(), 40);
+        let blank = db
+            .list_news(&NewsQuery { kinds: vec!["models".into()], limit: 100, source: Some("   ".into()), ..Default::default() })
+            .unwrap();
+        assert_eq!(count_source(&blank, "NostrFace RSS (new archives)"), NEWS_BROWSE_PER_SOURCE_CAP);
+    }
+
+    #[test]
+    fn single_source_filter_is_not_starved_by_newer_items_from_other_feeds() {
+        let db = seeded();
+        // llama.cpp (tools, minute_base 6000) is newer than every Hugging Face story
+        // (models, minute_base 1000). With a tiny limit, filtering by source in SQL
+        // before LIMIT must still return the older Hugging Face stories.
+        let items = db
+            .list_news(&NewsQuery {
+                kinds: vec!["models".into(), "tools".into(), "datasets".into()],
+                limit: 5,
+                source: Some("Hugging Face Blog".into()),
+                ..Default::default()
+            })
+            .unwrap();
+        assert_eq!(items.len(), 5);
+        assert!(items.iter().all(|i| i.source == "Hugging Face Blog"));
+        let all_hf = db
+            .list_news(&NewsQuery {
+                kinds: vec!["models".into(), "tools".into()],
+                limit: 100,
+                source: Some("Hugging Face Blog".into()),
+                ..Default::default()
+            })
+            .unwrap();
+        assert_eq!(all_hf.len(), 10);
+    }
+
+    #[test]
+    fn single_source_filter_combines_with_kinds_search_and_read_state() {
+        let db = seeded();
+        // kinds: asking for a source under a kind it does not belong to yields nothing.
+        let wrong_kind = db
+            .list_news(&NewsQuery {
+                kinds: vec!["tools".into()],
+                limit: 100,
+                source: Some("Hugging Face Blog".into()),
+                ..Default::default()
+            })
+            .unwrap();
+        assert!(wrong_kind.is_empty());
+
+        // q: search narrows within the selected source only.
+        let searched = db
+            .list_news(&NewsQuery {
+                q: Some("story 3".into()),
+                kinds: vec!["models".into(), "tools".into()],
+                limit: 100,
+                source: Some("NostrFace RSS (new archives)".into()),
+                ..Default::default()
+            })
+            .unwrap();
+        // "story 3" matches 3 and 30..39 => 11 stories, all from NostrFace.
+        assert_eq!(searched.len(), 11);
+        assert!(searched.iter().all(|i| i.source == "NostrFace RSS (new archives)" && i.title.contains("story 3")));
+
+        // Read state is carried on each returned row, so the All / Unread / Read
+        // view filter can split a single source's stories.
+        mark_read(&db, "Hugging Face Blog-models-1");
+        mark_read(&db, "Hugging Face Blog-models-2");
+        let hf = db
+            .list_news(&NewsQuery {
+                kinds: vec!["models".into()],
+                limit: 100,
+                source: Some("Hugging Face Blog".into()),
+                ..Default::default()
+            })
+            .unwrap();
+        assert_eq!(hf.len(), 10);
+        assert_eq!(hf.iter().filter(|i| i.read_at.is_some()).count(), 2);
+        assert_eq!(hf.iter().filter(|i| i.read_at.is_none()).count(), 8);
+    }
+
+    #[test]
+    fn single_source_filter_respects_policy_kind_gating() {
+        let db = seeded();
+        for n in 0..20 {
+            db.upsert_news_item(&story("OIF AI Legislation Tracker", "policy", n, 7000)).unwrap();
+        }
+        // Caller (daemon) passes policy-filtered kinds when opted out: policy source hidden.
+        let opted_out = db
+            .list_news(&NewsQuery {
+                kinds: vec!["models".into(), "tools".into(), "datasets".into()],
+                limit: 100,
+                source: Some("OIF AI Legislation Tracker".into()),
+                ..Default::default()
+            })
+            .unwrap();
+        assert!(opted_out.is_empty());
+        let opted_in = db
+            .list_news(&NewsQuery {
+                kinds: vec!["policy".into()],
+                limit: 100,
+                source: Some("OIF AI Legislation Tracker".into()),
+                ..Default::default()
+            })
+            .unwrap();
+        assert_eq!(opted_in.len(), 20);
     }
 }
 

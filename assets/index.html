@@ -368,9 +368,17 @@
     <!-- ======================= 5 · NEWS ======================= -->
     <section class="screen" id="screen-news" aria-label="News">
       <div class="news-controls">
-        <div class="searchbox news-searchbox">
-          <input id="news-search" type="search" placeholder="Search news…   ( / )" aria-label="Search news">
-          <button type="button" id="news-search-btn" aria-label="Search news"><svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2"><circle cx="8.5" cy="8.5" r="5.5"/><path d="M12.8 12.8 18 18"/></svg></button>
+        <div class="news-search-row">
+          <div class="searchbox news-searchbox">
+            <input id="news-search" type="search" placeholder="Search news…   ( / )" aria-label="Search news">
+            <button type="button" id="news-search-btn" aria-label="Search news"><svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2"><circle cx="8.5" cy="8.5" r="5.5"/><path d="M12.8 12.8 18 18"/></svg></button>
+          </div>
+          <label class="news-source-filter" for="news-source-filter" data-tooltip="Show stories from one feed at a time, filtered to the categories you have checked." data-tooltip-pos="bottom">
+            <span class="news-source-label">Sources</span>
+            <select id="news-source-filter" aria-label="Filter by source">
+              <option value="">All sources</option>
+            </select>
+          </label>
         </div>
         <div class="checks" role="group" aria-label="Feed categories">
           <label class="check"><input type="checkbox" data-cat="models" checked><span class="box"></span>Models</label>
