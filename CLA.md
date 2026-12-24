@@ -24,7 +24,7 @@ By submitting a contribution, you grant to **Mick Jay** and the **Omog project**
 - use, reproduce, and prepare derivative works of your contribution;
 - publicly display and publicly perform your contribution;
 - sublicense and distribute your contribution; and
-- **relicense** your contribution, alone or as part of Omog, under Omog's current license, `MITNC-1.0` (MIT + NO CLAUDE), or under any future license chosen for the Omog project, subject to Section 5 (Contributor Advisory Vote on License Changes).
+- **relicense** your contribution, alone or as part of Omog, under Omog's current license, `MITNC-1.1` (MIT + No Capture), or under any future license chosen for the Omog project, subject to Section 5 (Contributor Advisory Vote on License Changes).
 
 ## 3. Patent License Grant
 
@@ -45,7 +45,7 @@ By submitting a contribution, you represent that:
 
 ## 5. Contributor Advisory Vote on License Changes
 
-The Maintainer commits that **before any future change to Omog's license** (for example, moving off `MITNC-1.0` to an OSI-approved open-source license or to another license), the Maintainer will:
+The Maintainer commits that **before any future change to Omog's license** (for example, moving off `MITNC-1.1` to an OSI-approved open-source license or to another license), the Maintainer will:
 
 1. post a **public notice**, such as a GitHub Discussion or Issue, describing the proposed change and the reasons for it, at least **14 days in advance**; and
 2. hold a **non-binding advisory vote** open to **merged contributors** (people whose contributions have been accepted into Omog) during that notice period.

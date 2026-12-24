@@ -1263,7 +1263,7 @@ impl TuiState {
             return format!("News up to date (cached){suffix}");
         }
         let before = db
-            .list_news(&NewsQuery { kinds: vec!["models".into(), "tools".into(), "datasets".into(), "policy".into()], limit: 500, ..Default::default() })
+            .list_news_uncapped(&NewsQuery { kinds: vec!["models".into(), "tools".into(), "datasets".into(), "policy".into()], limit: 500, ..Default::default() })
             .map(|v| v.len())
             .unwrap_or(0);
         let poller = crate::news::NewsPoller::for_config(&self.cfg, self.news_fetcher.clone());
@@ -1271,7 +1271,7 @@ impl TuiState {
             Ok(_) => {
                 self.news_last_poll = Some(Instant::now());
                 let after = db
-                    .list_news(&NewsQuery { kinds: vec!["models".into(), "tools".into(), "datasets".into(), "policy".into()], limit: 500, ..Default::default() })
+                    .list_news_uncapped(&NewsQuery { kinds: vec!["models".into(), "tools".into(), "datasets".into(), "policy".into()], limit: 500, ..Default::default() })
                     .map(|v| v.len())
                     .unwrap_or(0);
                 format!("News refreshed · {} new{suffix}", after.saturating_sub(before))

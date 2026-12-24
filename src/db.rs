@@ -1682,6 +1682,9 @@ pub struct NewsItem {
     pub fetched_ts: String,
 }
 
+/// Max newest stories kept per feed source when browsing News without a search query.
+pub const NEWS_BROWSE_PER_SOURCE_CAP: usize = 15;
+
 #[derive(Debug, Clone, Default)]
 pub struct NewsQuery {
     pub q: Option<String>,
@@ -1764,7 +1767,25 @@ impl Database {
         Ok(item)
     }
 
+    /// News stories for the News view (Web UI `/v1/news` and the TUI News tab).
+    ///
+    /// Browsing without a search query keeps at most [`NEWS_BROWSE_PER_SOURCE_CAP`]
+    /// newest stories per feed source, so a high-volume feed (e.g. NostrFace)
+    /// cannot bury the other feeds in the same category. A non-empty search query
+    /// searches every stored story with no per-source cap. The result is always
+    /// newest first (`published_ts DESC, fetched_ts DESC`) and limited to
+    /// `query.limit` (default 100, max 500).
     pub fn list_news(&self, query: &NewsQuery) -> Result<Vec<NewsItem>> {
+        self.list_news_with_cap(query, true)
+    }
+
+    /// Every matching stored story, newest first, with no per-source browse cap.
+    /// Used for internal counts (e.g. the TUI "News refreshed · N new" message).
+    pub fn list_news_uncapped(&self, query: &NewsQuery) -> Result<Vec<NewsItem>> {
+        self.list_news_with_cap(query, false)
+    }
+
+    fn list_news_with_cap(&self, query: &NewsQuery, browse_cap: bool) -> Result<Vec<NewsItem>> {
         if query.kinds.is_empty() {
             return Ok(Vec::new());
         }
@@ -1785,6 +1806,21 @@ impl Database {
         }
         if query.breaking_only {
             sql.push_str(" AND is_breaking = 1");
+        }
+        let searching = query.q.as_deref().map(str::trim).is_some_and(|q| !q.is_empty());
+        if browse_cap && !searching {
+            // Per-source cap while browsing: rank each source's stories newest
+            // first and keep only the top NEWS_BROWSE_PER_SOURCE_CAP of each.
+            // `source` holds the feed's display name, which is unique per feed.
+            sql = format!(
+                "WITH matched AS ({sql}), ranked AS (
+                   SELECT matched.*, ROW_NUMBER() OVER (
+                     PARTITION BY source ORDER BY published_ts DESC, fetched_ts DESC, id ASC
+                   ) AS source_rank FROM matched
+                 )
+                 SELECT id, kind, source, title, url, summary, published_ts, is_breaking, read_at, fetched_ts
+                 FROM ranked WHERE source_rank <= {NEWS_BROWSE_PER_SOURCE_CAP}"
+            );
         }
         sql.push_str(" ORDER BY published_ts DESC, fetched_ts DESC LIMIT ?");
         let limit = if query.limit == 0 { 100 } else { query.limit.min(500) };
@@ -2585,5 +2621,157 @@ mod news_stored_row_normalization_tests {
             .query_row("SELECT url FROM news_items WHERE id = 'd-old'", [], |r| r.get(0))
             .unwrap();
         assert!(stored.starts_with("https://openface.co/api/v1/repos/dataset/"));
+    }
+}
+
+#[cfg(test)]
+mod news_per_source_cap_tests {
+    use super::*;
+
+    fn story(source: &str, kind: &str, n: usize, minute_base: i64) -> NewsItem {
+        // Higher n = newer. Timestamps are unique and ordered by n.
+        let mins = minute_base + n as i64;
+        let ts = format!("2026-12-{:02}T{:02}:{:02}:00Z", 1 + mins / 1440, (mins / 60) % 24, mins % 60);
+        NewsItem {
+            id: format!("{source}-{kind}-{n}"),
+            kind: kind.into(),
+            source: source.into(),
+            title: format!("{source} story {n}"),
+            url: format!("https://example.invalid/{source}/{kind}/{n}"),
+            summary: format!("Summary {n} from {source}"),
+            published_ts: ts.clone(),
+            is_breaking: false,
+            read_at: None,
+            fetched_ts: ts,
+        }
+    }
+
+    /// 40 newer NostrFace stories plus 10/8/6 older stories from three other models feeds,
+    /// interleaved with tools/datasets stories from other feeds.
+    fn seeded() -> Database {
+        let db = Database::open_in_memory().unwrap();
+        for n in 0..40 {
+            db.upsert_news_item(&story("NostrFace RSS (new archives)", "models", n, 5000)).unwrap();
+        }
+        for n in 0..10 {
+            db.upsert_news_item(&story("Hugging Face Blog", "models", n, 1000)).unwrap();
+        }
+        for n in 0..8 {
+            db.upsert_news_item(&story("Ollama Blog", "models", n, 2000)).unwrap();
+        }
+        for n in 0..6 {
+            db.upsert_news_item(&story("EleutherAI Blog", "models", n, 3000)).unwrap();
+        }
+        for n in 0..30 {
+            db.upsert_news_item(&story("llama.cpp releases", "tools", n, 6000)).unwrap();
+        }
+        for n in 0..25 {
+            db.upsert_news_item(&story("Common Crawl Blog", "datasets", n, 4000)).unwrap();
+        }
+        db
+    }
+
+    fn count_source(items: &[NewsItem], source: &str) -> usize {
+        items.iter().filter(|i| i.source == source).count()
+    }
+
+    fn assert_newest_first(items: &[NewsItem]) {
+        for w in items.windows(2) {
+            let a = (&w[0].published_ts, &w[0].fetched_ts);
+            let b = (&w[1].published_ts, &w[1].fetched_ts);
+            assert!(a >= b, "not newest-first: {a:?} then {b:?}");
+        }
+    }
+
+    #[test]
+    fn browsing_models_caps_high_volume_feed_and_surfaces_other_feeds() {
+        let db = seeded();
+        let items = db
+            .list_news(&NewsQuery { kinds: vec!["models".into()], limit: 100, ..Default::default() })
+            .unwrap();
+        assert_eq!(count_source(&items, "NostrFace RSS (new archives)"), NEWS_BROWSE_PER_SOURCE_CAP);
+        assert_eq!(count_source(&items, "Hugging Face Blog"), 10);
+        assert_eq!(count_source(&items, "Ollama Blog"), 8);
+        assert_eq!(count_source(&items, "EleutherAI Blog"), 6);
+        assert_eq!(items.len(), 15 + 10 + 8 + 6);
+        assert!(items.iter().all(|i| i.kind == "models"));
+        // The kept NostrFace stories are its 15 newest (n = 25..39).
+        let mut kept: Vec<usize> = items
+            .iter()
+            .filter(|i| i.source == "NostrFace RSS (new archives)")
+            .map(|i| i.title.rsplit(' ').next().unwrap().parse().unwrap())
+            .collect();
+        kept.sort_unstable();
+        assert_eq!(kept, (25..40).collect::<Vec<_>>());
+        assert_newest_first(&items);
+    }
+
+    #[test]
+    fn browsing_all_categories_caps_each_source_across_kinds() {
+        let db = seeded();
+        let kinds: Vec<String> = ["models", "tools", "datasets"].iter().map(|k| k.to_string()).collect();
+        let items = db.list_news(&NewsQuery { kinds: kinds.clone(), limit: 100, ..Default::default() }).unwrap();
+        assert_eq!(count_source(&items, "NostrFace RSS (new archives)"), 15);
+        assert_eq!(count_source(&items, "llama.cpp releases"), 15);
+        assert_eq!(count_source(&items, "Common Crawl Blog"), 15);
+        assert_eq!(count_source(&items, "Hugging Face Blog"), 10);
+        assert_eq!(count_source(&items, "Ollama Blog"), 8);
+        assert_eq!(count_source(&items, "EleutherAI Blog"), 6);
+        assert_newest_first(&items);
+
+        // Whitespace-only query counts as browsing, so the cap still applies.
+        let ws = db
+            .list_news(&NewsQuery { q: Some("   ".into()), kinds, limit: 100, ..Default::default() })
+            .unwrap();
+        assert_eq!(ws.len(), items.len());
+    }
+
+    #[test]
+    fn search_queries_are_not_capped_per_source() {
+        let db = seeded();
+        let hits = db
+            .list_news(&NewsQuery {
+                q: Some("NostrFace".into()),
+                kinds: vec!["models".into()],
+                limit: 100,
+                ..Default::default()
+            })
+            .unwrap();
+        assert_eq!(hits.len(), 40, "search must return every matching stored story");
+        assert_eq!(count_source(&hits, "NostrFace RSS (new archives)"), 40);
+        assert_newest_first(&hits);
+
+        let by_title = db
+            .list_news(&NewsQuery {
+                q: Some("story".into()),
+                kinds: vec!["models".into()],
+                limit: 500,
+                ..Default::default()
+            })
+            .unwrap();
+        assert_eq!(by_title.len(), 40 + 10 + 8 + 6);
+        assert_newest_first(&by_title);
+    }
+
+    #[test]
+    fn uncapped_listing_counts_every_stored_story() {
+        let db = seeded();
+        let kinds: Vec<String> = ["models", "tools", "datasets"].iter().map(|k| k.to_string()).collect();
+        let all = db.list_news_uncapped(&NewsQuery { kinds, limit: 500, ..Default::default() }).unwrap();
+        assert_eq!(all.len(), 40 + 10 + 8 + 6 + 30 + 25);
+        assert_newest_first(&all);
+    }
+
+    #[test]
+    fn browse_limit_applies_after_cap_and_keeps_newest_first() {
+        let db = seeded();
+        let items = db
+            .list_news(&NewsQuery { kinds: vec!["models".into()], limit: 20, ..Default::default() })
+            .unwrap();
+        assert_eq!(items.len(), 20);
+        assert_newest_first(&items);
+        // Default limit (0 -> 100) behaves like the API default.
+        let def = db.list_news(&NewsQuery { kinds: vec!["models".into()], ..Default::default() }).unwrap();
+        assert_eq!(def.len(), 39);
     }
 }
