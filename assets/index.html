@@ -131,12 +131,11 @@
 
       <div class="ticker" id="ticker" role="status" aria-label="News ticker" hidden>
         <span class="eyebrow">News</span>
-        <span class="idx" id="tick-idx">[1/5]</span>
         <span class="tag model" id="tick-cat">[MODEL]</span>
         <span class="headline"><button type="button" class="open" id="tick-open" style="background:none;border:0;padding:0;color:inherit;font:inherit;cursor:pointer;text-align:left;width:100%"><span id="tick-text"></span></button></span>
         <span class="nav" role="group" aria-label="Ticker controls">
           <button type="button" id="tick-prev" aria-label="Previous headline">&lt;</button>
-          <span class="bars" id="tick-bars" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span>
+          <span class="idx" id="tick-idx">[1/6]</span>
           <button type="button" id="tick-next" aria-label="Next headline">&gt;</button>
         </span>
         <a class="open" href="#tab=news" data-go="news" id="tick-open-news">Open News →</a>
@@ -152,30 +151,37 @@
             <button type="button" id="search-run-btn" aria-label="Run search"><svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2"><circle cx="8.5" cy="8.5" r="5.5"/><path d="M12.8 12.8 18 18"/></svg></button>
           </div>
         </div>
-        <div class="filters">
-          <span class="eyebrow">Filters</span>
-          <button class="chip" type="button" data-search-cat="all" data-radio aria-pressed="true">All</button>
-          <button class="chip" type="button" data-search-cat="model" data-radio aria-pressed="false">Models</button>
-          <button class="chip" type="button" data-search-cat="tool" data-radio aria-pressed="false">Tools</button>
-          <button class="chip" type="button" data-search-cat="dataset" data-radio aria-pressed="false">Datasets</button>
-          <span class="fdiv" aria-hidden="true"></span>
-          <button class="chip" type="button" id="filter-fits" aria-pressed="false">Fits my rig</button>
-          <button class="chip" type="button" id="filter-endangered" aria-pressed="false">Endangered &lt; 5 seeds</button>
-          <span class="fdiv" aria-hidden="true"></span>
-          <select class="chip-select" id="filter-hub" aria-label="Filter by Hub">
-            <option value="all">Hub: All</option>
-          </select>
-          <select class="chip-select" id="filter-sort" aria-label="Sort results">
-            <option value="relevance">Sort: Relevance</option>
-            <option value="trending">Sort: Trending</option>
-            <option value="likes">Sort: Likes</option>
-            <option value="seeders">Sort: Seeders</option>
-            <option value="recent">Sort: Recent</option>
-            <option value="vram">Sort: VRAM</option>
-            <option value="name">Sort: Name</option>
-          </select>
-          <div class="right">
-            <span class="fdiv" aria-hidden="true"></span>
+        <div class="filters filterbar">
+          <div class="filter-main">
+            <div class="filter-head"><span class="eyebrow">Filters</span></div>
+            <div class="filter-line">
+              <div class="filter-group filter-selects">
+                <select class="chip-select" id="filter-hub" aria-label="Filter by Hub">
+                  <option value="all">Hub: All</option>
+                </select>
+                <select class="chip-select" id="filter-sort" aria-label="Sort results">
+                  <option value="relevance">Sort: Relevance</option>
+                  <option value="trending">Sort: Trending</option>
+                  <option value="likes">Sort: Likes</option>
+                  <option value="seeders">Sort: Seeders</option>
+                  <option value="recent">Sort: Recent</option>
+                  <option value="vram">Sort: VRAM</option>
+                  <option value="name">Sort: Name</option>
+                </select>
+              </div>
+              <div class="filter-group filter-cats" role="group" aria-label="Category">
+                <button class="chip" type="button" data-search-cat="all" data-radio aria-pressed="true">All</button>
+                <button class="chip" type="button" data-search-cat="model" data-radio aria-pressed="false">Models</button>
+                <button class="chip" type="button" data-search-cat="tool" data-radio aria-pressed="false">Tools</button>
+                <button class="chip" type="button" data-search-cat="dataset" data-radio aria-pressed="false">Datasets</button>
+              </div>
+              <div class="filter-group filter-toggles" role="group" aria-label="Filter toggles">
+                <label class="check chip-check"><input type="checkbox" id="filter-fits"><span class="box" aria-hidden="true"></span>Fits my rig</label>
+                <label class="check chip-check"><input type="checkbox" id="filter-endangered"><span class="box" aria-hidden="true"></span>Endangered &lt; 5 seeds</label>
+              </div>
+            </div>
+          </div>
+          <div class="filter-vetting">
             <span class="avnv-label">VETTING</span>
             <div class="avnv" data-group="search" role="group" aria-label="Vetting filter">
               <button type="button" data-mode="A" aria-pressed="false" title="All · vetted and not vetted" data-tip="All · vetted and not vetted">A</button>
@@ -214,51 +220,57 @@
         <button class="subtab" type="button" role="tab" data-sub="giveback" aria-selected="false">GIVE-BACK <span class="pill off gb-state" id="traffic-gb-pill">OFF</span></button>
       </div>
 
-      <div class="filters" id="traffic-filters">
-        <span class="eyebrow">Filter</span>
-        <button class="chip" type="button" data-traffic-stage="all" data-radio aria-pressed="true">All stages</button>
-        <button class="chip" type="button" data-traffic-stage="downloading" data-radio aria-pressed="false">Downloading</button>
-        <button class="chip" type="button" data-traffic-stage="vetting" data-radio aria-pressed="false">Vetting</button>
-        <button class="chip" type="button" data-traffic-stage="seeding" data-radio aria-pressed="false">Seeding</button>
-        <span class="fdiv" aria-hidden="true"></span>
-        <select class="chip-select" id="traffic-filter-status" aria-label="Filter by status">
-          <option value="all">Status: All</option>
-          <option value="active">Status: Active</option>
-          <option value="complete">Status: Complete</option>
-          <option value="vetting">Status: Vetting</option>
-        </select>
-        <select class="chip-select" id="traffic-filter-source" aria-label="Filter by source tier">
-          <option value="all">Source: All</option>
-        </select>
-        <select class="chip-select" id="traffic-filter-size" aria-label="Filter by size">
-          <option value="all">Size: All</option>
-          <option value="small">Size: &lt; 5 GB</option>
-          <option value="medium">Size: 5–20 GB</option>
-          <option value="large">Size: &gt; 20 GB</option>
-        </select>
-        <select class="chip-select" id="traffic-filter-stage" aria-label="Filter by stage">
-          <option value="all">Stage: All</option>
-          <option value="downloading">Stage: Downloading</option>
-          <option value="vetting">Stage: Vetting</option>
-          <option value="seeding">Stage: Seeding</option>
-        </select>
-        <span class="fdiv" aria-hidden="true"></span>
-        <button class="chip" type="button" id="traffic-endangered" aria-pressed="false">Endangered &lt; 5 seeds</button>
-        <span class="fdiv" aria-hidden="true"></span>
-        <select class="chip-select" id="traffic-sort" aria-label="Sort transfers">
-          <option value="progress">Sort: Progress</option>
-          <option value="size">Sort: Size</option>
-          <option value="recent">Sort: Recent</option>
-          <option value="name">Sort: Name</option>
-        </select>
-        <div class="right">
-          <span class="fdiv" aria-hidden="true"></span>
-          <span class="avnv-label">VETTING</span>
-          <div class="avnv" data-group="traffic" role="group" aria-label="Vetting filter">
-            <button type="button" data-mode="A" aria-pressed="false" title="All · vetted and not vetted" data-tip="All · vetted and not vetted">A</button>
-            <button type="button" data-mode="V" aria-pressed="true" title="V · Vetted" data-tip="V · Vetted">V</button>
-            <button type="button" data-mode="NV" aria-pressed="false" title="NV · Not vetted" data-tip="NV · Not vetted">NV</button>
+      <div class="filters filterbar" id="traffic-filters">
+        <div class="filter-main">
+          <div class="filter-head"><span class="eyebrow">Filters</span></div>
+          <div class="filter-line">
+            <div class="filter-group filter-selects">
+              <select class="chip-select" id="traffic-filter-status" aria-label="Filter by status">
+                <option value="all">Status: All</option>
+                <option value="active">Status: Active</option>
+                <option value="complete">Status: Complete</option>
+                <option value="vetting">Status: Vetting</option>
+              </select>
+              <select class="chip-select" id="traffic-filter-source" aria-label="Filter by source tier">
+                <option value="all">Source: All</option>
+              </select>
+              <select class="chip-select" id="traffic-filter-size" aria-label="Filter by size">
+                <option value="all">Size: All</option>
+                <option value="small">Size: &lt; 5 GB</option>
+                <option value="medium">Size: 5–20 GB</option>
+                <option value="large">Size: &gt; 20 GB</option>
+              </select>
+              <select class="chip-select" id="traffic-filter-stage" aria-label="Filter by stage">
+                <option value="all">Stage: All</option>
+                <option value="downloading">Stage: Downloading</option>
+                <option value="vetting">Stage: Vetting</option>
+                <option value="seeding">Stage: Seeding</option>
+              </select>
+              <select class="chip-select" id="traffic-sort" aria-label="Sort transfers">
+                <option value="progress">Sort: Progress</option>
+                <option value="size">Sort: Size</option>
+                <option value="recent">Sort: Recent</option>
+                <option value="name">Sort: Name</option>
+              </select>
+            </div>
+            <div class="filter-group filter-cats" role="group" aria-label="Stage">
+              <button class="chip" type="button" data-traffic-stage="all" data-radio aria-pressed="true">All stages</button>
+              <button class="chip" type="button" data-traffic-stage="downloading" data-radio aria-pressed="false">Downloading</button>
+              <button class="chip" type="button" data-traffic-stage="vetting" data-radio aria-pressed="false">Vetting</button>
+              <button class="chip" type="button" data-traffic-stage="seeding" data-radio aria-pressed="false">Seeding</button>
+            </div>
+            <div class="filter-group filter-toggles" role="group" aria-label="Filter toggles">
+              <label class="check chip-check"><input type="checkbox" id="traffic-endangered"><span class="box" aria-hidden="true"></span>Endangered &lt; 5 seeds</label>
+            </div>
           </div>
+        </div>
+        <div class="filter-vetting">
+          <span class="avnv-label">VETTING</span>
+            <div class="avnv" data-group="traffic" role="group" aria-label="Vetting filter">
+              <button type="button" data-mode="A" aria-pressed="false" title="All · vetted and not vetted" data-tip="All · vetted and not vetted">A</button>
+              <button type="button" data-mode="V" aria-pressed="true" title="V · Vetted" data-tip="V · Vetted">V</button>
+              <button type="button" data-mode="NV" aria-pressed="false" title="NV · Not vetted" data-tip="NV · Not vetted">NV</button>
+            </div>
         </div>
       </div>
 
@@ -314,30 +326,34 @@
         <button class="subtab" type="button" role="tab" data-sub="datasets" aria-selected="false">Datasets</button>
       </div>
 
-      <div class="filters">
-        <span class="eyebrow">Archive</span>
-        <span class="mono muted" id="library-root" style="font-size:var(--omog-fs-xs)"></span>
-        <select class="chip-select" id="library-filter-org" aria-label="Filter by org"><option value="all">Org: All</option></select>
-        <select class="chip-select" id="library-filter-format" aria-label="Filter by format"><option value="all">Format: All</option></select>
-        <select class="chip-select" id="library-filter-ready" aria-label="Filter by ready for"><option value="all">Ready for: All</option></select>
-        <select class="chip-select" id="library-filter-category" aria-label="Filter by category"><option value="all">Category: All</option></select>
-        <span class="fdiv" aria-hidden="true"></span>
-        <button class="chip" type="button" id="library-seeding-only" aria-pressed="false">Seeding only</button>
-        <span class="fdiv" aria-hidden="true"></span>
-        <select class="chip-select" id="library-sort" aria-label="Sort library">
-          <option value="name">Sort: Name</option>
-          <option value="recent">Sort: Recent</option>
-          <option value="org">Sort: Org</option>
-          <option value="category">Sort: Category</option>
-        </select>
-        <div class="right">
-          <span class="fdiv" aria-hidden="true"></span>
-          <span class="avnv-label">VETTING</span>
-          <div class="avnv" data-group="library" role="group" aria-label="Vetting filter">
-            <button type="button" data-mode="A" aria-pressed="false" title="All · vetted and not vetted" data-tip="All · vetted and not vetted">A</button>
-            <button type="button" data-mode="V" aria-pressed="true" title="V · Vetted" data-tip="V · Vetted">V</button>
-            <button type="button" data-mode="NV" aria-pressed="false" title="NV · Not vetted" data-tip="NV · Not vetted">NV</button>
+      <div class="filters filterbar">
+        <div class="filter-main">
+          <div class="filter-head"><span class="eyebrow">Filters</span> <span class="mono muted" id="library-root" style="font-size:var(--omog-fs-xs)"></span></div>
+          <div class="filter-line">
+            <div class="filter-group filter-selects">
+              <select class="chip-select" id="library-filter-org" aria-label="Filter by org"><option value="all">Org: All</option></select>
+              <select class="chip-select" id="library-filter-format" aria-label="Filter by format"><option value="all">Format: All</option></select>
+              <select class="chip-select" id="library-filter-ready" aria-label="Filter by ready for"><option value="all">Ready for: All</option></select>
+              <select class="chip-select" id="library-filter-category" aria-label="Filter by category"><option value="all">Category: All</option></select>
+              <select class="chip-select" id="library-sort" aria-label="Sort library">
+                <option value="name">Sort: Name</option>
+                <option value="recent">Sort: Recent</option>
+                <option value="org">Sort: Org</option>
+                <option value="category">Sort: Category</option>
+              </select>
+            </div>
+            <div class="filter-group filter-toggles" role="group" aria-label="Filter toggles">
+              <label class="check chip-check"><input type="checkbox" id="library-seeding-only"><span class="box" aria-hidden="true"></span>Seeding only</label>
+            </div>
           </div>
+        </div>
+        <div class="filter-vetting">
+          <span class="avnv-label">VETTING</span>
+            <div class="avnv" data-group="library" role="group" aria-label="Vetting filter">
+              <button type="button" data-mode="A" aria-pressed="false" title="All · vetted and not vetted" data-tip="All · vetted and not vetted">A</button>
+              <button type="button" data-mode="V" aria-pressed="true" title="V · Vetted" data-tip="V · Vetted">V</button>
+              <button type="button" data-mode="NV" aria-pressed="false" title="NV · Not vetted" data-tip="NV · Not vetted">NV</button>
+            </div>
         </div>
       </div>
 
@@ -368,7 +384,7 @@
     <!-- ======================= 5 · NEWS ======================= -->
     <section class="screen" id="screen-news" aria-label="News">
       <div class="news-controls">
-        <div class="searchbox">
+        <div class="searchbox news-searchbox">
           <input id="news-search" type="search" placeholder="Search news…   ( / )" aria-label="Search news">
           <button type="button" id="news-search-btn" aria-label="Search news"><svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2"><circle cx="8.5" cy="8.5" r="5.5"/><path d="M12.8 12.8 18 18"/></svg></button>
         </div>
@@ -437,7 +453,7 @@
             <div class="toggle-row">
               <div class="txt">
                 <b>Show Dashboard News Ticker</b>
-                <span>Stepped Top-5 rotating headlines strip on Dashboard.</span>
+                <span>Stepped rotating headlines strip on Dashboard: the newest 2 stories from each story type (6, or 8 with Policy).</span>
               </div>
               <button class="switch" type="button" role="switch" id="sw-show-ticker" aria-checked="true" aria-label="Show Dashboard News Ticker"><span class="st">ON</span></button>
             </div>

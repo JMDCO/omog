@@ -1792,6 +1792,36 @@ impl Database {
         Ok(out)
     }
 
+    /// Dashboard ticker selection: the newest per_kind stories from each allowed
+    /// kind, in the order the kinds are given (Models, Tools, Datasets, then Policy
+    /// when opted in). Kinds with fewer than per_kind stories contribute what they
+    /// have, so the ticker length is at most per_kind * kinds.len() (6, or 8 with
+    /// Policy) and [1/N] always matches the real length. Within a kind: newest first.
+    pub fn news_ticker_balanced(&self, kinds: &[String], per_kind: usize) -> Result<Vec<NewsItem>> {
+        let mut out = Vec::new();
+        if per_kind == 0 {
+            return Ok(out);
+        }
+        let conn = self.conn.lock().expect("db lock poisoned");
+        let mut stmt = conn.prepare(
+            "SELECT id, kind, source, title, url, summary, published_ts, is_breaking, read_at, fetched_ts
+             FROM news_items WHERE kind = ?1
+             ORDER BY published_ts DESC, fetched_ts DESC, id ASC LIMIT ?2",
+        )?;
+        let mut seen: Vec<&String> = Vec::new();
+        for kind in kinds {
+            if seen.contains(&kind) {
+                continue;
+            }
+            seen.push(kind);
+            let rows = stmt.query_map(params![kind, per_kind as i64], Self::news_row)?;
+            for r in rows {
+                out.push(r?);
+            }
+        }
+        Ok(out)
+    }
+
     /// Top N ticker items: breaking first, then most recent, restricted to allowed kinds.
     pub fn news_ticker(&self, kinds: &[String], limit: usize) -> Result<Vec<NewsItem>> {
         if kinds.is_empty() {
@@ -2351,5 +2381,86 @@ mod tests {
             .map(|h| h.item.id)
             .collect();
         assert_eq!(ids, vec!["model:someone/quiet-model".to_string()]);
+    }
+
+    // ---- Dashboard ticker: newest 2 stories per enabled kind (DBS-59) ----
+    fn ticker_item(db: &Database, id: &str, kind: &str, day: u32) {
+        let ts = format!("2026-12-{day:02}T10:00:00Z");
+        let item = NewsItem {
+            id: id.into(),
+            kind: kind.into(),
+            source: "Test".into(),
+            title: format!("story {id}"),
+            url: format!("https://example.invalid/{id}"),
+            summary: String::new(),
+            published_ts: ts.clone(),
+            is_breaking: false,
+            read_at: None,
+            fetched_ts: ts,
+        };
+        db.upsert_news_item(&item).unwrap();
+    }
+
+    fn ticker_ids(items: &[NewsItem]) -> Vec<String> {
+        items.iter().map(|i| i.id.clone()).collect()
+    }
+
+    fn kinds(list: &[&str]) -> Vec<String> {
+        list.iter().map(|s| s.to_string()).collect()
+    }
+
+    #[test]
+    fn ticker_balanced_six_stories_policy_off_two_per_kind_newest_first() {
+        let db = Database::open_in_memory().unwrap();
+        for (i, d) in [10u32, 11, 12, 13].iter().enumerate() {
+            ticker_item(&db, &format!("m{i}"), "models", *d);
+        }
+        // A noisy datasets category must not dominate the ticker.
+        for (i, d) in [1u32, 2, 3, 4, 5, 6, 7, 20].iter().enumerate() {
+            ticker_item(&db, &format!("d{i}"), "datasets", *d);
+        }
+        for (i, d) in [14u32, 15, 16].iter().enumerate() {
+            ticker_item(&db, &format!("t{i}"), "tools", *d);
+        }
+        ticker_item(&db, "p0", "policy", 22);
+        let got = db.news_ticker_balanced(&kinds(&["models", "tools", "datasets"]), 2).unwrap();
+        assert_eq!(ticker_ids(&got), vec!["m3", "m2", "t2", "t1", "d7", "d6"]);
+        assert_eq!(got.len(), 6);
+    }
+
+    #[test]
+    fn ticker_balanced_eight_stories_when_policy_enabled() {
+        let db = Database::open_in_memory().unwrap();
+        for (i, d) in [10u32, 11, 12].iter().enumerate() {
+            ticker_item(&db, &format!("m{i}"), "models", *d);
+            ticker_item(&db, &format!("t{i}"), "tools", *d);
+            ticker_item(&db, &format!("d{i}"), "datasets", *d);
+            ticker_item(&db, &format!("p{i}"), "policy", *d);
+        }
+        let got = db
+            .news_ticker_balanced(&kinds(&["models", "tools", "datasets", "policy"]), 2)
+            .unwrap();
+        assert_eq!(ticker_ids(&got), vec!["m2", "m1", "t2", "t1", "d2", "d1", "p2", "p1"]);
+        assert_eq!(got.len(), 8);
+    }
+
+    #[test]
+    fn ticker_balanced_handles_kinds_with_fewer_than_two_stories() {
+        let db = Database::open_in_memory().unwrap();
+        ticker_item(&db, "m0", "models", 10);
+        ticker_item(&db, "d0", "datasets", 9);
+        ticker_item(&db, "d1", "datasets", 8);
+        ticker_item(&db, "d2", "datasets", 7);
+        // tools: none, models: one, policy: one
+        ticker_item(&db, "p0", "policy", 6);
+        let got = db
+            .news_ticker_balanced(&kinds(&["models", "tools", "datasets", "policy"]), 2)
+            .unwrap();
+        assert_eq!(ticker_ids(&got), vec!["m0", "d0", "d1", "p0"]);
+        // empty kinds list -> empty ticker
+        assert!(db.news_ticker_balanced(&[], 2).unwrap().is_empty());
+        // empty database -> empty ticker
+        let empty = Database::open_in_memory().unwrap();
+        assert!(empty.news_ticker_balanced(&kinds(&["models"]), 2).unwrap().is_empty());
     }
 }

@@ -994,10 +994,6 @@
     cat.className = "tag " + (it.kind === "tools" ? "tool" : it.kind === "datasets" ? "dataset" : it.kind === "policy" ? "policy" : "model");
     cat.textContent = "[" + String(it.kind || "model").toUpperCase() + "]";
     $("#tick-text").textContent = it.title + (it.source ? " — " + it.source : "");
-    const bars = $("#tick-bars");
-    if (bars) {
-      bars.innerHTML = items.map((_, i) => '<i class="' + (i === idx ? "on" : "") + '"></i>').join("");
-    }
   }
 
   function startTicker() {
@@ -3321,14 +3317,6 @@
       });
     });
 
-    /* Ticker step bars jump to that headline */
-    $("#tick-bars").addEventListener("click", (e) => {
-      const bars = Array.from($("#tick-bars").children);
-      const i = bars.indexOf(e.target);
-      if (i >= 0 && i < state.tickerItems.length) { state.tickIdx = i; renderTicker(); }
-    });
-    $("#tick-bars").style.cursor = "pointer";
-    $("#tick-bars").removeAttribute("aria-hidden");
 
     /* Need Attention jumps */
     $("#attn-body").addEventListener("click", (e) => {
@@ -3373,16 +3361,15 @@
       $$("[data-search-cat]").forEach((x) => x.setAttribute("aria-pressed", String(x === b)));
       loadDrops().catch(() => {});
     }));
-    $("#filter-fits").addEventListener("click", (e) => {
-      state.searchFits = !state.searchFits;
+    /* Filter toggles are real checkboxes (label click / Space toggles natively). */
+    $("#filter-fits").addEventListener("change", (e) => {
+      state.searchFits = e.currentTarget.checked;
       state.searchLimit = 100;
-      e.currentTarget.setAttribute("aria-pressed", String(state.searchFits));
       renderSearchResults();
     });
-    $("#filter-endangered").addEventListener("click", (e) => {
-      state.searchEndangered = !state.searchEndangered;
+    $("#filter-endangered").addEventListener("change", (e) => {
+      state.searchEndangered = e.currentTarget.checked;
       state.searchLimit = 100;
-      e.currentTarget.setAttribute("aria-pressed", String(state.searchEndangered));
       renderSearchResults();
     });
     $("#filter-hub").addEventListener("change", (e) => { state.searchHub = e.target.value; state.searchLimit = 100; renderSearchResults(); });
@@ -3451,9 +3438,8 @@
       loadSwarm().catch(() => {});
     });
     $$("[data-traffic-stage]").forEach((b) => b.addEventListener("click", () => { if (stageSel) stageSel.value = ["all", "downloading", "vetting", "seeding"].includes(state.trafficStage) ? state.trafficStage : "all"; }));
-    $("#traffic-endangered").addEventListener("click", (e) => {
-      state.trafficEndangered = !state.trafficEndangered;
-      e.currentTarget.setAttribute("aria-pressed", String(state.trafficEndangered));
+    $("#traffic-endangered").addEventListener("change", (e) => {
+      state.trafficEndangered = e.currentTarget.checked;
       loadSwarm().catch(() => {});
     });
 
@@ -3505,9 +3491,8 @@
     libSelect("#library-filter-ready", "libReady");
     libSelect("#library-filter-category", "libCategory");
     libSelect("#library-sort", "libSort");
-    $("#library-seeding-only").addEventListener("click", (e) => {
-      state.libSeedingOnly = !state.libSeedingOnly;
-      e.currentTarget.setAttribute("aria-pressed", String(state.libSeedingOnly));
+    $("#library-seeding-only").addEventListener("change", (e) => {
+      state.libSeedingOnly = e.currentTarget.checked;
       renderLibrary();
     });
     $("#library-tbody").addEventListener("click", async (e) => {
@@ -3607,8 +3592,25 @@
     });
 
     /* Ticker controls */
-    $("#tick-prev").addEventListener("click", () => { state.tickIdx--; renderTicker(); });
-    $("#tick-next").addEventListener("click", () => { state.tickIdx++; renderTicker(); });
+    /* Step on pointerdown for mouse/touch: focusing a ticker button can shorten the
+       footer hints, which at some widths unwraps the footer and shifts the ticker down
+       between mousedown and mouseup, so the click would land on the ticker instead.
+       Keyboard activation (Enter/Space) fires click with detail 0 and is handled there. */
+    const bindTickStep = (sel, delta) => {
+      const btn = $(sel);
+      btn.addEventListener("pointerdown", (e) => {
+        if (e.button !== 0) return;
+        state.tickIdx += delta;
+        renderTicker();
+      });
+      btn.addEventListener("click", (e) => {
+        if (e.detail !== 0) return;
+        state.tickIdx += delta;
+        renderTicker();
+      });
+    };
+    bindTickStep("#tick-prev", -1);
+    bindTickStep("#tick-next", 1);
     $("#tick-open").addEventListener("click", (e) => {
       const item = state.tickerItems[state.tickIdx];
       if (item) openNewsModal(item, e.currentTarget);

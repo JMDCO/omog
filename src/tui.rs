@@ -646,7 +646,7 @@ impl TuiState {
         }
         let kinds = crate::news::resolve_kinds(Some("all"), self.cfg.news_policy_enabled).unwrap_or_default();
         self.ticker = if self.cfg.show_news_ticker {
-            db.news_ticker(&kinds, 5)?
+            db.news_ticker_balanced(&kinds, 2)?
         } else {
             vec![]
         };
@@ -3782,10 +3782,10 @@ mod tests {
         let mut st = loaded(&db);
         let mut t = term(160, 40);
         assert!(st.cfg.show_news_ticker);
-        assert_eq!(st.ticker.len(), 4, "policy excluded while opt-in is off");
+        assert_eq!(st.ticker.len(), 2, "policy excluded while opt-in is off; newest 2 models");
         let screen = draw_sized(&mut t, &mut st);
-        assert!(screen.contains("■ □ □ □"), "{screen}");
-        assert!(screen.contains("Headline number 0"), "{screen}");
+        assert!(screen.contains("■ □"), "{screen}");
+        assert!(screen.contains("Headline number 3"), "{screen}");
         press(&mut st, &db, KeyCode::Char('p'));
         assert!(st.ticker_paused);
         press(&mut st, &db, KeyCode::Char('>'));
@@ -3794,7 +3794,7 @@ mod tests {
         assert_eq!(st.ticker_idx, 0);
         press(&mut st, &db, KeyCode::Enter);
         assert_eq!(st.tab, Tab::News, "Enter opens the story in 5 NEWS");
-        assert!(db.get_news_item("n0").unwrap().read_at.is_some());
+        assert!(db.get_news_item("n3").unwrap().read_at.is_some());
 
         st.tab = Tab::Dashboard;
         st.cfg.show_news_ticker = false;

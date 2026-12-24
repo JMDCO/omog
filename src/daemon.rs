@@ -1917,6 +1917,9 @@ async fn news_handler(State(st): State<AppState>, Query(q): Query<NewsQueryParam
     }
 }
 
+/// Dashboard ticker: newest N stories from each enabled story type.
+const TICKER_PER_KIND: usize = 2;
+
 async fn news_ticker_handler(State(st): State<AppState>) -> Response {
     let (policy_enabled, show) = {
         let cfg = st.cfg.read().expect("cfg lock");
@@ -1926,7 +1929,7 @@ async fn news_ticker_handler(State(st): State<AppState>) -> Response {
         return Json(json!({ "enabled": false, "items": [], "policy_enabled": policy_enabled })).into_response();
     }
     let kinds = crate::news::resolve_kinds(Some("all"), policy_enabled).unwrap_or_default();
-    match st.db.news_ticker(&kinds, 5) {
+    match st.db.news_ticker_balanced(&kinds, TICKER_PER_KIND) {
         Ok(items) => Json(json!({ "enabled": true, "items": items, "policy_enabled": policy_enabled })).into_response(),
         Err(e) => json_error(StatusCode::INTERNAL_SERVER_ERROR, e),
     }
@@ -2787,12 +2790,12 @@ mod v2_phase1_tests {
         let (_, body) = call(&app, "GET", "/v1/news?q=chips", None).await;
         assert!(ids(&j(&body)).is_empty());
 
-        // ticker: top items, breaking first, no policy
+        // ticker: newest 2 per enabled kind (models, tools, datasets), no policy while opted out
         let (_, body) = call(&app, "GET", "/v1/news/ticker", None).await;
         let v = j(&body);
         assert_eq!(v["enabled"], true);
         let t = ids(&v);
-        assert_eq!(t[0], "t1");
+        assert_eq!(t, vec!["m1", "t1", "d1"]);
         assert!(!t.contains(&"p1".to_string()));
 
         // marking a hidden policy item read returns 404 while opted out

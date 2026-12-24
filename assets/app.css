@@ -2673,3 +2673,150 @@ select:focus-visible {
   outline-offset: 2px;
 }
 
+
+
+/* ==========================================================================
+   Pre-beta polish (DBS-59): ticker [1/N] between arrows, two-section filter bars,
+   News two-row controls
+   ========================================================================== */
+
+/* --- Dashboard ticker: [<] [1/N] [>] --- */
+.ticker .nav .idx {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 3.6em;
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+  text-align: center;
+  white-space: nowrap;
+  color: var(--omog-text-strong);
+}
+
+/* --- Search / Traffic / Library: two-section filter bar ---
+   Left: line 1 = FILTERS heading, line 2 = selects -> category buttons -> checkbox toggles.
+   Right: compact A / V / NV vetting filter, anchored bottom-right and aligned with line 2. */
+.filters.filterbar {
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: stretch;
+  gap: 12px 16px;
+  padding: 10px 12px;
+}
+.filterbar .filter-main {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+}
+.filterbar .filter-head {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  min-width: 0;
+  max-width: 100%;
+}
+.filterbar .filter-head .eyebrow { margin-right: 0; }
+.filterbar .filter-head .mono { overflow-wrap: anywhere; }
+.filterbar .filter-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 14px;
+  min-width: 0;
+  max-width: 100%;
+}
+.filterbar .filter-group {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  max-width: 100%;
+}
+.filterbar .filter-group + .filter-group {
+  padding-left: 14px;
+  border-left: 1px solid var(--omog-border-strong);
+}
+.filterbar .filter-vetting {
+  flex: none;
+  align-self: flex-end;
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  white-space: nowrap;
+}
+
+/* Filter controls share one comfortable height (matches .chip-select / .chip) */
+.filterbar .chip,
+.filterbar select.chip-select,
+.filterbar .check.chip-check {
+  min-height: 34px;
+}
+.filterbar .chip { padding: 5px 12px; }
+.filterbar select.chip-select { padding-top: 5px; padding-bottom: 5px; }
+.filterbar .avnv button { min-height: 32px; padding: 5px 12px; }
+
+/* Toggle filters rendered as real checkboxes */
+.filterbar .check.chip-check {
+  padding: 5px 12px;
+  gap: 8px;
+  font-size: var(--omog-fs-sm);
+  line-height: 1.4;
+  white-space: nowrap;
+}
+.filterbar .check.chip-check .box { width: 16px; height: 16px; font-size: 12px; }
+
+@media (max-width: 860px) {
+  .filters.filterbar { flex-wrap: wrap; }
+  .filterbar .filter-main { flex: 1 1 100%; }
+  .filterbar .filter-vetting { margin-left: auto; }
+}
+@media (max-width: 600px) {
+  .filterbar .filter-group + .filter-group {
+    padding-left: 0;
+    border-left: 0;
+  }
+  .filterbar .filter-line { gap: 8px; }
+}
+
+/* --- News: line 1 full-width search; line 2 categories | read-state | refresh --- */
+.news-controls {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  align-items: center;
+  gap: 10px 12px;
+}
+.news-controls .searchbox,
+.news-controls .searchbox.news-searchbox {
+  grid-column: 1 / -1;
+  flex: none;
+  width: 100%;
+  min-width: 0;
+}
+.news-controls .checks {
+  justify-self: start;
+  margin-left: 0;
+}
+.news-controls .news-read-filter {
+  justify-self: center;
+  justify-content: center;
+}
+.news-controls .news-refresh-btn {
+  justify-self: end;
+}
+@media (max-width: 860px) {
+  .news-controls { grid-template-columns: minmax(0, 1fr) auto; }
+  .news-controls .checks { grid-column: 1 / -1; }
+  .news-controls .news-read-filter { justify-self: start; }
+}
+@media (max-width: 600px) {
+  .news-controls { grid-template-columns: minmax(0, 1fr); }
+  .news-controls .news-read-filter,
+  .news-controls .news-refresh-btn { justify-self: start; }
+}
