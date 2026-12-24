@@ -41,6 +41,14 @@ pub struct AppState {
     pub news_last_refresh: Arc<std::sync::Mutex<Option<std::time::Instant>>>,
     /// Soft cooldown in seconds for POST /v1/news/refresh (default 90s).
     pub news_cooldown_secs: u64,
+    /// Single-flight lock so a manual POST /v1/news/refresh and the hourly background
+    /// refresh never poll the feeds at the same time.
+    pub news_refresh_lock: Arc<tokio::sync::Mutex<()>>,
+    /// Increments after every completed news refresh (manual or background) so the
+    /// Web UI can notice new stories on its periodic health poll.
+    pub news_refresh_seq: Arc<std::sync::atomic::AtomicU64>,
+    /// RFC 3339 time of the last completed news refresh (None until one completes).
+    pub news_last_refreshed_at: Arc<std::sync::Mutex<Option<String>>>,
     /// Single-flight lock for POST /v1/library/rescan so concurrent clicks never stack scans.
     pub library_rescan_lock: Arc<tokio::sync::Mutex<()>>,
     /// GitHub AI tools discovery client (injectable for offline tests).
@@ -71,6 +79,9 @@ impl AppState {
             config_path: None,
             news_last_refresh: Arc::new(std::sync::Mutex::new(None)),
             news_cooldown_secs: 90,
+            news_refresh_lock: Arc::new(tokio::sync::Mutex::new(())),
+            news_refresh_seq: Arc::new(std::sync::atomic::AtomicU64::new(0)),
+            news_last_refreshed_at: Arc::new(std::sync::Mutex::new(None)),
             library_rescan_lock: Arc::new(tokio::sync::Mutex::new(())),
             tools_client: Arc::new(crate::adapters::github_tools::HttpRepoSearchClient::new()),
             tools_refresh_lock: Arc::new(tokio::sync::Mutex::new(())),
@@ -326,7 +337,10 @@ async fn health_handler(State(st): State<AppState>) -> Response {
         "give_back_enabled": cfg.give_back_enabled,
         "setup_completed": cfg.setup_completed,
         "staging_free_bytes": staging_free,
-        "archive_free_bytes": archive_free
+        "archive_free_bytes": archive_free,
+        "news_refresh_seq": st.news_refresh_seq.load(std::sync::atomic::Ordering::SeqCst),
+        "news_last_refreshed_at": st.news_last_refreshed_at.lock().ok().and_then(|g| g.clone()),
+        "news_auto_refresh_minutes": NEWS_AUTO_REFRESH_INTERVAL.as_secs() / 60
     }))
     .into_response()
 }
@@ -1430,6 +1444,15 @@ pub async fn serve_daemon(
         tracing::info!("Daemon starting with offline MockEngine (--mock-engine)");
     }
 
+    // Hourly background news refresh. Skipped with --mock-engine so isolated/offline
+    // runs never contact external feed servers.
+    let news_task = if use_mock_engine {
+        tracing::info!("Background news refresh disabled (--mock-engine)");
+        None
+    } else {
+        Some(tokio::spawn(news_auto_refresh_loop(state.clone(), shutdown.subscribe())))
+    };
+
     let watcher_state = state.clone();
     let watcher_task = tokio::spawn(async move {
         let mut interval = tokio::time::interval(std::time::Duration::from_secs(2));
@@ -1484,6 +1507,9 @@ pub async fn serve_daemon(
         }
     }
     watcher_task.abort();
+    if let Some(task) = news_task {
+        task.abort();
+    }
 
     // Stop the torrent engine so the BitTorrent listen port, UPnP and DHT are released
     // before the process exits.
@@ -2253,8 +2279,8 @@ async fn news_handler(State(st): State<AppState>, Query(q): Query<NewsQueryParam
     }
 }
 
-/// Dashboard ticker: newest N stories from each enabled story type.
-const TICKER_PER_KIND: usize = 2;
+/// Dashboard ticker: newest story from each source, newest first, up to this many.
+const TICKER_LIMIT: usize = 8;
 
 async fn news_ticker_handler(State(st): State<AppState>) -> Response {
     let (policy_enabled, show) = {
@@ -2265,52 +2291,153 @@ async fn news_ticker_handler(State(st): State<AppState>) -> Response {
         return Json(json!({ "enabled": false, "items": [], "policy_enabled": policy_enabled })).into_response();
     }
     let kinds = crate::news::resolve_kinds(Some("all"), policy_enabled).unwrap_or_default();
-    match st.db.news_ticker_balanced(&kinds, TICKER_PER_KIND) {
+    match st.db.news_ticker_newest_per_source(&kinds, TICKER_LIMIT) {
         Ok(items) => Json(json!({ "enabled": true, "items": items, "policy_enabled": policy_enabled })).into_response(),
         Err(e) => json_error(StatusCode::INTERNAL_SERVER_ERROR, e),
     }
 }
 
-async fn news_refresh_handler(State(st): State<AppState>) -> Response {
+/// Hourly background news refresh (DBS-72).
+pub const NEWS_AUTO_REFRESH_INTERVAL: std::time::Duration = std::time::Duration::from_secs(60 * 60);
+/// Polite delay before the first background refresh when no stories are stored yet.
+pub const NEWS_AUTO_REFRESH_EMPTY_DELAY: std::time::Duration = std::time::Duration::from_secs(30);
+
+#[derive(Debug)]
+enum NewsRefreshOutcome {
+    Done { report: crate::news::RefreshReport, items_added: usize },
+    Cooldown { remaining_secs: u64, policy_feeds_skipped: usize, policy_enabled: bool },
+    Busy { policy_enabled: bool },
+}
+
+/// Records a completed refresh: starts the soft cooldown, advances
+/// news_refresh_seq, stamps news_last_refreshed_at, and tells open Web UI tabs
+/// over SSE (news:refreshed).
+fn note_news_refresh_completed(st: &AppState) {
+    if let Ok(mut guard) = st.news_last_refresh.lock() {
+        *guard = Some(std::time::Instant::now());
+    }
+    st.news_refresh_seq.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    if let Ok(mut guard) = st.news_last_refreshed_at.lock() {
+        *guard = Some(chrono::Utc::now().to_rfc3339());
+    }
+    let _ = st.events_tx.send("news:refreshed".into());
+}
+
+/// Polls the configured feeds once, reading live config (Policy opt-in, custom and
+/// disabled feeds) at call time. respect_cooldown applies the manual soft cooldown.
+async fn run_news_refresh(st: &AppState, respect_cooldown: bool) -> Result<NewsRefreshOutcome> {
     let cfg = st.cfg.read().expect("cfg lock").clone();
     let policy_enabled = cfg.news_policy_enabled;
-    if st.news_cooldown_secs > 0
+    if respect_cooldown
+        && st.news_cooldown_secs > 0
         && let Ok(guard) = st.news_last_refresh.lock()
         && let Some(last) = *guard
     {
         let elapsed = last.elapsed().as_secs();
         if elapsed < st.news_cooldown_secs {
-            let rem = st.news_cooldown_secs - elapsed;
-            let resolved = crate::news::resolve_feeds_for_config(&cfg);
-            let skipped = resolved.iter().filter(|r| !r.active).count();
-            return Json(json!({
-                "policy_enabled": policy_enabled,
-                "feeds": [],
-                "policy_feeds_skipped": skipped,
-                "cached": true,
-                "cooldown_remaining_secs": rem,
-                "items_added": 0,
-                "status": "cached · cooldown",
-            }))
-            .into_response();
+            let skipped = crate::news::resolve_feeds_for_config(&cfg).iter().filter(|r| !r.active).count();
+            return Ok(NewsRefreshOutcome::Cooldown {
+                remaining_secs: st.news_cooldown_secs - elapsed,
+                policy_feeds_skipped: skipped,
+                policy_enabled,
+            });
         }
     }
+    let Ok(_guard) = st.news_refresh_lock.try_lock() else {
+        return Ok(NewsRefreshOutcome::Busy { policy_enabled });
+    };
     let poller = crate::news::NewsPoller::for_config(&cfg, st.news_fetcher.clone());
-    match poller.refresh(&st.db, policy_enabled).await {
-        Ok(report) => {
-            if let Ok(mut guard) = st.news_last_refresh.lock() {
-                *guard = Some(std::time::Instant::now());
-            }
-            let items_added: usize = report.feeds.iter().map(|f| f.items).sum();
-            let _ = st.events_tx.send("news:refreshed".into());
+    let report = poller.refresh(&st.db, policy_enabled).await?;
+    let items_added: usize = report.feeds.iter().map(|f| f.items).sum();
+    note_news_refresh_completed(st);
+    Ok(NewsRefreshOutcome::Done { report, items_added })
+}
+
+async fn news_refresh_handler(State(st): State<AppState>) -> Response {
+    match run_news_refresh(&st, true).await {
+        Ok(NewsRefreshOutcome::Done { report, items_added }) => {
             let mut v = serde_json::to_value(&report).unwrap_or_else(|_| json!({}));
             v["cached"] = json!(false);
             v["cooldown_remaining_secs"] = json!(0);
             v["items_added"] = json!(items_added);
             Json(v).into_response()
         }
+        Ok(NewsRefreshOutcome::Cooldown { remaining_secs, policy_feeds_skipped, policy_enabled }) => Json(json!({
+            "policy_enabled": policy_enabled,
+            "feeds": [],
+            "policy_feeds_skipped": policy_feeds_skipped,
+            "cached": true,
+            "cooldown_remaining_secs": remaining_secs,
+            "items_added": 0,
+            "status": "cached · cooldown",
+        }))
+        .into_response(),
+        Ok(NewsRefreshOutcome::Busy { policy_enabled }) => Json(json!({
+            "policy_enabled": policy_enabled,
+            "feeds": [],
+            "policy_feeds_skipped": 0,
+            "cached": true,
+            "in_progress": true,
+            "cooldown_remaining_secs": 0,
+            "items_added": 0,
+            "status": "refresh already in progress",
+        }))
+        .into_response(),
         Err(e) => json_error(StatusCode::INTERNAL_SERVER_ERROR, e),
     }
+}
+
+/// One background refresh tick. Never panics; network/feed errors are logged.
+/// Returns true when a refresh completed.
+pub async fn news_auto_refresh_once(st: &AppState) -> bool {
+    match run_news_refresh(st, false).await {
+        Ok(NewsRefreshOutcome::Done { report, items_added }) => {
+            let errors = report.feeds.iter().filter(|f| f.status == "error").count();
+            tracing::info!(
+                "Background news refresh complete: {} feeds polled, {} feed errors, {} stories stored",
+                report.feeds.len(),
+                errors,
+                items_added
+            );
+            true
+        }
+        Ok(NewsRefreshOutcome::Busy { .. }) => {
+            tracing::info!("Background news refresh skipped: a refresh is already in progress");
+            false
+        }
+        Ok(NewsRefreshOutcome::Cooldown { .. }) => false,
+        Err(e) => {
+            tracing::warn!("Background news refresh failed: {e}");
+            false
+        }
+    }
+}
+
+/// Waits for delay, returning false if the daemon starts shutting down first.
+async fn news_sleep_or_shutdown(stop: &mut tokio::sync::watch::Receiver<bool>, delay: std::time::Duration) -> bool {
+    if *stop.borrow() {
+        return false;
+    }
+    tokio::select! {
+        _ = tokio::time::sleep(delay) => true,
+        _ = stop.changed() => false,
+    }
+}
+
+/// Hourly background news refresh loop. The first tick waits a full hour, unless no
+/// stories are stored yet (fresh install), in which case it runs after a short delay.
+/// Live config is read on every tick, and the loop exits promptly on shutdown.
+pub async fn news_auto_refresh_loop(st: AppState, mut stop: tokio::sync::watch::Receiver<bool>) {
+    let empty = st.db.news_item_count().map(|n| n == 0).unwrap_or(false);
+    let mut delay = if empty { NEWS_AUTO_REFRESH_EMPTY_DELAY } else { NEWS_AUTO_REFRESH_INTERVAL };
+    loop {
+        if !news_sleep_or_shutdown(&mut stop, delay).await {
+            break;
+        }
+        news_auto_refresh_once(&st).await;
+        delay = NEWS_AUTO_REFRESH_INTERVAL;
+    }
+    tracing::info!("Background news refresh loop stopped");
 }
 
 /// POST /v1/news/{id}/read with no body (or {"read": true}) marks read; {"read": false} marks unread.
@@ -3180,12 +3307,13 @@ mod v2_phase1_tests {
         let (_, body) = call(&app, "GET", "/v1/news?q=chips", None).await;
         assert!(ids(&j(&body)).is_empty());
 
-        // ticker: newest 2 per enabled kind (models, tools, datasets), no policy while opted out
+        // ticker: newest story per source, newest first, no policy while opted out
+        // (all seeded stories share "Test Source", so only the newest one appears)
         let (_, body) = call(&app, "GET", "/v1/news/ticker", None).await;
         let v = j(&body);
         assert_eq!(v["enabled"], true);
         let t = ids(&v);
-        assert_eq!(t, vec!["m1", "t1", "d1"]);
+        assert_eq!(t, vec!["t1"]);
         assert!(!t.contains(&"p1".to_string()));
 
         // marking a hidden policy item read returns 404 while opted out
@@ -3227,6 +3355,112 @@ mod v2_phase1_tests {
         let v = j(&body);
         assert_eq!(v["enabled"], false);
         assert!(ids(&v).is_empty());
+    }
+
+    fn sourced_news(id: &str, kind: &str, source: &str, ts: &str) -> NewsItem {
+        let mut n = news(id, kind, &format!("story {id}"), ts, false);
+        n.source = source.into();
+        n
+    }
+
+    #[tokio::test]
+    async fn ticker_and_news_tab_share_live_news_items_newest_first_with_policy_opt_in() {
+        let st = state();
+        let db = &st.db;
+        // Noisy source with several fresh stories must not fill the ticker.
+        db.upsert_news_item(&sourced_news("a1", "datasets", "Academic Torrents (recent)", "2026-12-24T22:30:00Z")).unwrap();
+        db.upsert_news_item(&sourced_news("a2", "datasets", "Academic Torrents (recent)", "2026-12-24T22:30:00Z")).unwrap();
+        db.upsert_news_item(&sourced_news("a3", "datasets", "Academic Torrents (recent)", "2026-12-24T22:30:00Z")).unwrap();
+        db.upsert_news_item(&sourced_news("l1", "tools", "llama.cpp releases", "2026-12-24T22:41:00Z")).unwrap();
+        db.upsert_news_item(&sourced_news("v1", "tools", "vLLM releases", "2026-12-24T22:26:00Z")).unwrap();
+        db.upsert_news_item(&sourced_news("n1", "models", "NostrFace (Models)", "2026-12-24T21:18:00Z")).unwrap();
+        db.upsert_news_item(&sourced_news("p1", "policy", "EFF Deeplinks", "2026-12-24T23:00:00Z")).unwrap();
+        let app = build_router(st.clone());
+
+        // Policy opted out: newest first, one per source, no policy even though p1 is newest.
+        let (_, body) = call(&app, "GET", "/v1/news/ticker", None).await;
+        assert_eq!(ids(&j(&body)), vec!["l1", "a1", "v1", "n1"]);
+        let (_, body) = call(&app, "GET", "/v1/news?kinds=models,tools,datasets", None).await;
+        let tab = ids(&j(&body));
+        assert_eq!(tab.first().map(String::as_str), Some("l1"), "ticker starts with the News tab's newest story");
+
+        // Policy opted in: the same live rows, policy included in newest-first order.
+        call(&app, "POST", "/v1/settings", Some(r#"{"news_policy_enabled":true}"#)).await;
+        let (_, body) = call(&app, "GET", "/v1/news/ticker", None).await;
+        assert_eq!(ids(&j(&body)), vec!["p1", "l1", "a1", "v1", "n1"]);
+        let (_, body) = call(&app, "GET", "/v1/news?kinds=models,tools,datasets,policy", None).await;
+        assert_eq!(ids(&j(&body)).first().map(String::as_str), Some("p1"));
+
+        // A story stored later (as a refresh would) shows up in both views immediately.
+        db.upsert_news_item(&sourced_news("o1", "tools", "Ollama releases", "2026-12-24T23:30:00Z")).unwrap();
+        let (_, body) = call(&app, "GET", "/v1/news/ticker", None).await;
+        assert_eq!(ids(&j(&body)).first().map(String::as_str), Some("o1"));
+        let (_, body) = call(&app, "GET", "/v1/news?kinds=models,tools,datasets,policy", None).await;
+        assert_eq!(ids(&j(&body)).first().map(String::as_str), Some("o1"));
+    }
+
+    #[tokio::test]
+    async fn news_refresh_overlap_guard_and_refresh_seq_advance() {
+        let mut st = state();
+        st.news_cooldown_secs = 0;
+        let mock = Arc::new(crate::news::MockFeedFetcher::new());
+        let rss = r#"<?xml version="1.0"?><rss version="2.0"><channel><title>T</title><item><title>Model Drop</title><link>https://example.com/1</link><description>Hello</description></item></channel></rss>"#;
+        for f in crate::news::starter_feeds() {
+            mock.set(&f.url, rss);
+        }
+        st.news_fetcher = mock.clone();
+        let app = build_router(st.clone());
+
+        let (_, body) = call(&app, "GET", "/v1/health", None).await;
+        let h = j(&body);
+        assert_eq!(h["news_refresh_seq"], 0);
+        assert!(h["news_last_refreshed_at"].is_null());
+        assert_eq!(h["news_auto_refresh_minutes"], 60);
+
+        // While another refresh holds the single-flight lock, manual refresh skips.
+        let held = st.news_refresh_lock.clone().lock_owned().await;
+        let (code, body) = call(&app, "POST", "/v1/news/refresh", None).await;
+        assert_eq!(code, StatusCode::OK, "{body}");
+        let v = j(&body);
+        assert_eq!(v["in_progress"], true);
+        assert_eq!(v["cached"], true);
+        assert!(mock.requested_urls().is_empty(), "overlapping manual refresh contacted feeds");
+        // ...and the background tick skips too.
+        assert!(!news_auto_refresh_once(&st).await);
+        assert!(mock.requested_urls().is_empty(), "overlapping background refresh contacted feeds");
+        drop(held);
+        let (_, body) = call(&app, "GET", "/v1/health", None).await;
+        assert_eq!(j(&body)["news_refresh_seq"], 0);
+
+        // Manual refresh completes and advances the sequence.
+        let (code, body) = call(&app, "POST", "/v1/news/refresh", None).await;
+        assert_eq!(code, StatusCode::OK, "{body}");
+        assert_eq!(j(&body)["cached"], false);
+        let (_, body) = call(&app, "GET", "/v1/health", None).await;
+        let h = j(&body);
+        assert_eq!(h["news_refresh_seq"], 1);
+        assert!(h["news_last_refreshed_at"].is_string());
+
+        // Background refresh completes and advances it again.
+        assert!(news_auto_refresh_once(&st).await);
+        let (_, body) = call(&app, "GET", "/v1/health", None).await;
+        assert_eq!(j(&body)["news_refresh_seq"], 2);
+    }
+
+    #[tokio::test]
+    async fn news_auto_refresh_loop_exits_on_shutdown_without_polling() {
+        let mut st = state();
+        let mock = Arc::new(crate::news::MockFeedFetcher::new());
+        st.news_fetcher = mock.clone();
+        let (tx, rx) = tokio::sync::watch::channel(false);
+        let task = tokio::spawn(news_auto_refresh_loop(st.clone(), rx));
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        tx.send(true).unwrap();
+        tokio::time::timeout(std::time::Duration::from_secs(2), task)
+            .await
+            .expect("loop should stop on shutdown")
+            .unwrap();
+        assert!(mock.requested_urls().is_empty(), "loop polled before its first delay elapsed");
     }
 
     #[tokio::test]

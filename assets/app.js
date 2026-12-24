@@ -517,6 +517,7 @@
   async function loadHealth() {
     const h = await api("/v1/health");
     state.health = h;
+    noteNewsRefreshSeq(h);
     $("#foot-daemon").textContent = h.ok ? "running" : "degraded";
     renderFooterTelemetry();
     return h;
@@ -734,14 +735,48 @@
 
   async function loadNewsTicker() {
     const data = await api("/v1/news/ticker");
-    state.tickerItems = (data && data.enabled && Array.isArray(data.items)) ? data.items : [];
+    const items = (data && data.enabled && Array.isArray(data.items)) ? data.items : [];
+    // Keep the headline the reader is on when it is still in the new list, so a
+    // background refresh never yanks the ticker back to story 1 mid-rotation.
+    const current = state.tickerItems[state.tickIdx];
+    const keep = current ? items.findIndex((n) => n.id === current.id) : -1;
+    state.tickerItems = items;
     const tk = $("#ticker");
     if (tk) {
-      tk.hidden = !(data && data.enabled && state.tickerItems.length > 0);
+      tk.hidden = !(data && data.enabled && items.length > 0);
     }
-    state.tickIdx = 0;
+    state.tickIdx = keep >= 0 ? keep : 0;
     renderTicker();
     return data;
+  }
+
+  /* DBS-72: the daemon bumps news_refresh_seq after every completed news refresh
+     (manual Refresh feeds, top-right Refresh, or the hourly background refresh).
+     The 10s health poll compares it and reloads the Dashboard ticker, plus the
+     News list when the News tab is open, without a page reload. Search text,
+     category checks, the Sources choice and the All/Unread/Read filter are read
+     live by loadNews, and an open article modal is left alone. */
+  function noteNewsRefreshSeq(h) {
+    if (!h || typeof h.news_refresh_seq !== "number") return;
+    const prev = state.newsRefreshSeq;
+    state.newsRefreshSeq = h.news_refresh_seq;
+    if (typeof prev === "number" && h.news_refresh_seq !== prev) {
+      reloadNewsViews().catch(() => {});
+    }
+  }
+
+  function reloadNewsViews() {
+    const jobs = [loadNewsTicker()];
+    if (state.tab === "news") jobs.push(loadNews());
+    return Promise.all(jobs);
+  }
+
+  /* Pull fresh stories from the feeds (soft-cooldown guarded server-side), then
+     redraw the ticker and News list from the same live news_items table. */
+  async function refreshNewsFeeds() {
+    const res = await api("/v1/news/refresh", { method: "POST" });
+    await Promise.all([loadNews(), loadNewsTicker()]);
+    return res;
   }
 
   async function loadNewsFeeds() {
@@ -2823,7 +2858,9 @@
       const t = state.tab;
       if (t === "dashboard") {
         ensureSse();
-        await Promise.all([loadHealth(), loadSettings(), loadSwarm(), loadQueue(), loadLibrary(), loadNewsTicker()]);
+        // Also poll the news feeds so the Dashboard ticker shows the latest stories.
+        await api("/v1/news/refresh", { method: "POST" }).catch(() => null);
+        await Promise.all([loadHealth(), loadSettings(), loadSwarm(), loadQueue(), loadLibrary(), loadNewsTicker(), loadNews()]);
         setFootStatus("Dashboard synced");
         toast("Dashboard refreshed");
       } else if (t === "search") {
@@ -2847,8 +2884,7 @@
         setFootStatus(msg);
         toast(msg);
       } else if (t === "news") {
-        const res = await api("/v1/news/refresh", { method: "POST" });
-        await Promise.all([loadNews(), loadNewsTicker()]);
+        const res = await refreshNewsFeeds();
         const msg = res.cached
           ? "News up to date (cached · " + (res.cooldown_remaining_secs || 0) + "s cooldown)"
           : "News refreshed · " + (res.items_added || 0) + " new";
@@ -2927,7 +2963,7 @@
           return;
         }
         if (raw.includes("settings.changed") || raw.startsWith("vetting:") || raw === "seed_rules:updated") {
-          loadSettings().then(() => { loadNewsTicker().catch(() => {}); loadNewsFeeds().catch(() => {}); }).catch(() => {});
+          loadSettings().then(() => { loadNewsTicker().catch(() => {}); loadNews().catch(() => {}); loadNewsFeeds().catch(() => {}); }).catch(() => {});
           return;
         }
         if (raw.startsWith("queue:")) { loadQueue().catch(() => {}); return; }
@@ -4657,6 +4693,7 @@
         if (polBox) polBox.checked = true;
         const hint = $("#news-policy-hint");
         if (hint && state.settings && state.settings.news_policy_enabled) hint.hidden = true;
+        await api("/v1/news/refresh", { method: "POST" }).catch(() => null);
         await Promise.all([loadNewsFeeds(), loadNews(), loadNewsTicker()]);
         toast("Policy & Access news opt-in enabled");
       } catch (err) {
@@ -4819,6 +4856,7 @@
         const res = await api("/v1/settings", { method: "POST", body: JSON.stringify({ news_policy_enabled: next }) });
         state.settings = res;
         renderSettingsState();
+        if (next) await api("/v1/news/refresh", { method: "POST" }).catch(() => null);
         await Promise.all([loadNewsFeeds(), loadNews(), loadNewsTicker()]);
         toast("Policy & Access news " + (next ? "enabled" : "disabled"));
       } catch (err) {

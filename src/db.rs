@@ -2025,6 +2025,52 @@ impl Database {
         Ok(out)
     }
 
+    /// Dashboard ticker (DBS-72): the newest story from each source, newest first,
+    /// across the allowed kinds (Policy only when opted in). Reading the same live
+    /// news_items table and newest-first order as the News tab means the ticker's
+    /// first headline is the newest story the News tab lists, while taking at most
+    /// one story per source keeps a noisy feed from filling the ticker.
+    /// At most limit stories.
+    pub fn news_ticker_newest_per_source(&self, kinds: &[String], limit: usize) -> Result<Vec<NewsItem>> {
+        if kinds.is_empty() || limit == 0 {
+            return Ok(Vec::new());
+        }
+        let conn = self.conn.lock().expect("db lock poisoned");
+        let placeholders = (1..=kinds.len()).map(|i| format!("?{i}")).collect::<Vec<_>>().join(", ");
+        let sql = format!(
+            "WITH matched AS (
+               SELECT id, kind, source, title, url, summary, published_ts, is_breaking, read_at, fetched_ts
+               FROM news_items WHERE kind IN ({placeholders})
+             ), ranked AS (
+               SELECT matched.*, ROW_NUMBER() OVER (
+                 PARTITION BY source ORDER BY published_ts DESC, fetched_ts DESC, id ASC
+               ) AS source_rank FROM matched
+             )
+             SELECT id, kind, source, title, url, summary, published_ts, is_breaking, read_at, fetched_ts
+             FROM ranked WHERE source_rank = 1
+             ORDER BY published_ts DESC, fetched_ts DESC, id ASC LIMIT ?{}",
+            kinds.len() + 1
+        );
+        let mut stmt = conn.prepare(&sql)?;
+        let mut params_vec: Vec<rusqlite::types::Value> =
+            kinds.iter().map(|k| rusqlite::types::Value::Text(k.clone())).collect();
+        params_vec.push(rusqlite::types::Value::Integer(limit as i64));
+        let rows = stmt.query_map(rusqlite::params_from_iter(params_vec.iter()), Self::news_row)?;
+        let mut out = Vec::new();
+        for r in rows {
+            out.push(r?);
+        }
+        Ok(out)
+    }
+
+    /// Number of stored news stories (all kinds). Used to decide whether a fresh
+    /// install should get an early background news refresh.
+    pub fn news_item_count(&self) -> Result<usize> {
+        let conn = self.conn.lock().expect("db lock poisoned");
+        let n: i64 = conn.query_row("SELECT COUNT(*) FROM news_items", [], |r| r.get(0))?;
+        Ok(n.max(0) as usize)
+    }
+
     /// Top N ticker items: breaking first, then most recent, restricted to allowed kinds.
     pub fn news_ticker(&self, kinds: &[String], limit: usize) -> Result<Vec<NewsItem>> {
         if kinds.is_empty() {
