@@ -30,7 +30,7 @@
       "default_enabled": false,
       "zero_network_when_disabled": true,
       "note": "While unchecked, the client must not fetch any policy_access feed (DESIGN-SPEC §7.5 tooltip; Settings → News & Feeds).",
-      "feed_count": 8
+      "feed_count": 9
     }
   },
   "feeds": [
@@ -668,6 +668,31 @@
       },
       "keyword_filters": [],
       "keyword_filter_mode": "include"
+    },
+    {
+      "id": "oif-ai-legislation-tracker",
+      "name": "OIF AI Legislation Tracker",
+      "category": "policy_access",
+      "default_enabled": false,
+      "url": "https://legislationtracker.ai/",
+      "format": "json",
+      "poll_interval_minutes": 360,
+      "supports_etag": false,
+      "conditional_get": {
+        "validator": null,
+        "etag_header_present": true,
+        "last_modified_header_present": false,
+        "conditional_status": null,
+        "supports_if_modified_since": false
+      },
+      "notes": "Flagship Policy source. Operated by the Open Intelligence Foundation. One source that reads four public JSON files (data/bills.json, data/states.json, data/intl.json, data/legal.json) and links every item to its human-readable record page on legislationtracker.ai (never a .json URL).",
+      "verified": {
+        "checked_at": "Thu Dec 24, 2026 4:05 PM CT",
+        "http_status": 200,
+        "json_root": "array",
+        "item_count": 5243,
+        "content_type": "application/json"
+      }
     },
     {
       "id": "eff-deeplinks",

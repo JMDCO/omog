@@ -57,7 +57,7 @@ pub enum FeedFormat {
     Auto,
 }
 
-/// Mimir's live-verified Dec 25 beta starter feed pack (33 feeds:
+/// Mimir's live-verified Dec 25 beta starter feed pack (33 feeds + the OIF AI Legislation Tracker flagship Policy source:
 /// models 12, tools 8, datasets 5, policy_access 8). Embedded verbatim.
 pub const STARTER_NEWS_FEEDS_JSON: &str = include_str!("../data/news-feeds-starter.json");
 
@@ -797,6 +797,329 @@ fn stable_id(kind: &str, url: &str, title: &str) -> String {
     format!("news-{}", hex::encode(&d[..8]))
 }
 
+
+// ---------------------------------------------------------------------------
+// OIF AI Legislation Tracker (flagship opt-in Policy source)
+// ---------------------------------------------------------------------------
+//
+// https://legislationtracker.ai/ is operated by the Open Intelligence Foundation.
+// Its pages are drawn in the browser, so the records live in four public JSON files
+// (each a top-level array, dates are ISO "YYYY-MM-DD"):
+//   data/bills.json   federal bills   id "key",  activity "latest"[0], fallback "intro"
+//   data/states.json  state measures  id "id",   activity "last", fallback "intro", then "year"
+//   data/intl.json    CN / EU / UK    id "id" + "jur", activity "lastEvent", fallback "start"
+//   data/legal.json   US litigation   id "id",   activity "lastEvent", fallback "filed"
+// The data guide (llms-full.txt, "Linking to a record") gives the human-readable pages:
+//   /federal?bill=<key>   /states?bill=<id>   /legal?case=<id>   /intl?j=<cn|eu|uk>&id=<id>
+// Every stored item links to one of those pages, never to a /data/*.json file.
+
+pub const OIF_FEED_ID: &str = "oif-ai-legislation-tracker";
+pub const OIF_SOURCE_NAME: &str = "OIF AI Legislation Tracker";
+pub const OIF_SITE: &str = "https://legislationtracker.ai";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OifDataset {
+    Federal,
+    States,
+    Intl,
+    Legal,
+}
+
+impl OifDataset {
+    pub const ALL: [OifDataset; 4] = [OifDataset::Federal, OifDataset::States, OifDataset::Intl, OifDataset::Legal];
+
+    pub fn data_url(&self) -> String {
+        let file = match self {
+            OifDataset::Federal => "bills",
+            OifDataset::States => "states",
+            OifDataset::Intl => "intl",
+            OifDataset::Legal => "legal",
+        };
+        format!("{OIF_SITE}/data/{file}.json")
+    }
+}
+
+/// One OIF record turned into a news story, keeping its activity date for sorting.
+#[derive(Debug, Clone, PartialEq)]
+pub struct OifEntry {
+    pub entry: ParsedEntry,
+    /// Latest legislative/legal activity (UTC midnight of the ISO date). None when undated.
+    pub activity: Option<DateTime<Utc>>,
+}
+
+fn oif_str<'a>(v: &'a serde_json::Value, key: &str) -> Option<&'a str> {
+    v.get(key).and_then(|x| x.as_str()).map(str::trim).filter(|s| !s.is_empty())
+}
+
+fn oif_iso_date(s: &str) -> Option<DateTime<Utc>> {
+    chrono::NaiveDate::parse_from_str(s.trim(), "%Y-%m-%d")
+        .ok()
+        .and_then(|d| d.and_hms_opt(0, 0, 0))
+        .map(|n| n.and_utc())
+}
+
+fn oif_date_field(v: &serde_json::Value, key: &str) -> Option<DateTime<Utc>> {
+    oif_str(v, key).and_then(oif_iso_date)
+}
+
+/// Percent-encodes a record id for use in a query string (ids are normally plain ASCII).
+fn oif_encode(id: &str) -> String {
+    let mut out = String::new();
+    for b in id.bytes() {
+        if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'~') {
+            out.push(b as char);
+        } else {
+            out.push_str(&format!("%{b:02X}"));
+        }
+    }
+    out
+}
+
+fn oif_state_name(code: &str) -> String {
+    let name = match code.trim().to_ascii_uppercase().as_str() {
+        "AK" => "Alaska", "AL" => "Alabama", "AR" => "Arkansas", "AZ" => "Arizona",
+        "CA" => "California", "CO" => "Colorado", "CT" => "Connecticut", "DC" => "Washington, D.C.",
+        "DE" => "Delaware", "FL" => "Florida", "GA" => "Georgia", "GU" => "Guam",
+        "HI" => "Hawaii", "IA" => "Iowa", "ID" => "Idaho", "IL" => "Illinois",
+        "IN" => "Indiana", "KS" => "Kansas", "KY" => "Kentucky", "LA" => "Louisiana",
+        "MA" => "Massachusetts", "MD" => "Maryland", "ME" => "Maine", "MI" => "Michigan",
+        "MN" => "Minnesota", "MO" => "Missouri", "MS" => "Mississippi", "MT" => "Montana",
+        "NC" => "North Carolina", "ND" => "North Dakota", "NE" => "Nebraska", "NH" => "New Hampshire",
+        "NJ" => "New Jersey", "NM" => "New Mexico", "NV" => "Nevada", "NY" => "New York",
+        "OH" => "Ohio", "OK" => "Oklahoma", "OR" => "Oregon", "PA" => "Pennsylvania",
+        "PR" => "Puerto Rico", "RI" => "Rhode Island", "SC" => "South Carolina", "SD" => "South Dakota",
+        "TN" => "Tennessee", "TX" => "Texas", "UT" => "Utah", "VA" => "Virginia",
+        "VI" => "U.S. Virgin Islands", "VT" => "Vermont", "WA" => "Washington", "WI" => "Wisconsin",
+        "WV" => "West Virginia", "WY" => "Wyoming",
+        other => return if other.is_empty() { "U.S. state".into() } else { other.to_string() },
+    };
+    name.to_string()
+}
+
+fn oif_legis_status(code: &str) -> &str {
+    match code {
+        "law" => "Became law",
+        "agreed" => "Resolution agreed to",
+        "to-exec" => "Passed both chambers, awaiting signature",
+        "passed-one" => "Passed one chamber",
+        "floor" => "Set for floor action",
+        "calendar" => "On the calendar",
+        "committee" => "In committee",
+        "introduced" => "Introduced",
+        "stalled" => "Stalled",
+        "failed" => "Failed a vote",
+        "vetoed" => "Vetoed",
+        "died" => "Died at adjournment",
+        other => other,
+    }
+}
+
+fn oif_intl_status(code: &str) -> &str {
+    match code {
+        "in-force" => "In force",
+        "partly-in-force" => "Partly in force",
+        "in-progress" => "In progress",
+        "proposed" => "Proposed",
+        "adopted" => "Adopted",
+        "stalled" => "Stalled",
+        "failed" => "Failed",
+        "withdrawn" => "Withdrawn",
+        other => other,
+    }
+}
+
+fn oif_legal_status(code: &str) -> &str {
+    match code {
+        "pending" => "Pending",
+        "settled" => "Settled",
+        "dismissed" => "Dismissed",
+        "withdrawn" => "Withdrawn",
+        "judgment-plaintiff" => "Judgment for plaintiff",
+        "judgment-defendant" => "Judgment for defendant",
+        "mixed-ruling" => "Mixed ruling",
+        "on-appeal" => "On appeal",
+        "injunction-granted" => "Injunction granted",
+        "injunction-denied" => "Injunction denied",
+        other => other,
+    }
+}
+
+/// Open-source / open-weight impact from os.score (-2..2) or rated == false / null score.
+fn oif_impact(v: &serde_json::Value) -> String {
+    let rated = v.get("rated").and_then(|x| x.as_bool()).unwrap_or(true);
+    let held = v.get("held").and_then(|x| x.as_bool()).unwrap_or(false);
+    let score = v.get("os").and_then(|os| os.get("score")).and_then(|s| s.as_i64());
+    let label = match score {
+        _ if !rated || held => "not yet rated",
+        Some(-2) => "direct threat",
+        Some(-1) => "friction",
+        Some(0) => "no material effect",
+        Some(1) => "helpful",
+        Some(2) => "champions open AI",
+        _ => "not yet rated",
+    };
+    let mut s = format!("Open-source/open-weight AI: {label}");
+    if label != "not yet rated"
+        && v.get("openModels").and_then(|x| x.as_bool()) == Some(true)
+    {
+        s.push_str(" (an openly released model, dataset or code base is at issue)");
+    }
+    s
+}
+
+fn oif_sentence(s: &str) -> String {
+    let t = s.trim();
+    if t.is_empty() {
+        return String::new();
+    }
+    let mut out = truncate_chars(t, 220);
+    if !out.ends_with(['.', '!', '?', '…']) {
+        out.push('.');
+    }
+    out
+}
+
+fn oif_summary(jurisdiction: &str, status: &str, v: &serde_json::Value, activity: Option<DateTime<Utc>>, detail: &str) -> String {
+    let mut head = format!("{jurisdiction} · Status: {status} · {}", oif_impact(v));
+    if let Some(d) = activity {
+        head.push_str(&format!(" · Latest activity {}", d.format("%Y-%m-%d")));
+    }
+    head.push('.');
+    let body = oif_sentence(detail);
+    if body.is_empty() { head } else { format!("{head} {body}") }
+}
+
+fn oif_detail(v: &serde_json::Value) -> String {
+    oif_str(v, "summary")
+        .or_else(|| oif_str(v, "tagline"))
+        .or_else(|| oif_str(v, "statusNote"))
+        .unwrap_or("")
+        .to_string()
+}
+
+fn oif_records(body: &str) -> Vec<serde_json::Value> {
+    match serde_json::from_str::<serde_json::Value>(body.trim_start_matches('\u{feff}')) {
+        Ok(serde_json::Value::Array(a)) => a,
+        // Tolerate a future wrapper object such as {"items": [...]} / {"records": [...]}.
+        Ok(serde_json::Value::Object(o)) => ["items", "records", "data", "results"]
+            .iter()
+            .find_map(|k| o.get(*k).and_then(|x| x.as_array()).cloned())
+            .unwrap_or_default(),
+        _ => Vec::new(),
+    }
+}
+
+/// Parses one OIF data file. Records missing both an id and a title are skipped; any other
+/// missing or oddly typed field falls back to a sensible default instead of failing the file.
+pub fn parse_oif_dataset(dataset: OifDataset, body: &str) -> Vec<OifEntry> {
+    oif_records(body)
+        .iter()
+        .filter(|r| r.is_object())
+        .filter_map(|r| {
+            let (title, url, jurisdiction, status, activity) = match dataset {
+                OifDataset::Federal => {
+                    let key = oif_str(r, "key")?;
+                    let name = oif_str(r, "title").or_else(|| oif_str(r, "fullTitle")).unwrap_or(key);
+                    let title = match oif_str(r, "cite") {
+                        Some(c) => format!("{c} · {name}"),
+                        None => name.to_string(),
+                    };
+                    let status = oif_str(r, "statusLabel")
+                        .map(str::to_string)
+                        .or_else(|| oif_str(r, "status").map(|s| oif_legis_status(s).to_string()))
+                        .unwrap_or_else(|| "Unknown".into());
+                    let activity = r
+                        .get("latest")
+                        .and_then(|l| l.as_array())
+                        .and_then(|l| l.first())
+                        .and_then(|d| d.as_str())
+                        .and_then(oif_iso_date)
+                        .or_else(|| oif_date_field(r, "intro"));
+                    (title, format!("{OIF_SITE}/federal?bill={}", oif_encode(key)), "US Federal".to_string(), status, activity)
+                }
+                OifDataset::States => {
+                    let id = oif_str(r, "id")?;
+                    let st = oif_str(r, "st").unwrap_or("");
+                    let name = oif_str(r, "short").or_else(|| oif_str(r, "title")).unwrap_or(id);
+                    let prefix = [st, oif_str(r, "num").unwrap_or("")]
+                        .iter()
+                        .filter(|p| !p.is_empty())
+                        .copied()
+                        .collect::<Vec<_>>()
+                        .join(" ");
+                    let title = if prefix.is_empty() { name.to_string() } else { format!("{prefix} · {name}") };
+                    let status = oif_str(r, "label")
+                        .or_else(|| oif_str(r, "statusText"))
+                        .map(str::to_string)
+                        .or_else(|| oif_str(r, "code").map(|s| oif_legis_status(s).to_string()))
+                        .unwrap_or_else(|| "Unknown".into());
+                    let activity = oif_date_field(r, "last").or_else(|| oif_date_field(r, "intro")).or_else(|| {
+                        r.get("year").and_then(|y| y.as_i64()).and_then(|y| {
+                            chrono::NaiveDate::from_ymd_opt(y as i32, 1, 1)
+                                .and_then(|d| d.and_hms_opt(0, 0, 0))
+                                .map(|n| n.and_utc())
+                        })
+                    });
+                    let jurisdiction = if st.is_empty() { "U.S. state".to_string() } else { oif_state_name(st) };
+                    (title, format!("{OIF_SITE}/states?bill={}", oif_encode(id)), jurisdiction, status, activity)
+                }
+                OifDataset::Intl => {
+                    let id = oif_str(r, "id")?;
+                    let jur = oif_str(r, "jur").unwrap_or("").to_ascii_uppercase();
+                    let name = oif_str(r, "title").or_else(|| oif_str(r, "short")).unwrap_or(id);
+                    let jurisdiction = match jur.as_str() {
+                        "CN" => "China",
+                        "EU" => "European Union",
+                        "UK" => "United Kingdom",
+                        "" => "International",
+                        other => other,
+                    }
+                    .to_string();
+                    let status = oif_str(r, "status").map(|s| oif_intl_status(s).to_string()).unwrap_or_else(|| "Unknown".into());
+                    let activity = oif_date_field(r, "lastEvent")
+                        .or_else(|| {
+                            ["inForce", "adopted", "proposed"]
+                                .iter()
+                                .filter_map(|k| oif_date_field(r, k))
+                                .max()
+                        })
+                        .or_else(|| oif_date_field(r, "start"));
+                    let j = if jur.is_empty() { String::new() } else { format!("j={}&", jur.to_ascii_lowercase()) };
+                    (name.to_string(), format!("{OIF_SITE}/intl?{j}id={}", oif_encode(id)), jurisdiction, status, activity)
+                }
+                OifDataset::Legal => {
+                    let id = oif_str(r, "id")?;
+                    let name = oif_str(r, "short").or_else(|| oif_str(r, "caption")).unwrap_or(id);
+                    let level = match oif_str(r, "level") {
+                        Some("federal") => "US Litigation (federal court)",
+                        Some("state") => "US Litigation (state court)",
+                        _ => "US Litigation",
+                    };
+                    let jurisdiction = match oif_str(r, "courtCode").or_else(|| oif_str(r, "court")) {
+                        Some(c) => format!("{level}: {c}"),
+                        None => level.to_string(),
+                    };
+                    let status = oif_str(r, "status").map(|s| oif_legal_status(s).to_string()).unwrap_or_else(|| "Unknown".into());
+                    let activity = oif_date_field(r, "lastEvent").or_else(|| oif_date_field(r, "filed"));
+                    (name.to_string(), format!("{OIF_SITE}/legal?case={}", oif_encode(id)), jurisdiction, status, activity)
+                }
+            };
+            let summary = oif_summary(&jurisdiction, &status, r, activity, &oif_detail(r));
+            Some(OifEntry {
+                entry: ParsedEntry { title: strip_html(&title), url, summary, published: activity },
+                activity,
+            })
+        })
+        .collect()
+}
+
+/// Merges the four OIF datasets, newest legislative/legal activity first (undated last).
+pub fn merge_oif_entries(mut all: Vec<OifEntry>) -> Vec<ParsedEntry> {
+    all.sort_by(|a, b| b.activity.cmp(&a.activity).then_with(|| a.entry.url.cmp(&b.entry.url)));
+    let mut seen = std::collections::HashSet::new();
+    all.into_iter().filter(|e| seen.insert(e.entry.url.clone())).map(|e| e.entry).collect()
+}
+
 // ---------------------------------------------------------------------------
 // Poller
 // ---------------------------------------------------------------------------
@@ -848,6 +1171,70 @@ impl NewsPoller {
         Self::new(feeds, fetcher)
     }
 
+    /// Polls the OIF AI Legislation Tracker: fetches its four public JSON files
+    /// (federal bills, state measures, legislation abroad, US litigation), merges them
+    /// newest activity first, and stores every record under one source name so the
+    /// 15-per-source browse cap applies to the flagship source as a whole.
+    /// A file that fails to download is reported but does not discard the others;
+    /// the feed is an error only when no file could be read.
+    async fn refresh_oif(&self, db: &Database, feed: &NewsFeedConfig) -> Result<FeedRefreshResult> {
+        let kind = feed.kind.as_str();
+        let mut all: Vec<OifEntry> = Vec::new();
+        let mut errors: Vec<String> = Vec::new();
+        let mut ok_files = 0;
+        for dataset in OifDataset::ALL {
+            let req = FetchRequest { url: dataset.data_url(), etag: None, last_modified: None };
+            match self.fetcher.fetch(&req).await {
+                Ok(FetchResponse::Body { body, .. }) => {
+                    ok_files += 1;
+                    all.extend(parse_oif_dataset(dataset, &body));
+                }
+                Ok(FetchResponse::NotModified) => ok_files += 1,
+                Err(e) => errors.push(e.to_string()),
+            }
+        }
+        if ok_files == 0 {
+            let msg = errors.join("; ");
+            let _ = db.record_news_feed_status(&feed.id, "error", Some(&msg), 0);
+            return Ok(FeedRefreshResult {
+                feed_id: feed.id.clone(),
+                kind: kind.into(),
+                status: "error".into(),
+                items: 0,
+                error: Some(msg),
+            });
+        }
+        let now = Utc::now().to_rfc3339();
+        let mut n = 0;
+        for e in merge_oif_entries(all).iter().filter(|e| feed.passes_filter(&e.title, &e.summary)) {
+            let mut item = NewsItem {
+                id: stable_id(kind, &e.url, &e.title),
+                kind: kind.into(),
+                source: feed.name.clone(),
+                title: e.title.clone(),
+                url: e.url.clone(),
+                summary: e.summary.clone(),
+                // Undated records sort last instead of floating to the top as "just fetched".
+                published_ts: e.published.map(|d| d.to_rfc3339()).unwrap_or_else(|| "1970-01-01T00:00:00+00:00".into()),
+                is_breaking: false,
+                read_at: None,
+                fetched_ts: now.clone(),
+            };
+            normalize_news_item(&mut item);
+            db.upsert_news_item(&item)?;
+            n += 1;
+        }
+        let partial = (!errors.is_empty()).then(|| errors.join("; "));
+        let _ = db.record_news_feed_status(&feed.id, "ok", partial.as_deref(), n);
+        Ok(FeedRefreshResult {
+            feed_id: feed.id.clone(),
+            kind: kind.into(),
+            status: "updated".into(),
+            items: n,
+            error: partial,
+        })
+    }
+
     /// Polls every allowed feed once, using stored ETags / Last-Modified validators.
     pub async fn refresh(&self, db: &Database, policy_enabled: bool) -> Result<RefreshReport> {
         let allowed = feeds_to_poll(&self.feeds, policy_enabled);
@@ -869,6 +1256,10 @@ impl NewsPoller {
                 last_modified: if feed.supports_last_modified { cache.as_ref().and_then(|c| c.1.clone()) } else { None },
             };
             let kind = feed.kind.as_str();
+            if feed.id == OIF_FEED_ID {
+                results.push(self.refresh_oif(db, &feed).await?);
+                continue;
+            }
             match self.fetcher.fetch(&req).await {
                 Ok(FetchResponse::NotModified) => {
                     let _ = db.record_news_feed_status(&feed.id, "ok", None, 0);
@@ -1375,5 +1766,216 @@ mod human_readable_tests {
             .get_news_feed_cache_for_url("nostrface-listings", "https://nostrface.co/feed.xml?type=model")
             .unwrap()
             .is_none());
+    }
+}
+
+
+#[cfg(test)]
+mod oif_tests {
+    use super::*;
+    use crate::db::{Database, NewsQuery, NEWS_BROWSE_PER_SOURCE_CAP};
+
+    // Fixtures trimmed from the live files fetched on Dec 24, 2026 (field names and shapes unchanged).
+    const BILLS: &str = r#"[
+      {"key":"119-hr6207","cite":"H.R. 6207","title":"Chip EQUIP Act","latest":["2026-12-22","Passed Senate"],"intro":"2025-11-20","status":"to-exec","statusLabel":"Passed both chambers","summary":"Commerce must write into CHIPS Act funding agreements a 10-year ban on chip tools from a foreign entity of concern.","rated":true,"os":{"score":0}},
+      {"key":"119-hr10768","cite":"H.R. 10768","title":"Office of AI and Emerging Technology Threats (EOP)","latest":["2026-10-09","Referred"],"intro":"2026-10-09","status":"introduced","statusLabel":"Introduced; referred to committee","summary":"Would establish an Office of AI Threats.","rated":false,"os":{"score":null}},
+      {"title":"record without a key is skipped"}
+    ]"#;
+    const STATES: &str = r#"[
+      {"id":"CA2023000S1047","title":"Safe and Secure Innovation","short":"Safe and Secure Innovation for Frontier AI Models Act (SB 1047)","st":"CA","num":"S 1047","intro":"","last":"","year":2024,"status":"vetoed","label":"","statusText":"Vetoed (State Net status on Dec 20, 2026)","code":"vetoed","summary":"Developers of covered models must adopt a safety protocol.","rated":true,"os":{"score":-2}},
+      {"id":"NJ2026000A5090","title":"Generative AI Accountability","st":"NJ","num":"A 5090","intro":"2026-02-01","last":"2026-12-10","year":2026,"status":"pending","label":"","statusText":"Pending - Assembly","code":"introduced","summary":"Relates to generative AI accountability.","rated":true,"os":{"score":-1}},
+      {"id":"AK2025000S2","title":"Deepfake Disclosure","st":"AK","num":"S 2","intro":"2025-01-10","last":"2025-01-21","year":2025,"status":"died","label":"","statusText":"Failed - Adjourned","code":"died","summary":"Relates to election deepfakes.","rated":false,"os":null}
+    ]"#;
+    const INTL: &str = r#"[
+      {"id":"uk-artificial-superintelligence-international-coordination-bill","title":"Artificial Superintelligence (International Coordination) Bill","jur":"UK","lastEvent":"2026-12-15","start":"2026-12-15","status":"in-progress","summary":"Private member's presentation bill.","os":{"score":null}},
+      {"id":"cn-ai-law-draft","title":"Artificial Intelligence Law of the People's Republic of China (draft)","jur":"CN","lastEvent":"2026-12-21","start":"2025-01-01","status":"in-progress","summary":"A comprehensive national AI statute.","os":{"score":null}},
+      {"id":"eu-quality-jobs-act","title":"Quality Jobs Act","jur":"EU","lastEvent":"2026-12-15","start":"2025-01-01","status":"proposed","summary":"Workplace directive.","os":{"score":0}}
+    ]"#;
+    const LEGAL: &str = r#"[
+      {"id":"umg-recordings-v-distrokid-ddel-2026","short":"UMG v. DistroKid","caption":"UMG Recordings, Inc., et al. v. DistroKid, LLC, et al.","lastEvent":"2026-12-21","filed":"2026-09-15","status":"pending","summary":"UMG labels allege DistroKid delivers mass-produced AI tracks.","os":{"score":0},"openModels":false,"level":"federal","courtCode":"D. Del."},
+      {"id":"sullivan-v-meta-ndcal-2026","short":"Sullivan v. Meta (textbook authors)","caption":"Sullivan v. Meta Platforms, Inc.","lastEvent":null,"filed":null,"status":"pending","summary":"Textbook authors allege Meta trained on copyrighted materials.","os":{"score":-1},"openModels":true,"level":"federal","courtCode":"N.D. Cal."}
+    ]"#;
+
+    fn all_entries() -> Vec<OifEntry> {
+        let mut v = Vec::new();
+        v.extend(parse_oif_dataset(OifDataset::Federal, BILLS));
+        v.extend(parse_oif_dataset(OifDataset::States, STATES));
+        v.extend(parse_oif_dataset(OifDataset::Intl, INTL));
+        v.extend(parse_oif_dataset(OifDataset::Legal, LEGAL));
+        v
+    }
+
+    fn find<'a>(items: &'a [ParsedEntry], needle: &str) -> &'a ParsedEntry {
+        items.iter().find(|e| e.url.contains(needle)).unwrap_or_else(|| panic!("missing {needle}"))
+    }
+
+    #[test]
+    fn oif_all_four_schemas_parse_with_jurisdiction_status_and_open_weight_impact() {
+        let bills = parse_oif_dataset(OifDataset::Federal, BILLS);
+        assert_eq!(bills.len(), 2, "record without key skipped, file still parses");
+        let b = &bills[0].entry;
+        assert_eq!(b.title, "H.R. 6207 · Chip EQUIP Act");
+        assert_eq!(b.url, "https://legislationtracker.ai/federal?bill=119-hr6207");
+        assert!(b.summary.starts_with("US Federal · Status: Passed both chambers · Open-source/open-weight AI: no material effect · Latest activity 2026-12-22."), "{}", b.summary);
+        assert!(bills[1].entry.summary.contains("Open-source/open-weight AI: not yet rated"));
+
+        let states = parse_oif_dataset(OifDataset::States, STATES);
+        assert_eq!(states.len(), 3);
+        let s = &states[0].entry;
+        assert_eq!(s.title, "CA S 1047 · Safe and Secure Innovation for Frontier AI Models Act (SB 1047)");
+        assert_eq!(s.url, "https://legislationtracker.ai/states?bill=CA2023000S1047");
+        assert!(s.summary.starts_with("California · Status: Vetoed (State Net status on Dec 20, 2026) · Open-source/open-weight AI: direct threat"), "{}", s.summary);
+        // No action dates: falls back to the list year (2024-01-01), never "now".
+        assert_eq!(states[0].activity.map(|d| d.to_rfc3339()), Some("2024-01-01T00:00:00+00:00".into()));
+        assert!(states[1].entry.summary.starts_with("New Jersey · Status: Pending - Assembly · Open-source/open-weight AI: friction · Latest activity 2026-12-10."));
+        assert!(states[2].entry.summary.starts_with("Alaska · Status: Failed - Adjourned · Open-source/open-weight AI: not yet rated"));
+
+        let intl = parse_oif_dataset(OifDataset::Intl, INTL);
+        assert_eq!(intl.len(), 3);
+        assert_eq!(intl[0].entry.url, "https://legislationtracker.ai/intl?j=uk&id=uk-artificial-superintelligence-international-coordination-bill");
+        assert!(intl[0].entry.summary.starts_with("United Kingdom · Status: In progress · Open-source/open-weight AI: not yet rated · Latest activity 2026-12-15."));
+        assert_eq!(intl[1].entry.url, "https://legislationtracker.ai/intl?j=cn&id=cn-ai-law-draft");
+        assert!(intl[1].entry.summary.starts_with("China · "));
+        assert!(intl[2].entry.summary.starts_with("European Union · Status: Proposed · Open-source/open-weight AI: no material effect"));
+
+        let legal = parse_oif_dataset(OifDataset::Legal, LEGAL);
+        assert_eq!(legal.len(), 2);
+        assert_eq!(legal[0].entry.title, "UMG v. DistroKid");
+        assert_eq!(legal[0].entry.url, "https://legislationtracker.ai/legal?case=umg-recordings-v-distrokid-ddel-2026");
+        assert!(legal[0].entry.summary.starts_with("US Litigation (federal court): D. Del. · Status: Pending · Open-source/open-weight AI: no material effect · Latest activity 2026-12-21."), "{}", legal[0].entry.summary);
+        assert!(legal[1].entry.summary.contains("Open-source/open-weight AI: friction (an openly released model, dataset or code base is at issue)"));
+        assert!(legal[1].activity.is_none());
+    }
+
+    #[test]
+    fn oif_unexpected_shapes_degrade_gracefully() {
+        assert!(parse_oif_dataset(OifDataset::Federal, "<html>not json</html>").is_empty());
+        assert!(parse_oif_dataset(OifDataset::States, "{}").is_empty());
+        assert!(parse_oif_dataset(OifDataset::Legal, "[1, \"x\", null]").is_empty());
+        // Odd field types: numbers where strings are expected, latest as a string.
+        let odd = r#"[{"key":"119-s1","title":42,"latest":"2026-01-01","os":"bad","status":"law"}]"#;
+        let p = parse_oif_dataset(OifDataset::Federal, odd);
+        assert_eq!(p.len(), 1);
+        assert_eq!(p[0].entry.title, "119-s1");
+        assert!(p[0].entry.summary.contains("Status: Became law"));
+        assert!(p[0].activity.is_none());
+        // Wrapper object tolerated.
+        assert_eq!(parse_oif_dataset(OifDataset::Intl, r#"{"items":[{"id":"x","jur":"EU","title":"X"}]}"#).len(), 1);
+    }
+
+    #[test]
+    fn oif_items_sort_by_most_recent_activity_desc_and_link_to_human_pages() {
+        let merged = merge_oif_entries(all_entries());
+        assert_eq!(merged.len(), 10);
+        let urls: Vec<&str> = merged.iter().map(|e| e.url.as_str()).collect();
+        assert_eq!(urls[0], "https://legislationtracker.ai/federal?bill=119-hr6207"); // 2026-12-22
+        let dates: Vec<Option<DateTime<Utc>>> = merged.iter().map(|e| e.published).collect();
+        for w in dates.windows(2) {
+            assert!(w[0] >= w[1] || w[1].is_none(), "not newest first: {dates:?}");
+        }
+        assert!(dates.last().unwrap().is_none(), "undated litigation sorts last");
+        // Same-day items from different datasets interleave by date, not by file.
+        let top5: Vec<&str> = merged.iter().take(5).map(|e| e.url.as_str()).collect();
+        assert!(top5.iter().any(|u| u.contains("/legal?case=")));
+        assert!(top5.iter().any(|u| u.contains("/intl?j=cn")));
+        let top6: Vec<&str> = merged.iter().take(6).map(|e| e.url.as_str()).collect();
+        assert!(top6.iter().any(|u| u.contains("/states?bill=NJ")), "{top6:?}");
+        for e in &merged {
+            assert!(e.url.starts_with("https://legislationtracker.ai/"), "{}", e.url);
+            assert!(!e.url.ends_with(".json") && !e.url.contains("/data/"), "{}", e.url);
+            assert!(!is_machine_readable_url(&e.url), "{}", e.url);
+            let mut item = crate::db::NewsItem {
+                id: "x".into(), kind: "policy".into(), source: OIF_SOURCE_NAME.into(), title: e.title.clone(),
+                url: e.url.clone(), summary: e.summary.clone(), published_ts: String::new(), is_breaking: false,
+                read_at: None, fetched_ts: String::new(),
+            };
+            normalize_news_item(&mut item);
+            assert_eq!(item.url, e.url, "normalization must keep OIF record pages");
+        }
+        let _ = find(&merged, "119-hr10768");
+    }
+
+    fn mock_with_oif() -> Arc<MockFeedFetcher> {
+        let mock = Arc::new(MockFeedFetcher::new());
+        mock.set(&OifDataset::Federal.data_url(), BILLS);
+        mock.set(&OifDataset::States.data_url(), STATES);
+        mock.set(&OifDataset::Intl.data_url(), INTL);
+        mock.set(&OifDataset::Legal.data_url(), LEGAL);
+        mock
+    }
+
+    #[test]
+    fn oif_is_flagship_policy_starter_gated_by_policy_opt_in() {
+        let feeds = starter_feeds();
+        let policy: Vec<_> = feeds.iter().filter(|f| f.kind == NewsKind::Policy).collect();
+        assert_eq!(policy[0].id, OIF_FEED_ID);
+        assert_eq!(policy[0].name, OIF_SOURCE_NAME);
+        assert_eq!(policy[0].url, "https://legislationtracker.ai/");
+        let off = feeds_to_poll(&feeds, false);
+        assert!(off.iter().all(|f| f.id != OIF_FEED_ID));
+        let on = feeds_to_poll(&feeds, true);
+        assert!(on.iter().any(|f| f.id == OIF_FEED_ID));
+        // Existing configs that never mention OIF still get it once Policy is enabled.
+        let cfg = crate::config::OmogConfig { news_policy_enabled: true, ..Default::default() };
+        let resolved = resolve_feeds_for_config(&cfg);
+        let oif = resolved.iter().find(|r| r.config.id == OIF_FEED_ID).unwrap();
+        assert!(oif.active && oif.builtin);
+        let cfg = crate::config::OmogConfig::default();
+        assert!(!resolve_feeds_for_config(&cfg).iter().find(|r| r.config.id == OIF_FEED_ID).unwrap().active);
+    }
+
+    #[tokio::test]
+    async fn oif_poller_fetches_four_files_only_when_opted_in_and_respects_browse_cap() {
+        let db = Database::open_in_memory().unwrap();
+        let mock = mock_with_oif();
+        // A bigger federal file so the browse cap has something to trim.
+        let mut big: Vec<serde_json::Value> = Vec::new();
+        for i in 0..25 {
+            big.push(serde_json::json!({"key": format!("119-hr{i}"), "cite": format!("H.R. {i}"), "title": format!("Bill {i}"),
+                "latest": [format!("2026-11-{:02}", (i % 28) + 1), "x"], "status": "introduced", "statusLabel": "Introduced", "summary": "S", "rated": true, "os": {"score": 1}}));
+        }
+        mock.set(&OifDataset::Federal.data_url(), &serde_json::to_string(&big).unwrap());
+        let poller = NewsPoller::with_starter_feeds(mock.clone() as Arc<dyn FeedFetcher>);
+
+        poller.refresh(&db, false).await.unwrap();
+        assert!(mock.requested_urls().iter().all(|u| !u.starts_with(OIF_SITE)), "OIF contacted while opted out");
+
+        let report = poller.refresh(&db, true).await.unwrap();
+        let oif = report.feeds.iter().find(|f| f.feed_id == OIF_FEED_ID).unwrap();
+        assert_eq!(oif.status, "updated");
+        assert_eq!(oif.items, 25 + 3 + 3 + 2);
+        for d in OifDataset::ALL {
+            assert!(mock.requested_urls().contains(&d.data_url()));
+        }
+        let browse = db.list_news(&NewsQuery { q: None, kinds: vec!["policy".into()], limit: 500, breaking_only: false }).unwrap();
+        let oif_browse: Vec<_> = browse.iter().filter(|i| i.source == OIF_SOURCE_NAME).collect();
+        assert_eq!(oif_browse.len(), NEWS_BROWSE_PER_SOURCE_CAP);
+        assert_eq!(oif_browse[0].url, "https://legislationtracker.ai/legal?case=umg-recordings-v-distrokid-ddel-2026");
+        for w in oif_browse.windows(2) {
+            assert!(w[0].published_ts >= w[1].published_ts);
+        }
+        assert!(oif_browse.iter().all(|i| i.url.starts_with("https://legislationtracker.ai/") && !i.url.contains("/data/")));
+        // Search reaches the full stored dataset beyond the 15-item browse cap.
+        let all = db.list_news(&NewsQuery { q: Some("H.R.".into()), kinds: vec!["policy".into()], limit: 500, breaking_only: false }).unwrap();
+        assert_eq!(all.iter().filter(|i| i.source == OIF_SOURCE_NAME).count(), 25);
+    }
+
+    #[tokio::test]
+    async fn oif_one_failed_file_keeps_the_others_and_all_failed_is_an_error() {
+        let db = Database::open_in_memory().unwrap();
+        let mock = mock_with_oif();
+        mock.bodies.lock().unwrap().remove(&OifDataset::States.data_url());
+        let poller = NewsPoller::new(starter_feeds(), mock.clone() as Arc<dyn FeedFetcher>);
+        let report = poller.refresh(&db, true).await.unwrap();
+        let oif = report.feeds.iter().find(|f| f.feed_id == OIF_FEED_ID).unwrap();
+        assert_eq!(oif.status, "updated");
+        assert_eq!(oif.items, 7);
+        assert!(oif.error.is_some());
+
+        let empty = Arc::new(MockFeedFetcher::new());
+        let poller = NewsPoller::new(starter_feeds(), empty as Arc<dyn FeedFetcher>);
+        let report = poller.refresh(&db, true).await.unwrap();
+        let oif = report.feeds.iter().find(|f| f.feed_id == OIF_FEED_ID).unwrap();
+        assert_eq!(oif.status, "error");
     }
 }

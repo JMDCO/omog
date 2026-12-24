@@ -3335,12 +3335,12 @@ mod v2_phase1_tests {
     #[test]
     fn starter_feeds_load_mimirs_verified_pack() {
         let feeds = crate::news::starter_feeds();
-        assert_eq!(feeds.len(), 33);
+        assert_eq!(feeds.len(), 34);
         let count = |k: crate::news::NewsKind| feeds.iter().filter(|f| f.kind == k).count();
         assert_eq!(count(crate::news::NewsKind::Models), 12);
         assert_eq!(count(crate::news::NewsKind::Tools), 8);
         assert_eq!(count(crate::news::NewsKind::Datasets), 5);
-        assert_eq!(count(crate::news::NewsKind::Policy), 8);
+        assert_eq!(count(crate::news::NewsKind::Policy), 9);
         assert!(feeds.iter().filter(|f| f.kind == crate::news::NewsKind::Policy).all(|f| !f.enabled || !f.enabled));
         let polled = crate::news::feeds_to_poll(&feeds, false);
         assert!(polled.iter().all(|f| f.kind != crate::news::NewsKind::Policy));
@@ -3367,7 +3367,7 @@ mod v2_phase1_tests {
         let poller = crate::news::NewsPoller::new(feeds.clone(), mock.clone() as Arc<dyn FeedFetcher>);
 
         let report = poller.refresh(&db, false).await.unwrap();
-        assert_eq!(report.policy_feeds_skipped, 8);
+        assert_eq!(report.policy_feeds_skipped, 9);
         let reqs = mock.requested_urls();
         assert!(!reqs.is_empty());
         assert!(reqs.iter().all(|u| !policy_urls.contains(u)), "policy feed contacted while opted out");
@@ -3391,7 +3391,12 @@ mod v2_phase1_tests {
         mock.requests.lock().unwrap().clear();
         poller.refresh(&db, true).await.unwrap();
         let reqs = mock.requested_urls();
-        assert!(policy_urls.iter().all(|u| reqs.contains(u)));
+        // The OIF flagship source is listed by its site URL but reads its four data files.
+        assert!(policy_urls.iter().all(|u| {
+            reqs.contains(u)
+                || (*u == crate::news::OIF_SITE.to_string() + "/"
+                    && crate::news::OifDataset::ALL.iter().all(|d| reqs.contains(&d.data_url())))
+        }));
     }
 
     #[tokio::test]
@@ -3407,11 +3412,11 @@ mod v2_phase1_tests {
         let app = build_router(st.clone());
         let (code, body) = call(&app, "POST", "/v1/news/refresh", None).await;
         assert_eq!(code, StatusCode::OK, "{body}");
-        assert_eq!(j(&body)["policy_feeds_skipped"], 8);
+        assert_eq!(j(&body)["policy_feeds_skipped"], 9);
         let policy_urls: Vec<String> = feeds.iter().filter(|f| f.kind == crate::news::NewsKind::Policy).map(|f| f.url.clone()).collect();
         assert!(mock.requested_urls().iter().all(|u| !policy_urls.contains(u)));
         let (_, body) = call(&app, "GET", "/v1/news/feeds", None).await;
-        assert_eq!(j(&body)["feeds"].as_array().unwrap().len(), 33);
+        assert_eq!(j(&body)["feeds"].as_array().unwrap().len(), 34);
     }
 
     #[test]
