@@ -2998,6 +2998,9 @@ select:focus-visible {
 .lib-card {
   display: flex;
   flex-direction: column;
+  /* #library-list is a height-constrained flex column scroll container; never let it
+     crush cards vertically (default flex-shrink: 1 squeezed them to ~26px). */
+  flex: 0 0 auto;
   gap: 8px;
   padding: 14px 16px;
   border-bottom: 1px solid var(--omog-border);
