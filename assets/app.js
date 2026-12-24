@@ -360,6 +360,140 @@
     openBackdrop("keybinds-backdrop", trigger, ".modal-x");
   }
 
+
+  let restartPollTimer = null;
+
+  function showSettingsRestartBanner(fieldsText) {
+    const banner = $("#settings-restart-banner");
+    const msgEl = $("#settings-restart-banner-msg");
+    if (!banner) return;
+    if (msgEl) {
+      msgEl.textContent = fieldsText
+        ? "Saved to config.toml — restart daemon to apply: " + fieldsText
+        : "Saved settings require a daemon restart to apply.";
+    }
+    banner.hidden = false;
+  }
+
+  function hideSettingsRestartBanner() {
+    const banner = $("#settings-restart-banner");
+    if (banner) banner.hidden = true;
+  }
+
+  function countActiveTransfers() {
+    return (state.transfers || []).filter((t) => {
+      const st = String(t.stage || t.state || "").toLowerCase();
+      return st === "queued" || st === "downloading" || st === "verifying" || st === "promoting" || st === "seeding" || st === "metadata";
+    }).length;
+  }
+
+  function setDaemonRestartInline(text, kind) {
+    const el = $("#daemon-restart-status");
+    if (!el) return;
+    el.textContent = text || "";
+    el.className = "set-status" + (kind ? " " + kind : "");
+  }
+
+  function requestDaemonRestart(trigger) {
+    const active = countActiveTransfers();
+    const pill = $("#restart-modal-pill");
+    const title = $("#restart-modal-title");
+    const msg = $("#restart-modal-msg");
+    const pollEl = $("#restart-modal-poll");
+    const confirmBtn = $("#btn-restart-confirm");
+    const retryBtn = $("#btn-restart-retry");
+    const foot = $("#restart-modal-foot");
+    if (active > 0) {
+      if (pill) { pill.className = "pill warn"; pill.textContent = "▲ Active Transfers"; }
+      if (title) title.textContent = "Restart Daemon With Active Transfers?";
+      if (msg) {
+        msg.textContent = active + " active transfer" + (active === 1 ? " is" : "s are")
+          + " currently running. Restarting will pause/stop active transfers briefly while the daemon shuts down and restarts.";
+      }
+      if (pollEl) { pollEl.hidden = true; pollEl.textContent = ""; }
+      if (confirmBtn) { confirmBtn.hidden = false; confirmBtn.disabled = false; }
+      if (retryBtn) retryBtn.hidden = true;
+      if (foot) foot.textContent = "Esc cancels";
+      openBackdrop("restart-backdrop", trigger, "#btn-restart-confirm");
+      return;
+    }
+    executeDaemonRestart(trigger);
+  }
+
+  async function executeDaemonRestart(trigger) {
+    if (restartPollTimer) { clearTimeout(restartPollTimer); restartPollTimer = null; }
+    const pill = $("#restart-modal-pill");
+    const title = $("#restart-modal-title");
+    const msg = $("#restart-modal-msg");
+    const pollEl = $("#restart-modal-poll");
+    const confirmBtn = $("#btn-restart-confirm");
+    const retryBtn = $("#btn-restart-retry");
+    const foot = $("#restart-modal-foot");
+    if (pill) { pill.className = "pill warn"; pill.textContent = "◌ Reconnecting"; }
+    if (title) title.textContent = "Reconnecting…";
+    if (msg) msg.textContent = "Daemon is shutting down gracefully and restarting. Waiting for /v1/health…";
+    if (pollEl) { pollEl.hidden = false; pollEl.textContent = "Sending restart request…"; }
+    if (confirmBtn) confirmBtn.hidden = true;
+    if (retryBtn) retryBtn.hidden = true;
+    if (foot) foot.textContent = "Polling /v1/health automatically";
+    setDaemonRestartInline("Reconnecting…", "warn");
+    openBackdrop("restart-backdrop", trigger, ".modal-x");
+
+    try {
+      await fetch("/v1/daemon/restart", { method: "POST" });
+    } catch (_) {
+      // Expected if daemon closed socket immediately
+    }
+
+    pollDaemonHealthReconnect(Date.now(), false);
+  }
+
+  async function pollDaemonHealthReconnect(startedAt, sawDrop) {
+    const elapsed = Date.now() - startedAt;
+    const pollEl = $("#restart-modal-poll");
+    if (elapsed > 20000) {
+      const pill = $("#restart-modal-pill");
+      const title = $("#restart-modal-title");
+      const msg = $("#restart-modal-msg");
+      const retryBtn = $("#btn-restart-retry");
+      if (pill) { pill.className = "pill err"; pill.textContent = "■ Offline"; }
+      if (title) title.textContent = "Daemon Did Not Come Back Automatically";
+      if (msg) {
+        msg.textContent = "The daemon stopped cleanly. If it is not managed by systemd --user (Restart=always), start it again with 'omog daemon' and click Retry Connection.";
+      }
+      if (pollEl) pollEl.textContent = "Timed out after 20s waiting for /v1/health";
+      if (retryBtn) { retryBtn.hidden = false; retryBtn.focus(); }
+      setDaemonRestartInline("Daemon stopped (manual restart needed)", "warn");
+      return;
+    }
+
+    if (pollEl) {
+      pollEl.textContent = "Reconnecting… polling /v1/health (" + Math.max(1, Math.round(elapsed / 1000)) + "s)";
+    }
+
+    // Wait briefly so the old process has time to exit before checking health
+    if (elapsed < 700) {
+      restartPollTimer = setTimeout(() => pollDaemonHealthReconnect(startedAt, sawDrop), 450);
+      return;
+    }
+
+    try {
+      const res = await fetch("/v1/health", { cache: "no-store" });
+      if (res.ok && (sawDrop || elapsed >= 1400)) {
+        hideSettingsRestartBanner();
+        setDaemonRestartInline("✓ Daemon reconnected", "ok");
+        closeAnyModal();
+        await Promise.all([loadHealth(), loadSettings()]);
+        fillSettingsForms(true);
+        toast("Daemon restarted and reconnected");
+        return;
+      }
+    } catch (_) {
+      sawDrop = true;
+    }
+    restartPollTimer = setTimeout(() => pollDaemonHealthReconnect(startedAt, sawDrop), 500);
+  }
+
   function toggleLegendModal(trigger) {
     const bd = $("#legend-backdrop");
     if (bd && !bd.hidden) {
@@ -1377,7 +1511,7 @@
         + (h.org ? '<span class="lib-card-org mono muted">' + esc(h.org) + "</span>" : "")
         + "</div>"
         + '<div class="lib-card-status">'
-        + '<span class="pill ' + (seeding ? "ok" : "plain") + '">' + (seeding ? "■ seeding" : "□ not seeding") + "</span>"
+        + (seeding ? '<span class="pill ok">■ Seeding</span>' : "")
         + vetBadge(e.vetting_status)
         + "</div>"
         + "</div>"
@@ -3141,7 +3275,9 @@
         msg += " \u00b7 created " + createdDirs.join(", ");
       }
       if (restart.length) {
-        msg += " · restart for: " + restart.map((r) => r.field).join(", ");
+        const fields = restart.map((r) => r.field).join(", ");
+        msg += " · restart for: " + fields;
+        showSettingsRestartBanner(fields);
       }
       setSettingsStatus(name, "✓ " + msg, restart.length ? "warn" : "ok");
       toast(spec.label + " saved to config.toml");
@@ -4500,14 +4636,22 @@
     });
 
     /* Modal close & actions */
-    ["inspect-close", "insp-close", "about-close", "news-close", "keybinds-close", "legend-close"].forEach((id) => {
+    ["inspect-close", "insp-close", "about-close", "news-close", "keybinds-close", "legend-close", "restart-modal-close"].forEach((id) => {
       const el = $("#" + id);
       if (el) el.addEventListener("click", closeAnyModal);
     });
-    ["inspect-backdrop", "about-backdrop", "news-backdrop", "keybinds-backdrop", "legend-backdrop"].forEach((id) => {
+    ["inspect-backdrop", "about-backdrop", "news-backdrop", "keybinds-backdrop", "legend-backdrop", "restart-backdrop"].forEach((id) => {
       const el = $("#" + id);
       if (el) el.addEventListener("mousedown", (e) => { if (e.target === e.currentTarget) closeAnyModal(); });
     });
+    const restartBtn = $("#btn-restart-daemon");
+    if (restartBtn) restartBtn.addEventListener("click", (e) => requestDaemonRestart(e.currentTarget));
+    const bannerRestartBtn = $("#btn-banner-restart-daemon");
+    if (bannerRestartBtn) bannerRestartBtn.addEventListener("click", (e) => requestDaemonRestart(e.currentTarget));
+    const restartConfirmBtn = $("#btn-restart-confirm");
+    if (restartConfirmBtn) restartConfirmBtn.addEventListener("click", (e) => executeDaemonRestart(e.currentTarget));
+    const restartRetryBtn = $("#btn-restart-retry");
+    if (restartRetryBtn) restartRetryBtn.addEventListener("click", () => pollDaemonHealthReconnect(Date.now(), true));
     const legendBtn = $("#btn-legend");
     if (legendBtn) legendBtn.addEventListener("click", () => toggleLegendModal(legendBtn));
     const kbBtn = $("#btn-keybinds");

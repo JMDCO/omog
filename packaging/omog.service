@@ -1,0 +1,17 @@
+[Unit]
+Description=Omog P2P AI Hub Daemon
+Documentation=https://github.com/omog-project/omog
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+ExecStart=%h/.local/bin/omog daemon
+Restart=always
+RestartSec=1
+StandardOutput=journal
+StandardError=journal
+Environment=RUST_LOG=info
+
+[Install]
+WantedBy=default.target

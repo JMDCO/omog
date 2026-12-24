@@ -3352,3 +3352,37 @@ main { overflow: hidden; }
 @media (prefers-reduced-motion: reduce) {
   #omog-float-tip, #omog-float-tip.show { transition: none; }
 }
+
+/* Settings restart-required banner & daemon restart modal */
+.set-restart-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 10px 14px;
+  border-bottom: var(--omog-border-w) solid var(--omog-warn);
+  background: color-mix(in srgb, var(--omog-warn) 12%, var(--omog-bg-elev));
+}
+.set-restart-banner[hidden] { display: none; }
+.set-restart-banner-text {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  min-width: 0;
+  font-size: var(--omog-fs-xs);
+  color: var(--omog-text-strong);
+}
+.btn.warn {
+  border-color: var(--omog-warn);
+  color: var(--omog-warn);
+}
+.btn.warn:hover, .btn.warn:focus-visible {
+  background: color-mix(in srgb, var(--omog-warn) 18%, var(--omog-bg-elev));
+}
+.restart-modal { max-width: 520px; width: min(520px, 94vw); }
+.restart-modal-body { padding: 16px 20px; display: flex; flex-direction: column; gap: 12px; }
+.restart-modal-body p { margin: 0; line-height: 1.55; color: var(--omog-text); }
+.restart-modal-status { font-size: var(--omog-fs-xs); padding: 8px 10px; border: 1px solid var(--omog-border); border-radius: var(--omog-radius-1); background: var(--omog-bg-sunken); }
+.restart-modal-actions { display: flex; gap: 10px; flex-wrap: wrap; }

@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Version=1.0
+Name=Omog
+GenericName=P2P AI Hub
+Comment=Clean-room P2P client and hub for open-source AI models, datasets, and tools
+Exec=sh -c "if command -v chromium >/dev/null 2>&1; then exec chromium --app=http://127.0.0.1:7879; elif command -v google-chrome >/dev/null 2>&1; then exec google-chrome --app=http://127.0.0.1:7879; elif command -v brave >/dev/null 2>&1; then exec brave --app=http://127.0.0.1:7879; else exec xdg-open http://127.0.0.1:7879; fi"
+Icon=omog
+Terminal=false
+Categories=Network;P2P;
+StartupNotify=true
+StartupWMClass=chrome-127.0.0.1__-Default

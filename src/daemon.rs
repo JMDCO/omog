@@ -53,6 +53,8 @@ pub struct AppState {
     /// Flips to true when the daemon starts shutting down, so long-lived responses
     /// (the /v1/events SSE stream) end and axum's graceful shutdown can finish.
     pub shutdown_rx: tokio::sync::watch::Receiver<bool>,
+    /// Optional sender to request a graceful daemon shutdown/restart (e.g. POST /v1/daemon/restart).
+    pub shutdown_trigger: Option<Arc<tokio::sync::watch::Sender<&'static str>>>,
 }
 
 impl AppState {
@@ -74,6 +76,7 @@ impl AppState {
             tools_refresh_lock: Arc::new(tokio::sync::Mutex::new(())),
             pending_magnets: Arc::new(tokio::sync::Mutex::new(std::collections::HashMap::new())),
             shutdown_rx: tokio::sync::watch::channel(false).1,
+            shutdown_trigger: None,
         }
     }
 }
@@ -162,6 +165,7 @@ pub fn build_router(state: AppState) -> Router {
         .route("/v1/theme.css", get(theme_css_handler))
         .route("/theme/omarchy-live.css", get(theme_live_css_handler))
         .route("/v1/health", get(health_handler))
+        .route("/v1/daemon/restart", post(daemon_restart_handler))
         .route("/v1/drops", get(drops_handler))
         .route("/v1/catalog", get(drops_handler))
         .route("/v1/inspect/{*id}", get(inspect_handler))
@@ -323,6 +327,47 @@ async fn health_handler(State(st): State<AppState>) -> Response {
         "setup_completed": cfg.setup_completed,
         "staging_free_bytes": staging_free,
         "archive_free_bytes": archive_free
+    }))
+    .into_response()
+}
+
+async fn daemon_restart_handler(State(st): State<AppState>) -> Response {
+    let active_transfers = st
+        .db
+        .list_transfers()
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|t| {
+            matches!(
+                t.stage.as_str(),
+                "queued" | "downloading" | "verifying" | "promoting" | "seeding" | "metadata"
+            )
+        })
+        .count();
+    if let Some(trigger) = st.shutdown_trigger.clone() {
+        tracing::info!(
+            active_transfers,
+            "Daemon restart requested via POST /v1/daemon/restart"
+        );
+        tokio::spawn(async move {
+            tokio::time::sleep(std::time::Duration::from_millis(150)).await;
+            let _ = trigger.send("UI restart request");
+        });
+        return (
+            StatusCode::ACCEPTED,
+            Json(json!({
+                "ok": true,
+                "restarting": true,
+                "active_transfers": active_transfers,
+            })),
+        )
+            .into_response();
+    }
+    Json(json!({
+        "ok": true,
+        "restarting": false,
+        "active_transfers": active_transfers,
+        "note": "daemon shutdown channel not attached",
     }))
     .into_response()
 }
@@ -1341,6 +1386,7 @@ pub async fn serve_daemon(
     // Install signal handlers before announcing readiness so an early SIGTERM is handled gracefully.
     let shutdown = ShutdownSignals::install();
     state.shutdown_rx = shutdown.subscribe();
+    state.shutdown_trigger = Some(shutdown.request_sender());
 
     if !use_mock_engine {
         let rqbit = crate::engine::rqbit::RqbitEngine::start(
@@ -1464,6 +1510,7 @@ pub fn ensure_daemon_dirs(cfg: &crate::config::OmogConfig) -> Result<()> {
 /// Handlers are installed up front; a background task records the first signal received.
 struct ShutdownSignals {
     tx: tokio::sync::watch::Sender<bool>,
+    name_tx: Arc<tokio::sync::watch::Sender<&'static str>>,
     name_rx: tokio::sync::watch::Receiver<&'static str>,
 }
 
@@ -1471,6 +1518,8 @@ impl ShutdownSignals {
     fn install() -> Self {
         let (tx, _) = tokio::sync::watch::channel(false);
         let (name_tx, name_rx) = tokio::sync::watch::channel("");
+        let name_tx = Arc::new(name_tx);
+        let task_name_tx = Arc::clone(&name_tx);
         #[cfg(unix)]
         {
             use tokio::signal::unix::{SignalKind, signal};
@@ -1489,21 +1538,25 @@ impl ShutdownSignals {
                     _ = recv(&mut sigint) => "SIGINT",
                     _ = recv(&mut sigterm) => "SIGTERM",
                 };
-                let _ = name_tx.send(name);
+                let _ = task_name_tx.send(name);
             });
         }
         #[cfg(not(unix))]
         {
             tokio::spawn(async move {
                 let _ = tokio::signal::ctrl_c().await;
-                let _ = name_tx.send("Ctrl+C");
+                let _ = task_name_tx.send("Ctrl+C");
             });
         }
-        Self { tx, name_rx }
+        Self { tx, name_tx, name_rx }
     }
 
     fn subscribe(&self) -> tokio::sync::watch::Receiver<bool> {
         self.tx.subscribe()
+    }
+
+    fn request_sender(&self) -> Arc<tokio::sync::watch::Sender<&'static str>> {
+        Arc::clone(&self.name_tx)
     }
 
     fn trigger(&self) {
@@ -4989,8 +5042,8 @@ mod phase3_bugfix_tests {
         std::fs::create_dir_all(&item_dir).unwrap();
         let mut gguf = Vec::from(&b"GGUF"[..]);
         gguf.extend_from_slice(&3u32.to_le_bytes());
-        gguf.extend_from_slice(&4u64.to_le_bytes());
-        gguf.extend_from_slice(&2u64.to_le_bytes());
+        gguf.extend_from_slice(&0u64.to_le_bytes());
+        gguf.extend_from_slice(&0u64.to_le_bytes());
         std::fs::write(item_dir.join("model.gguf"), &gguf).unwrap();
 
         let lib_id = "local:Models/demo-seed";
@@ -5229,4 +5282,31 @@ mod phase3_bugfix_tests {
             "default /v1/swarm must surface quarantined transfers: {body}"
         );
     }
+
+    #[tokio::test]
+    async fn daemon_restart_endpoint_triggers_graceful_shutdown_signal() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut st = make_state(tmp.path());
+        let (tx, mut rx) = tokio::sync::watch::channel("");
+        st.shutdown_trigger = Some(Arc::new(tx));
+        let app = build_router(st);
+        let req = Request::builder()
+            .method("POST")
+            .uri("/v1/daemon/restart")
+            .body(Body::empty())
+            .unwrap();
+        let resp = app.oneshot(req).await.unwrap();
+        assert_eq!(resp.status(), StatusCode::ACCEPTED);
+        let bytes = axum::body::to_bytes(resp.into_body(), 16 * 1024).await.unwrap();
+        let body: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(body["ok"], true);
+        assert_eq!(body["restarting"], true);
+        assert_eq!(body["active_transfers"], 0);
+        let fired = tokio::time::timeout(std::time::Duration::from_secs(2), rx.changed())
+            .await
+            .expect("shutdown signal should fire promptly");
+        assert!(fired.is_ok());
+        assert_eq!(*rx.borrow(), "UI restart request");
+    }
+
 }

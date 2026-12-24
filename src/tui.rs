@@ -316,6 +316,7 @@ pub struct TuiState {
     pub search_queue_focus: bool,
     pub inspect_open: bool,
     pub keybinds_open: bool,
+    pub keybinds_scroll: u16,
     pub drops_state: TableState,
     pub inspect_state: TableState,
     pub swarm_state: TableState,
@@ -403,6 +404,7 @@ impl TuiState {
             search_queue_focus: false,
             inspect_open: false,
             keybinds_open: false,
+            keybinds_scroll: 0,
             drops_state: TableState::default(),
             inspect_state: TableState::default(),
             swarm_state: TableState::default(),
@@ -1497,10 +1499,29 @@ pub fn handle_key(
         return Ok(true);
     }
 
-    // Keybinds modal traps keys; Esc or ? closes without touching any state.
+    // Keybinds modal traps keys; Esc or ? closes without touching any state; arrows/PgUp/PgDn scroll.
     if st.keybinds_open {
-        if matches!(code, KeyCode::Esc | KeyCode::Char('?')) {
-            st.keybinds_open = false;
+        match code {
+            KeyCode::Esc | KeyCode::Char('?') => {
+                st.keybinds_open = false;
+                st.keybinds_scroll = 0;
+            }
+            KeyCode::Down | KeyCode::Char('j') => {
+                st.keybinds_scroll = st.keybinds_scroll.saturating_add(1).min(40);
+            }
+            KeyCode::Up | KeyCode::Char('k') => {
+                st.keybinds_scroll = st.keybinds_scroll.saturating_sub(1);
+            }
+            KeyCode::PageDown => {
+                st.keybinds_scroll = st.keybinds_scroll.saturating_add(8).min(40);
+            }
+            KeyCode::PageUp => {
+                st.keybinds_scroll = st.keybinds_scroll.saturating_sub(8);
+            }
+            KeyCode::Home | KeyCode::Char('g') => {
+                st.keybinds_scroll = 0;
+            }
+            _ => {}
         }
         return Ok(true);
     }
@@ -1544,7 +1565,7 @@ pub fn handle_key(
 
     match code {
         KeyCode::Char('q') => return Ok(false),
-        KeyCode::Char('?') => st.keybinds_open = true,
+        KeyCode::Char('?') => { st.keybinds_open = true; st.keybinds_scroll = 0; },
         KeyCode::Char('1') => st.switch_tab(Tab::Dashboard),
         KeyCode::Char('2') => st.switch_tab(Tab::Search),
         KeyCode::Char('3') => st.switch_tab(Tab::Traffic),
@@ -1947,7 +1968,7 @@ pub fn draw_dashboard(f: &mut Frame, st: &mut TuiState) {
         draw_inspect(f, area, st, &pal, true);
     }
     if st.keybinds_open {
-        draw_keybinds_modal(f, &pal);
+        draw_keybinds_modal(f, st, &pal);
     }
     if let Some(buf) = &st.disable_vetting_prompt {
         let area = centered_rect(f.area(), 70, 30);
@@ -2548,8 +2569,12 @@ fn draw_library(f: &mut Frame, area: Rect, st: &mut TuiState, pal: &Pal) {
     if st.library.is_empty() {
         let inner = b.inner(rows[2]);
         f.render_widget(b, rows[2]);
+        let want = sub_item_type(st.lib_sub);
+        let cat_total = st.library_all.iter().filter(|e| e.item_type == want || (want == "model" && e.item_type == "weight")).count();
         let msg = if !st.library_query.trim().is_empty() {
             format!("No library matches for \"{}\" — press Esc to clear", st.library_query.trim())
+        } else if cat_total > 0 {
+            format!("No {} matching vetting filter ({} total in {} — press 'v' to cycle V / NV / A)", LIBRARY_SUBS[st.lib_sub], cat_total, LIBRARY_SUBS[st.lib_sub])
         } else {
             format!("No {} in the library for this filter", LIBRARY_SUBS[st.lib_sub])
         };
@@ -2569,9 +2594,9 @@ fn draw_library(f: &mut Frame, area: Rect, st: &mut TuiState, pal: &Pal) {
             let seed = if held {
                 "held"
             } else if e.seeding_active {
-                "■ seeding"
+                "■ Seeding"
             } else {
-                "not seeding"
+                "—"
             };
             let action = if held {
                 "Seed disabled"
@@ -2853,24 +2878,35 @@ fn keybind_lines(pal: &Pal) -> Vec<Line<'static>> {
     lines
 }
 
-fn draw_keybinds_modal(f: &mut Frame, pal: &Pal) {
-    let area = centered_rect(f.area(), 80, 90);
+fn draw_keybinds_modal(f: &mut Frame, st: &TuiState, pal: &Pal) {
+    let area = centered_rect(f.area(), 88, 92);
     f.render_widget(Clear, area);
+    let outer = Block::default()
+        .title(Span::styled(" KEYBINDS ", Style::default().fg(pal.accent).add_modifier(Modifier::BOLD)))
+        .borders(Borders::ALL)
+        .border_type(BorderType::Thick)
+        .border_style(Style::default().fg(pal.accent).add_modifier(Modifier::BOLD));
+    let inner = outer.inner(area);
+    f.render_widget(outer, area);
+    let split = Layout::default()
+        .direction(Direction::Vertical)
+        .constraints([Constraint::Min(3), Constraint::Length(1)])
+        .split(inner);
     let mut lines = vec![
         Line::from(Span::styled("Keyboard · same keys in the Web UI", Style::default().fg(pal.fg))),
         Line::from(""),
     ];
     lines.extend(keybind_lines(pal));
-    lines.push(Line::from(Span::styled("Esc or ? closes", Style::default().fg(pal.strong).add_modifier(Modifier::BOLD))));
     f.render_widget(
-        Paragraph::new(lines).wrap(Wrap { trim: false }).block(
-            Block::default()
-                .title(Span::styled(" KEYBINDS ", Style::default().fg(pal.accent).add_modifier(Modifier::BOLD)))
-                .borders(Borders::ALL)
-                .border_type(BorderType::Thick)
-                .border_style(Style::default().fg(pal.accent).add_modifier(Modifier::BOLD)),
-        ),
-        area,
+        Paragraph::new(lines).wrap(Wrap { trim: false }).scroll((st.keybinds_scroll, 0)),
+        split[0],
+    );
+    f.render_widget(
+        Paragraph::new(Line::from(Span::styled(
+            "Esc or ? closes · ↑/↓ or PgUp/PgDn scroll",
+            Style::default().fg(pal.strong).add_modifier(Modifier::BOLD),
+        ))),
+        split[1],
     );
 }
 

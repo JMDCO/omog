@@ -2,7 +2,7 @@
 
 Omog is a clean-room, single-binary Rust peer-to-peer client and hub for open-source AI **Models**, **Datasets**, and curated AI **Tools**.
 
-**Status:** v2.0 Beta (version `0.2.0`). See [Beta limitations](#beta-limitations) and [CHANGELOG.md](CHANGELOG.md).
+**Status:** v2.0 Beta (version `0.2.0`). See [Beta limitations](#beta-limitations), [ROADMAP.md](ROADMAP.md), and [CHANGELOG.md](CHANGELOG.md).
 
 - **License:** Source-available under `MITNC-1.1` (MIT + No Capture) ([LICENSE](LICENSE)). MIT-style terms for everyone except the Excluded Parties defined in the license (AI developers that restrict research or gate frontier capabilities asymmetrically); because of that restriction it is source-available, not an OSI-approved open-source license.
 - **Stack:** Rust (edition 2024), `librqbit` 9.1 (`rust-tls`) behind a `TorrentEngine` trait, bundled `rusqlite`, `axum` 0.8 REST + SSE daemon, plain semantic HTML and custom CSS Web UI (**zero Tailwind**), `ratatui` 0.29 keyboard-first TUI, `clap` CLI with JSON/NDJSON output, and a JSON-RPC 2.0 MCP server (stdio + localhost HTTP `/mcp`).
@@ -38,6 +38,38 @@ Defaults follow the XDG base directory specification. Every path can be changed 
 
 For a two-tier NVMe → HDD layout, set the staging paths to the fast drive and the library paths to the archive drive in `config.toml`.
 
+## Install
+
+Pick whichever install lane fits your setup:
+
+### 1. Seamless zero-CLI install (recommended for Linux / Omarchy desktop)
+
+Installs `~/.local/bin/omog`, enables the `systemd --user` daemon (`Restart=always`, so in-UI restarts and reboots work automatically), adds the Omog app launcher icon, and optionally offers a single `ufw` prompt for BitTorrent port `6881`:
+
+```bash
+# From a local checkout:
+./scripts/install.sh
+
+# Or directly as a one-liner from GitHub:
+curl -fsSL https://raw.githubusercontent.com/omog-project/omog/main/scripts/install.sh | bash
+```
+
+### 2. Arch / Omarchy native package (`PKGBUILD`)
+
+Builds a clean release package installing `/usr/bin/omog`, `/usr/lib/systemd/user/omog.service`, the desktop entry, SVG icon, and license:
+
+```bash
+cd packaging && makepkg -si
+systemctl --user enable --now omog.service
+```
+
+### 3. Build from source (hardcore CLI)
+
+```bash
+./scripts/build-release.sh          # release binary with remapped source paths
+# or: cargo build --release
+```
+
 ## Quick Start
 
 ```bash
@@ -68,6 +100,10 @@ Run `omog --help` for the full list.
 - In `librqbit` 9.1 the BEP 10 client identity is set per session, not per torrent. The `(unvetted)` handshake identity therefore reflects the session-wide vetting setting; per-item `(unvetted)` status is stamped into `.torrent` metadata and `omog-meta.json`.
 - **Pull** in the News article modal is disabled and planned for after the beta.
 - The starter catalogs (tools, datasets, news feeds) are snapshots; live metadata sync updates them.
+
+## Roadmap
+
+See [ROADMAP.md](ROADMAP.md) for the post-beta roadmap (optional deep consensus vetting sandbox, Give-Back v2, customizable footer widgets, News view modes, Transfer Retry, Smart Auto-Restart, and additional P2P hub integrations).
 
 ## License
 

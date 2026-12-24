@@ -330,6 +330,641 @@ pub fn scan_file_for_pickle(path: &Path) -> Result<(bool, Option<String>)> {
     Ok((false, None))
 }
 
+/// Official GGML quantization/data type block layout: (block_size_elements, type_size_bytes).
+/// Unknown future GGML type IDs return None so we still bounds-check tensor offsets without
+/// false-positive failures on newly introduced quantization formats.
+fn ggml_type_layout(ggml_type: u32) -> Option<(u64, u64)> {
+    match ggml_type {
+        0 => Some((1, 4)),      // F32
+        1 => Some((1, 2)),      // F16
+        2 => Some((32, 18)),    // Q4_0
+        3 => Some((32, 20)),    // Q4_1
+        6 => Some((32, 22)),    // Q5_0
+        7 => Some((32, 24)),    // Q5_1
+        8 => Some((32, 34)),    // Q8_0
+        9 => Some((32, 36)),    // Q8_1
+        10 => Some((256, 84)),  // Q2_K
+        11 => Some((256, 110)), // Q3_K
+        12 => Some((256, 144)), // Q4_K
+        13 => Some((256, 176)), // Q5_K
+        14 => Some((256, 210)), // Q6_K
+        15 => Some((256, 292)), // Q8_K
+        16 => Some((256, 66)),  // IQ2_XXS
+        17 => Some((256, 74)),  // IQ2_XS
+        18 => Some((256, 98)),  // IQ3_XXS
+        19 => Some((256, 50)),  // IQ1_S
+        20 => Some((32, 18)),   // IQ4_NL
+        21 => Some((256, 110)), // IQ3_S
+        22 => Some((256, 82)),  // IQ2_S
+        23 => Some((256, 136)), // IQ4_XS
+        24 => Some((1, 1)),     // I8
+        25 => Some((1, 2)),     // I16
+        26 => Some((1, 4)),     // I32
+        27 => Some((1, 8)),     // I64
+        28 => Some((1, 8)),     // F64
+        29 => Some((256, 56)),  // IQ1_M
+        30 => Some((1, 2)),     // BF16
+        34 => Some((256, 54)),  // TQ1_0
+        35 => Some((256, 66)),  // TQ2_0
+        39 => Some((32, 17)),   // MXFP4
+        _ => None,
+    }
+}
+
+fn gguf_align_up(val: u64, align: u64) -> Option<u64> {
+    if align == 0 {
+        return None;
+    }
+    let rem = val % align;
+    if rem == 0 {
+        Some(val)
+    } else {
+        val.checked_add(align - rem)
+    }
+}
+
+fn gguf_scalar_size(vtype: u32) -> Option<u64> {
+    match vtype {
+        0 | 1 | 7 => Some(1),    // UINT8, INT8, BOOL
+        2 | 3 => Some(2),        // UINT16, INT16
+        4..=6 => Some(4),    // UINT32, INT32, FLOAT32
+        10..=12 => Some(8), // UINT64, INT64, FLOAT64
+        _ => None,
+    }
+}
+
+const GGUF_TEMPLATE_DANGEROUS_SUBSTRS: &[&str] = &[
+    "__class__",
+    "__mro__",
+    "__subclasses__",
+    "__globals__",
+    "__builtins__",
+    "__import__",
+    "__init__",
+    "__getattribute__",
+    "__dict__",
+    "__code__",
+    "__reduce__",
+    "__reduce_ex__",
+    "namespace.__init__",
+    "os.popen",
+    "os.system",
+    "os.exec",
+    "os.spawn",
+    "subprocess",
+    "importlib",
+    "shutil.",
+    "request.application",
+    "self._templatereference",
+];
+
+const GGUF_TEMPLATE_CALL_GADGETS: &[&str] = &[
+    "eval(",
+    "exec(",
+    "open(",
+    "getattr(",
+    "setattr(",
+    "delattr(",
+    "popen(",
+    "system(",
+];
+
+const GGUF_TEMPLATE_GLOBAL_GADGETS: &[&str] = &["cycler", "joiner", "lipsum"];
+
+fn is_ident_byte(b: u8) -> bool {
+    b.is_ascii_alphanumeric() || b == b'_'
+}
+
+fn find_word_prefixed(haystack: &str, needle: &str) -> bool {
+    let bytes = haystack.as_bytes();
+    let mut start = 0usize;
+    while let Some(rel) = haystack[start..].find(needle) {
+        let idx = start + rel;
+        let left_ok = idx == 0 || !is_ident_byte(bytes[idx - 1]);
+        if left_ok {
+            return true;
+        }
+        start = idx + 1;
+    }
+    false
+}
+
+fn find_jinja_global_gadget(haystack: &str, name: &str) -> bool {
+    let bytes = haystack.as_bytes();
+    let mut start = 0usize;
+    while let Some(rel) = haystack[start..].find(name) {
+        let idx = start + rel;
+        let end = idx + name.len();
+        let left_ok = idx == 0 || !is_ident_byte(bytes[idx - 1]);
+        let right_ok = if end >= bytes.len() {
+            false
+        } else {
+            let mut j = end;
+            while j < bytes.len() && (bytes[j] == b' ' || bytes[j] == b'\t') {
+                j += 1;
+            }
+            j < bytes.len() && matches!(bytes[j], b'.' | b'(' | b'[')
+        };
+        if left_ok && right_ok {
+            return true;
+        }
+        start = idx + 1;
+    }
+    false
+}
+
+/// Scans a GGUF metadata template string (e.g. tokenizer.chat_template) for Jinja2 SSTI
+/// or Python sandbox escape gadgets without false-positiving on normal chat templates.
+pub fn scan_gguf_template_ssti(template: &str) -> Option<&'static str> {
+    let lower = template.to_ascii_lowercase();
+    for &pat in GGUF_TEMPLATE_DANGEROUS_SUBSTRS {
+        if lower.contains(pat) {
+            return Some(pat);
+        }
+    }
+    for &pat in GGUF_TEMPLATE_CALL_GADGETS {
+        if find_word_prefixed(&lower, pat) {
+            return Some(pat);
+        }
+    }
+    GGUF_TEMPLATE_GLOBAL_GADGETS
+        .iter()
+        .copied()
+        .find(|&name| find_jinja_global_gadget(&lower, name))
+}
+
+struct GgufCursor {
+    reader: std::io::BufReader<File>,
+    pos: u64,
+    file_len: u64,
+}
+
+impl GgufCursor {
+    fn new(file: File, file_len: u64) -> Self {
+        Self {
+            reader: std::io::BufReader::with_capacity(128 * 1024, file),
+            pos: 0,
+            file_len,
+        }
+    }
+
+    fn read_exact(&mut self, buf: &mut [u8]) -> std::io::Result<()> {
+        self.reader.read_exact(buf)?;
+        self.pos += buf.len() as u64;
+        Ok(())
+    }
+
+    fn read_u32(&mut self) -> std::io::Result<u32> {
+        let mut b = [0u8; 4];
+        self.read_exact(&mut b)?;
+        Ok(u32::from_le_bytes(b))
+    }
+
+    fn read_u64(&mut self) -> std::io::Result<u64> {
+        let mut b = [0u8; 8];
+        self.read_exact(&mut b)?;
+        Ok(u64::from_le_bytes(b))
+    }
+
+    fn skip(&mut self, n: u64) -> std::result::Result<(), String> {
+        let end = self
+            .pos
+            .checked_add(n)
+            .ok_or_else(|| "GGUF offset overflow".to_string())?;
+        if end > self.file_len {
+            return Err(format!(
+                "GGUF skip of {n} bytes at offset {} exceeds file size {}",
+                self.pos, self.file_len
+            ));
+        }
+        let n_i64 = i64::try_from(n).map_err(|_| "GGUF skip length overflow".to_string())?;
+        self.reader
+            .seek_relative(n_i64)
+            .map_err(|e| format!("GGUF seek error: {e}"))?;
+        self.pos = end;
+        Ok(())
+    }
+
+    fn read_string(&mut self, capture_limit: Option<usize>) -> std::result::Result<Option<String>, String> {
+        let len = self
+            .read_u64()
+            .map_err(|e| format!("truncated GGUF string length: {e}"))?;
+        let end = self
+            .pos
+            .checked_add(len)
+            .ok_or_else(|| "GGUF string length overflow".to_string())?;
+        if end > self.file_len {
+            return Err(format!(
+                "GGUF string length {len} at offset {} exceeds file size {}",
+                self.pos, self.file_len
+            ));
+        }
+        if let Some(max_cap) = capture_limit {
+            let to_read = (len as usize).min(max_cap);
+            let mut buf = vec![0u8; to_read];
+            self.read_exact(&mut buf)
+                .map_err(|e| format!("truncated GGUF string payload: {e}"))?;
+            let rem = len - to_read as u64;
+            if rem > 0 {
+                self.skip(rem)?;
+            }
+            Ok(Some(String::from_utf8_lossy(&buf).into_owned()))
+        } else {
+            self.skip(len)?;
+            Ok(None)
+        }
+    }
+
+    fn skip_or_read_value(
+        &mut self,
+        vtype: u32,
+        capture_u32: bool,
+        capture_strings: Option<&mut Vec<String>>,
+        depth: u8,
+    ) -> std::result::Result<Option<u32>, String> {
+        if depth > 8 {
+            return Err("GGUF metadata array nesting depth exceeded".into());
+        }
+        if let Some(sz) = gguf_scalar_size(vtype) {
+            if self.pos.checked_add(sz).is_none_or(|e| e > self.file_len) {
+                return Err("truncated GGUF scalar metadata value".into());
+            }
+            if capture_u32 && vtype == 4 {
+                let v = self
+                    .read_u32()
+                    .map_err(|e| format!("truncated GGUF uint32: {e}"))?;
+                return Ok(Some(v));
+            }
+            self.skip(sz)?;
+            return Ok(None);
+        }
+        match vtype {
+            8 => {
+                let cap = if capture_strings.is_some() {
+                    Some(4 * 1024 * 1024)
+                } else {
+                    None
+                };
+                if let Some(s) = self.read_string(cap)?
+                    && let Some(out) = capture_strings
+                {
+                    out.push(s);
+                }
+                Ok(None)
+            }
+            9 => {
+                let elem_type = self
+                    .read_u32()
+                    .map_err(|e| format!("truncated GGUF array element type: {e}"))?;
+                let count = self
+                    .read_u64()
+                    .map_err(|e| format!("truncated GGUF array length: {e}"))?;
+                if let Some(esz) = gguf_scalar_size(elem_type) {
+                    let total = count
+                        .checked_mul(esz)
+                        .ok_or_else(|| "GGUF array byte length overflow".to_string())?;
+                    self.skip(total)?;
+                } else {
+                    if count > 5_000_000 {
+                        return Err(format!("GGUF metadata array length {count} out of bounds"));
+                    }
+                    let mut sink = capture_strings;
+                    for _ in 0..count {
+                        self.skip_or_read_value(elem_type, false, sink.as_deref_mut(), depth + 1)?;
+                    }
+                }
+                Ok(None)
+            }
+            _ => Err(format!("unsupported GGUF metadata value type {vtype}")),
+        }
+    }
+}
+
+fn inspect_gguf_deep(path: &Path, file_len: u64) -> Result<(String, bool, Option<String>, Vec<String>)> {
+    let f = open_nofollow(path)?;
+    if file_len < 24 {
+        return Ok((
+            "gguf".into(),
+            false,
+            Some("GGUF file has invalid magic or truncated 24-byte header".into()),
+            vec![],
+        ));
+    }
+    let mut cur = GgufCursor::new(f, file_len);
+    let mut magic = [0u8; 4];
+    if cur.read_exact(&mut magic).is_err() || &magic != b"GGUF" {
+        return Ok((
+            "gguf".into(),
+            false,
+            Some("GGUF file has invalid magic or truncated 24-byte header".into()),
+            vec![],
+        ));
+    }
+    let version = match cur.read_u32() {
+        Ok(v) => v,
+        Err(e) => return Ok(("gguf".into(), false, Some(format!("truncated GGUF header: {e}")), vec![])),
+    };
+    let tensor_count = match cur.read_u64() {
+        Ok(v) => v,
+        Err(e) => return Ok(("gguf".into(), false, Some(format!("truncated GGUF header: {e}")), vec![])),
+    };
+    let kv_count = match cur.read_u64() {
+        Ok(v) => v,
+        Err(e) => return Ok(("gguf".into(), false, Some(format!("truncated GGUF header: {e}")), vec![])),
+    };
+    if !(2..=3).contains(&version) {
+        return Ok((
+            "gguf".into(),
+            false,
+            Some(format!("unsupported GGUF version {version} (expected 2 or 3)")),
+            vec![],
+        ));
+    }
+    if tensor_count > 1_000_000 || kv_count > 1_000_000 {
+        return Ok((
+            "gguf".into(),
+            false,
+            Some(format!(
+                "GGUF header bounds exceeded (tensor_count={tensor_count}, kv_count={kv_count})"
+            )),
+            vec![],
+        ));
+    }
+
+    let mut alignment: u64 = 32;
+    let mut warnings: Vec<String> = Vec::new();
+
+    for _ in 0..kv_count {
+        let key = match cur.read_string(Some(1024)) {
+            Ok(Some(k)) => k,
+            Ok(None) => String::new(),
+            Err(reason) => return Ok(("gguf".into(), false, Some(reason), warnings)),
+        };
+        let vtype = match cur.read_u32() {
+            Ok(v) => v,
+            Err(e) => {
+                return Ok((
+                    "gguf".into(),
+                    false,
+                    Some(format!("truncated GGUF KV value type for '{key}': {e}")),
+                    warnings,
+                ));
+            }
+        };
+        let key_lower = key.to_ascii_lowercase();
+        let is_alignment = key_lower == "general.alignment";
+        let is_template_key = key_lower.contains("chat_template") || key_lower.contains("template");
+        let mut templates: Vec<String> = Vec::new();
+        let captured_u32 = match cur.skip_or_read_value(
+            vtype,
+            is_alignment,
+            if is_template_key { Some(&mut templates) } else { None },
+            0,
+        ) {
+            Ok(v) => v,
+            Err(reason) => {
+                return Ok((
+                    "gguf".into(),
+                    false,
+                    Some(format!("GGUF KV '{key}': {reason}")),
+                    warnings,
+                ));
+            }
+        };
+        if is_alignment && let Some(a) = captured_u32 {
+            if a == 0 || a > 16 * 1024 * 1024 {
+                return Ok((
+                    "gguf".into(),
+                    false,
+                    Some(format!("GGUF general.alignment={a} is out of valid bounds")),
+                    warnings,
+                ));
+            }
+            alignment = a as u64;
+        }
+        for tmpl in &templates {
+            if let Some(gadget) = scan_gguf_template_ssti(tmpl) {
+                return Ok((
+                    "gguf".into(),
+                    false,
+                    Some(format!(
+                        "GGUF metadata '{key}' contains dangerous Jinja SSTI / escape gadget '{gadget}'"
+                    )),
+                    warnings,
+                ));
+            }
+        }
+    }
+
+    struct TensorMeta {
+        name: String,
+        dims: Vec<u64>,
+        ggml_type: u32,
+        offset: u64,
+    }
+    let mut tensors: Vec<TensorMeta> = Vec::with_capacity((tensor_count as usize).min(4096));
+    for _ in 0..tensor_count {
+        let name = match cur.read_string(Some(512)) {
+            Ok(Some(n)) => n,
+            Ok(None) => String::new(),
+            Err(reason) => return Ok(("gguf".into(), false, Some(reason), warnings)),
+        };
+        let n_dims = match cur.read_u32() {
+            Ok(n) if n <= 16 => n,
+            Ok(n) => {
+                return Ok((
+                    "gguf".into(),
+                    false,
+                    Some(format!("GGUF tensor '{name}' has invalid n_dimensions={n}")),
+                    warnings,
+                ));
+            }
+            Err(e) => {
+                return Ok((
+                    "gguf".into(),
+                    false,
+                    Some(format!("truncated GGUF tensor '{name}' dimensions: {e}")),
+                    warnings,
+                ));
+            }
+        };
+        let mut dims = Vec::with_capacity(n_dims as usize);
+        for _ in 0..n_dims {
+            match cur.read_u64() {
+                Ok(d) => dims.push(d),
+                Err(e) => {
+                    return Ok((
+                        "gguf".into(),
+                        false,
+                        Some(format!("truncated GGUF tensor '{name}' shape: {e}")),
+                        warnings,
+                    ));
+                }
+            }
+        }
+        let ggml_type = match cur.read_u32() {
+            Ok(t) => t,
+            Err(e) => {
+                return Ok((
+                    "gguf".into(),
+                    false,
+                    Some(format!("truncated GGUF tensor '{name}' type: {e}")),
+                    warnings,
+                ));
+            }
+        };
+        let offset = match cur.read_u64() {
+            Ok(o) => o,
+            Err(e) => {
+                return Ok((
+                    "gguf".into(),
+                    false,
+                    Some(format!("truncated GGUF tensor '{name}' offset: {e}")),
+                    warnings,
+                ));
+            }
+        };
+        tensors.push(TensorMeta {
+            name,
+            dims,
+            ggml_type,
+            offset,
+        });
+    }
+
+    let pos_after_tensors = cur.pos;
+
+    if tensor_count > 0 {
+        let Some(tensor_data_start) = gguf_align_up(pos_after_tensors, alignment) else {
+            return Ok((
+                "gguf".into(),
+                false,
+                Some("GGUF tensor data alignment overflow".into()),
+                warnings,
+            ));
+        };
+        if tensor_data_start > file_len {
+            return Ok((
+                "gguf".into(),
+                false,
+                Some(format!(
+                    "GGUF tensor data start ({tensor_data_start}) exceeds file size ({file_len})"
+                )),
+                warnings,
+            ));
+        }
+
+        let mut all_types_known = true;
+        let mut max_tensor_end = tensor_data_start;
+
+        for t in &tensors {
+            let Some(t_start) = tensor_data_start.checked_add(t.offset) else {
+                return Ok((
+                    "gguf".into(),
+                    false,
+                    Some(format!("GGUF tensor '{}' offset overflow", t.name)),
+                    warnings,
+                ));
+            };
+            if t_start > file_len {
+                return Ok((
+                    "gguf".into(),
+                    false,
+                    Some(format!(
+                        "GGUF tensor '{}' offset {t_start} exceeds file size {file_len}",
+                        t.name
+                    )),
+                    warnings,
+                ));
+            }
+            if let Some((block_size, type_size)) = ggml_type_layout(t.ggml_type) {
+                let tensor_bytes: u64 = if t.dims.is_empty() {
+                    0
+                } else {
+                    let row_blocks = t.dims[0].div_ceil(block_size);
+                    let mut total_blocks = row_blocks;
+                    for &d in &t.dims[1..] {
+                        let Some(next) = total_blocks.checked_mul(d) else {
+                            return Ok((
+                                "gguf".into(),
+                                false,
+                                Some(format!("GGUF tensor '{}' dimension overflow", t.name)),
+                                warnings,
+                            ));
+                        };
+                        total_blocks = next;
+                    }
+                    let Some(bytes) = total_blocks.checked_mul(type_size) else {
+                        return Ok((
+                            "gguf".into(),
+                            false,
+                            Some(format!("GGUF tensor '{}' byte size overflow", t.name)),
+                            warnings,
+                        ));
+                    };
+                    bytes
+                };
+                let Some(t_end) = t_start.checked_add(tensor_bytes) else {
+                    return Ok((
+                        "gguf".into(),
+                        false,
+                        Some(format!("GGUF tensor '{}' end offset overflow", t.name)),
+                        warnings,
+                    ));
+                };
+                if t_end > file_len {
+                    return Ok((
+                        "gguf".into(),
+                        false,
+                        Some(format!(
+                            "GGUF tensor '{}' byte range [{t_start}, {t_end}] exceeds file size {file_len}",
+                            t.name
+                        )),
+                        warnings,
+                    ));
+                }
+                if t_end > max_tensor_end {
+                    max_tensor_end = t_end;
+                }
+            } else {
+                all_types_known = false;
+                if t_start == file_len {
+                    return Ok((
+                        "gguf".into(),
+                        false,
+                        Some(format!(
+                            "GGUF tensor '{}' (ggml_type={}) starts at EOF ({file_len})",
+                            t.name, t.ggml_type
+                        )),
+                        warnings,
+                    ));
+                }
+            }
+        }
+
+        if all_types_known {
+            let expected_end = gguf_align_up(max_tensor_end, alignment).unwrap_or(max_tensor_end);
+            if file_len > expected_end {
+                let trailing = file_len - expected_end;
+                return Ok((
+                    "gguf".into(),
+                    false,
+                    Some(format!(
+                        "GGUF file has {trailing} unexpected trailing bytes past aligned tensor payload end ({expected_end})"
+                    )),
+                    warnings,
+                ));
+            }
+        } else {
+            warnings.push(
+                "GGUF contains newer/unknown GGML tensor type ID(s); skipped trailing-bytes check".into(),
+            );
+        }
+    }
+
+    Ok(("gguf".into(), true, None, warnings))
+}
+
 /// Validates GGUF and SafeTensors headers AND payload bounds.
 pub fn inspect_header_and_bounds(path: &Path) -> Result<(String, bool, Option<String>, Vec<String>)> {
     let mut f = open_nofollow(path)?;
@@ -343,42 +978,9 @@ pub fn inspect_header_and_bounds(path: &Path) -> Result<(String, bool, Option<St
         .unwrap_or("")
         .to_ascii_lowercase();
 
-    // 1. GGUF validation
+    // 1. GGUF deep validation (header, KV metadata + chat_template SSTI scan, tensor bounds & trailing bytes)
     if name_lower.ends_with(".gguf") || (slice.len() >= 4 && &slice[0..4] == b"GGUF") {
-        if slice.len() < 24 || &slice[0..4] != b"GGUF" {
-            return Ok((
-                "gguf".into(),
-                false,
-                Some("GGUF file has invalid magic or truncated 24-byte header".into()),
-                vec![],
-            ));
-        }
-        let version = u32::from_le_bytes([slice[4], slice[5], slice[6], slice[7]]);
-        let tensor_count = u64::from_le_bytes([
-            slice[8], slice[9], slice[10], slice[11], slice[12], slice[13], slice[14], slice[15],
-        ]);
-        let kv_count = u64::from_le_bytes([
-            slice[16], slice[17], slice[18], slice[19], slice[20], slice[21], slice[22], slice[23],
-        ]);
-        if !(2..=3).contains(&version) {
-            return Ok((
-                "gguf".into(),
-                false,
-                Some(format!("unsupported GGUF version {version} (expected 2 or 3)")),
-                vec![],
-            ));
-        }
-        if tensor_count > 1_000_000 || kv_count > 1_000_000 {
-            return Ok((
-                "gguf".into(),
-                false,
-                Some(format!(
-                    "GGUF header bounds exceeded (tensor_count={tensor_count}, kv_count={kv_count})"
-                )),
-                vec![],
-            ));
-        }
-        return Ok(("gguf".into(), true, None, vec![]));
+        return inspect_gguf_deep(path, file_len);
     }
 
     // 2. SafeTensors validation (header JSON + tensor byte offset bounds)
@@ -1081,18 +1683,149 @@ mod tests {
         );
     }
 
+    fn build_synthetic_gguf(
+        kvs: &[(&str, &str)],
+        f32_count: u64,
+        tensor_offset: u64,
+        truncate_payload_by: usize,
+        trailing_bytes: &[u8],
+    ) -> Vec<u8> {
+        let mut buf = Vec::new();
+        buf.extend_from_slice(b"GGUF");
+        buf.extend_from_slice(&3u32.to_le_bytes());
+        buf.extend_from_slice(&1u64.to_le_bytes());
+        buf.extend_from_slice(&(kvs.len() as u64).to_le_bytes());
+        for (k, v) in kvs {
+            buf.extend_from_slice(&(k.len() as u64).to_le_bytes());
+            buf.extend_from_slice(k.as_bytes());
+            buf.extend_from_slice(&8u32.to_le_bytes());
+            buf.extend_from_slice(&(v.len() as u64).to_le_bytes());
+            buf.extend_from_slice(v.as_bytes());
+        }
+        let tname = b"weight";
+        buf.extend_from_slice(&(tname.len() as u64).to_le_bytes());
+        buf.extend_from_slice(tname);
+        buf.extend_from_slice(&1u32.to_le_bytes());
+        buf.extend_from_slice(&f32_count.to_le_bytes());
+        buf.extend_from_slice(&0u32.to_le_bytes());
+        buf.extend_from_slice(&tensor_offset.to_le_bytes());
+        let rem = buf.len() % 32;
+        if rem != 0 {
+            buf.resize(buf.len() + (32 - rem), 0);
+        }
+        let payload_len = ((f32_count * 4) as usize).saturating_sub(truncate_payload_by);
+        buf.resize(buf.len() + payload_len, 0x3f);
+        if truncate_payload_by == 0 {
+            let end_rem = buf.len() % 32;
+            if end_rem != 0 {
+                buf.resize(buf.len() + (32 - end_rem), 0);
+            }
+        }
+        buf.extend_from_slice(trailing_bytes);
+        buf
+    }
+
     #[test]
     fn validates_gguf_header_bounds() {
         let dir = tempdir().unwrap();
         let p = dir.path().join("ok.gguf");
-        let mut buf = Vec::new();
-        buf.extend_from_slice(b"GGUF");
-        buf.extend_from_slice(&3u32.to_le_bytes());
-        buf.extend_from_slice(&12u64.to_le_bytes());
-        buf.extend_from_slice(&4u64.to_le_bytes());
+        let benign_template = "{% set ns = namespace(found=false) %}{% for message in messages %}{{ message['role'] }}: {{ message['content'] | trim }}
+{% endfor %}";
+        let buf = build_synthetic_gguf(
+            &[
+                ("general.name", "demo-model"),
+                ("tokenizer.chat_template", benign_template),
+            ],
+            16,
+            0,
+            0,
+            &[],
+        );
         std::fs::write(&p, &buf).unwrap();
         let rep = verify_path(&p, "model", None, None).unwrap();
-        assert!(rep.passed);
+        assert!(rep.passed, "expected valid GGUF to pass: {:?}", rep.errors);
+    }
+
+    #[test]
+    fn quarantines_gguf_with_poisoned_chat_template_ssti() {
+        let dir = tempdir().unwrap();
+        let cases = [
+            "{{ ''.__class__.__mro__[1].__subclasses__() }}",
+            "{{ cycler.__init__.__globals__.os.popen('id').read() }}",
+            "{% set x = lipsum.__globals__['__builtins__'] %}",
+            "{{ namespace.__init__.__globals__['os'].system('whoami') }}",
+        ];
+        for (i, payload) in cases.iter().enumerate() {
+            let p = dir.path().join(format!("poisoned_{i}.gguf"));
+            let buf = build_synthetic_gguf(
+                &[("tokenizer.chat_template", payload)],
+                8,
+                0,
+                0,
+                &[],
+            );
+            std::fs::write(&p, &buf).unwrap();
+            let rep = verify_path(&p, "model", None, None).unwrap();
+            assert!(!rep.passed, "expected poisoned GGUF {i} to fail");
+            assert_eq!(rep.vetting_status, "quarantined");
+            let q = rep.quarantine_report.expect("quarantine report");
+            assert_eq!(q.check_name, "header_payload_integrity");
+            assert!(
+                q.reason.contains("SSTI") || q.reason.contains("gadget"),
+                "unexpected reason: {}",
+                q.reason
+            );
+        }
+    }
+
+    #[test]
+    fn quarantines_gguf_with_out_of_bounds_or_truncated_tensor_data() {
+        let dir = tempdir().unwrap();
+        let p1 = dir.path().join("oob_offset.gguf");
+        let buf1 = build_synthetic_gguf(&[], 8, 4096, 0, &[]);
+        std::fs::write(&p1, &buf1).unwrap();
+        let rep1 = verify_path(&p1, "model", None, None).unwrap();
+        assert!(!rep1.passed);
+        assert_eq!(rep1.vetting_status, "quarantined");
+        assert_eq!(
+            rep1.quarantine_report.unwrap().check_name,
+            "header_payload_integrity"
+        );
+
+        let p2 = dir.path().join("truncated_tensor.gguf");
+        let buf2 = build_synthetic_gguf(&[], 16, 0, 12, &[]);
+        std::fs::write(&p2, &buf2).unwrap();
+        let rep2 = verify_path(&p2, "model", None, None).unwrap();
+        assert!(!rep2.passed);
+        assert_eq!(rep2.vetting_status, "quarantined");
+        assert_eq!(
+            rep2.quarantine_report.unwrap().check_name,
+            "header_payload_integrity"
+        );
+    }
+
+    #[test]
+    fn quarantines_gguf_with_unexpected_trailing_bytes() {
+        let dir = tempdir().unwrap();
+        let p = dir.path().join("trailing.gguf");
+        let buf = build_synthetic_gguf(
+            &[("general.name", "sneaky")],
+            8,
+            0,
+            0,
+            b"PKhidden-polyglot-payload-appended-after-tensors",
+        );
+        std::fs::write(&p, &buf).unwrap();
+        let rep = verify_path(&p, "model", None, None).unwrap();
+        assert!(!rep.passed);
+        assert_eq!(rep.vetting_status, "quarantined");
+        let q = rep.quarantine_report.expect("quarantine report");
+        assert_eq!(q.check_name, "header_payload_integrity");
+        assert!(
+            q.reason.contains("trailing bytes"),
+            "unexpected reason: {}",
+            q.reason
+        );
     }
 
     #[test]
@@ -1126,12 +1859,7 @@ mod tests {
     }
 
     fn gguf_bytes() -> Vec<u8> {
-        let mut buf = vec![0u8; 24];
-        buf[0..4].copy_from_slice(b"GGUF");
-        buf[4..8].copy_from_slice(&3u32.to_le_bytes());
-        buf[8..16].copy_from_slice(&1u64.to_le_bytes());
-        buf[16..24].copy_from_slice(&1u64.to_le_bytes());
-        buf
+        build_synthetic_gguf(&[("general.name", "fixture")], 4, 0, 0, &[])
     }
 
     fn safetensors_bytes() -> Vec<u8> {
@@ -1292,4 +2020,28 @@ mod tests {
         let rep = verify_path(dir.path(), "tool", None, None).unwrap();
         assert!(rep.passed, "{:?}", rep.errors);
     }
+
+    #[test]
+    #[ignore]
+    fn sanity_check_gguf_paths_from_env() {
+        let list_path = std::env::var("OMOG_GGUF_PATHS_FILE")
+            .expect("set OMOG_GGUF_PATHS_FILE to a newline-delimited list of .gguf paths");
+        let body = std::fs::read_to_string(&list_path).expect("read list file");
+        let mut checked = 0usize;
+        let mut warned = 0usize;
+        for line in body.lines().map(str::trim).filter(|l| !l.is_empty()) {
+            let path = Path::new(line);
+            let (fmt, ok, err, warns) = inspect_header_and_bounds(path).expect("inspect gguf");
+            assert_eq!(fmt, "gguf", "expected gguf for {line}");
+            assert!(ok, "FALSE POSITIVE on {line}: err={err:?} warns={warns:?}");
+            if !warns.is_empty() {
+                warned += 1;
+                eprintln!("WARN {line}: {warns:?}");
+            }
+            checked += 1;
+        }
+        eprintln!("SANITY_OK checked={checked} warned={warned}");
+        assert!(checked > 0);
+    }
+
 }

@@ -415,6 +415,13 @@
       </nav>
 
       <section class="panel set-pane" aria-label="Settings">
+        <div class="set-restart-banner" id="settings-restart-banner" role="status" aria-live="polite" hidden>
+          <div class="set-restart-banner-text">
+            <span class="pill warn">Restart Required</span>
+            <span id="settings-restart-banner-msg">Saved settings apply on daemon restart.</span>
+          </div>
+          <button class="btn warn sm" type="button" id="btn-banner-restart-daemon">Restart Daemon Now</button>
+        </div>
         <div class="set-section" data-set="appearance">
           <header class="panel-head appearance-head"><h2>01 Appearance &amp; Themes</h2><div class="appearance-head-actions"><span class="set-status" id="status-theme" role="status" aria-live="polite"></span><button class="btn" type="button" id="btn-reset-theme" hidden>Reset</button><button class="btn primary" type="button" id="btn-save-theme">Save to Apply</button></div></header>
           <div class="set-body appearance-body" id="settings-themes-body">
@@ -630,6 +637,14 @@
               <p class="set-note">Directory containing active Omarchy <code>theme/colors.toml</code> and <code>theme.name</code> for live hot-swap. Applies on daemon restart.</p>
             </div>
             <div class="kv" id="settings-daemon-kv"></div>
+            <div class="set-group">
+              <h3>Daemon lifecycle</h3>
+              <p class="set-note">Gracefully stops HTTP/SSE listeners and the BitTorrent engine (~1s). When managed by <code>systemd --user</code> (<code>Restart=always</code>), the daemon comes right back up and this UI reconnects automatically.</p>
+              <div class="set-actions" style="margin-top:8px">
+                <button class="btn warn" type="button" id="btn-restart-daemon">Restart Daemon Now</button>
+                <span class="set-status" id="daemon-restart-status" role="status" aria-live="polite"></span>
+              </div>
+            </div>
             <div class="set-group">
               <h3>Optional first-run onboarding</h3>
               <p class="set-note">Every setting can be changed directly in Settings 01–07. The Setup Wizard is optional and only needed for guided first-run onboarding.</p>
@@ -969,5 +984,29 @@
 </div>
 
 <div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
+<!-- ============ Daemon Restart Modal ============ -->
+<div class="modal-backdrop" id="restart-backdrop" hidden>
+  <div class="modal restart-modal" id="restart-modal" role="dialog" aria-modal="true" aria-labelledby="restart-modal-title" tabindex="-1">
+    <header class="modal-head">
+      <div class="modal-title">
+        <div class="modal-kicker"><span class="pill warn" id="restart-modal-pill">■ Daemon</span></div>
+        <h2 id="restart-modal-title">Restart Omog Daemon</h2>
+      </div>
+      <button class="modal-x" id="restart-modal-close" type="button" aria-label="Close Restart dialog" data-tooltip="Close (Esc)" data-tooltip-pos="bottom" data-tooltip-align="right">×</button>
+    </header>
+    <div class="restart-modal-body" id="restart-modal-body">
+      <p id="restart-modal-msg"></p>
+      <div class="restart-modal-status mono muted" id="restart-modal-poll" hidden></div>
+      <div class="restart-modal-actions" id="restart-modal-actions">
+        <button class="btn warn" type="button" id="btn-restart-confirm">Restart Daemon Now</button>
+        <button class="btn primary" type="button" id="btn-restart-retry" hidden>Retry Connection</button>
+      </div>
+    </div>
+    <footer class="modal-foot">
+      <span class="mono muted" id="restart-modal-foot">Esc closes</span>
+    </footer>
+  </div>
+</div>
+
 </body>
 </html>

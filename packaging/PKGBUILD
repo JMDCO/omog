@@ -1,0 +1,39 @@
+# Maintainer: Omog Contributors
+pkgname=omog
+pkgver=0.2.0
+pkgrel=1
+pkgdesc="Clean-room single-binary Rust P2P client and hub for open-source AI weights, datasets, and curated AI tools"
+arch=('x86_64' 'aarch64')
+url="https://github.com/omog-project/omog"
+license=('custom:MITNC-1.1')
+depends=('glibc' 'gcc-libs')
+makedepends=('cargo' 'rust')
+optdepends=(
+  'chromium: launch Omog as a dedicated Omarchy/Chromium app window'
+  'ufw: optional firewall rule for BitTorrent listen port 6881'
+)
+source=("${pkgname}-${pkgver}.tar.gz::${url}/archive/refs/tags/v${pkgver}.tar.gz")
+sha256sums=('SKIP')
+
+prepare() {
+  cd "${srcdir}/${pkgname}-${pkgver}"
+  export RUSTUP_TOOLCHAIN=stable
+  cargo fetch --locked --target "$(rustc -vV | sed -n 's/host: //p')"
+}
+
+build() {
+  cd "${srcdir}/${pkgname}-${pkgver}"
+  export RUSTUP_TOOLCHAIN=stable
+  export CARGO_TARGET_DIR=target
+  ./scripts/build-release.sh --frozen
+}
+
+package() {
+  cd "${srcdir}/${pkgname}-${pkgver}"
+  install -Dm755 "target/release/omog" "${pkgdir}/usr/bin/omog"
+  install -Dm644 "packaging/omog.service" "${pkgdir}/usr/lib/systemd/user/omog.service"
+  sed -i 's|%h/.local/bin/omog|/usr/bin/omog|g' "${pkgdir}/usr/lib/systemd/user/omog.service"
+  install -Dm644 "packaging/omog.desktop" "${pkgdir}/usr/share/applications/omog.desktop"
+  install -Dm644 "assets/icon.svg" "${pkgdir}/usr/share/icons/hicolor/scalable/apps/omog.svg"
+  install -Dm644 "LICENSE" "${pkgdir}/usr/share/licenses/${pkgname}/LICENSE"
+}
