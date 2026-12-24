@@ -3452,6 +3452,118 @@
     window.addEventListener("resize", () => hideTip());
   }
 
+  /* DBS-65 · Floating [data-tooltip] popups.
+     Rendered once on <body> with position: fixed + z-index 9999, so they are never
+     clipped by scroll containers (e.g. #library-list) or painted under adjacent
+     cards / the filter bar. Keeps the 0.45s hover/focus show delay, hides at once. */
+  const FLOAT_TIP_DELAY = 450;
+  let floatTipEl = null;
+  let floatTipTarget = null;
+  let floatTipTimer = 0;
+  function floatTipNode() {
+    if (!floatTipEl) {
+      floatTipEl = document.createElement("div");
+      floatTipEl.id = "omog-float-tip";
+      floatTipEl.setAttribute("role", "tooltip");
+      floatTipEl.setAttribute("aria-hidden", "true");
+      document.body.appendChild(floatTipEl);
+    }
+    return floatTipEl;
+  }
+  function placeFloatTip(target) {
+    const tip = floatTipNode();
+    const r = target.getBoundingClientRect();
+    const tw = tip.offsetWidth;
+    const th = tip.offsetHeight;
+    const vw = window.innerWidth;
+    const vh = window.innerHeight;
+    const gap = 8;
+    const pad = 6;
+    const pos = target.getAttribute("data-tooltip-pos") === "bottom" ? "bottom" : "top";
+    const align = target.getAttribute("data-tooltip-align") || "center";
+    let top;
+    if (pos === "bottom") {
+      top = r.bottom + gap;
+      if (top + th > vh - pad && r.top - gap - th >= pad) top = r.top - gap - th;
+    } else {
+      top = r.top - gap - th;
+      if (top < pad && r.bottom + gap + th <= vh - pad) top = r.bottom + gap;
+    }
+    let left;
+    if (align === "right") left = r.right - tw;
+    else if (align === "left") left = r.left;
+    else left = r.left + r.width / 2 - tw / 2;
+    left = Math.max(pad, Math.min(left, vw - tw - pad));
+    top = Math.max(pad, Math.min(top, vh - th - pad));
+    tip.style.left = Math.round(left) + "px";
+    tip.style.top = Math.round(top) + "px";
+  }
+  function showFloatTip(target) {
+    const text = target && target.getAttribute("data-tooltip");
+    if (!text) return;
+    const tip = floatTipNode();
+    floatTipTarget = target;
+    tip.textContent = text;
+    tip.classList.remove("show");
+    placeFloatTip(target);
+    tip.classList.add("show");
+  }
+  function hideFloatTip() {
+    clearTimeout(floatTipTimer);
+    floatTipTimer = 0;
+    floatTipTarget = null;
+    if (floatTipEl) floatTipEl.classList.remove("show");
+  }
+  function scheduleFloatTip(target) {
+    if (!target || target === floatTipTarget) return;
+    hideFloatTip();
+    floatTipTimer = setTimeout(() => {
+      floatTipTimer = 0;
+      if (target.isConnected && (target.matches(":hover") || target.matches(":focus-visible"))) showFloatTip(target);
+    }, FLOAT_TIP_DELAY);
+  }
+  function bindFloatTips() {
+    const find = (e) => (e.target && e.target.closest ? e.target.closest("[data-tooltip]") : null);
+    document.addEventListener("mouseover", (e) => {
+      const t = find(e);
+      if (t) scheduleFloatTip(t);
+    });
+    document.addEventListener("mouseout", (e) => {
+      const t = find(e);
+      if (!t) return;
+      const to = e.relatedTarget;
+      if (to && t.contains(to)) return;
+      if (t === floatTipTarget || floatTipTimer) {
+        if (!(document.activeElement === t && t.matches(":focus-visible"))) hideFloatTip();
+      }
+    });
+    document.addEventListener("focusin", (e) => {
+      const t = find(e);
+      if (t && t.matches(":focus-visible")) scheduleFloatTip(t);
+    });
+    document.addEventListener("focusout", (e) => {
+      const t = find(e);
+      if (t && (t === floatTipTarget || floatTipTimer) && !t.matches(":hover")) hideFloatTip();
+    });
+    document.addEventListener("pointerdown", () => hideFloatTip(), true);
+    document.addEventListener("keydown", (e) => { if (e.key === "Escape") hideFloatTip(); }, true);
+    // Focusing a Library row scrolls it into view, which fires a scroll event right
+    // after focusin; keep (and reposition) the tooltip while its target is still
+    // hovered or keyboard-focused instead of cancelling it.
+    const onViewportChange = () => {
+      const t = floatTipTarget;
+      if (t && floatTipEl && floatTipEl.classList.contains("show") && t.isConnected && (t.matches(":hover") || t.matches(":focus-visible"))) {
+        placeFloatTip(t);
+        return;
+      }
+      if (!t && floatTipTimer) return;
+      hideFloatTip();
+    };
+    window.addEventListener("scroll", onViewportChange, true);
+    window.addEventListener("resize", onViewportChange);
+  }
+
+
   function updateFooterHints() {
     const out = $("#foot-hints");
     if (!out) return;
@@ -4328,6 +4440,7 @@
     bindFooterHints();
     bindThemeFilterPills();
     bindTips();
+    bindFloatTips();
 
     /* Setup Wizard controls */
     $("#wiz-exit").addEventListener("click", () => go("dashboard"));

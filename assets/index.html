@@ -342,19 +342,17 @@
                 <option value="category">Sort: Category</option>
               </select>
             </div>
-            <div class="filter-line">
-              <div class="filter-group filter-toggles" role="group" aria-label="Filter toggles">
-                <label class="check chip-check"><input type="checkbox" id="library-seeding-only"><span class="box" aria-hidden="true"></span>Seeding only</label>
-              </div>
-            </div>
         </div>
-        <div class="filter-vetting">
-          <span class="avnv-label">VETTING</span>
+        <div class="filter-vetting lib-vetting-stack">
+          <label class="check chip-check lib-seeding-only"><input type="checkbox" id="library-seeding-only"><span class="box" aria-hidden="true"></span>Seeding only</label>
+          <div class="lib-vetting-row">
+            <span class="avnv-label">VETTING</span>
             <div class="avnv" data-group="library" role="group" aria-label="Vetting filter">
               <button type="button" data-mode="A" aria-pressed="true" data-tooltip="All · vetted and not vetted" data-tooltip-pos="top" data-tooltip-align="right">A</button>
               <button type="button" data-mode="V" aria-pressed="false" data-tooltip="V · Vetted" data-tooltip-pos="top" data-tooltip-align="right">V</button>
               <button type="button" data-mode="NV" aria-pressed="false" data-tooltip="NV · Not vetted" data-tooltip-pos="top" data-tooltip-align="right">NV</button>
             </div>
+          </div>
         </div>
       </div>
 
