@@ -362,6 +362,11 @@ pub fn load_starter_tool_bundles() -> Vec<CatalogBundle> {
                 size_bytes: total_size,
                 est_vram_gb: 0.0,
                 est_kv_gb_per_8k: 0.0,
+                webseeds_json: if first_url.starts_with("http://") || first_url.starts_with("https://") {
+                    serde_json::to_string(&vec![first_url.clone()]).unwrap_or_else(|_| "[]".into())
+                } else {
+                    "[]".into()
+                },
                 magnet_uri: first_url,
                 magnet_v2_only: false,
                 seeds: 0,
@@ -371,7 +376,6 @@ pub fn load_starter_tool_bundles() -> Vec<CatalogBundle> {
                 terms_accepted_at: None,
                 trust_source,
                 packing_version: None,
-                webseeds_json: "[]".into(),
                 badges_json: serde_json::to_string(&badges).unwrap_or_else(|_| "[]".into()),
                 trust_json: serde_json::json!({
                     "upstream_release_only": true,

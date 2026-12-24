@@ -302,6 +302,14 @@ pub fn promote_staged_item(cfg: &OmogConfig, req: &PromoteRequest) -> Result<Pro
 
     std::fs::rename(&promo_tmp, &final_dest)?;
 
+    // Cross-device copy + re-hash + atomic rename succeeded; clean up the staged copy
+    // so NVMe staging does not leak disk space.
+    if req.staging_path.is_dir() {
+        let _ = std::fs::remove_dir_all(&req.staging_path);
+    } else if req.staging_path.is_file() {
+        let _ = std::fs::remove_file(&req.staging_path);
+    }
+
     Ok(PromotionOutcome::Promoted {
         dest_dir: final_dest.clone(),
         vetting_status,
@@ -345,7 +353,7 @@ mod tests {
             &cfg,
             &PromoteRequest {
                 transfer_id: "tx-1".into(),
-                staging_path: staging,
+                staging_path: staging.clone(),
                 item_type: "model".into(),
                 slug: "demo-model".into(),
                 category: "llm".into(),
@@ -368,6 +376,10 @@ mod tests {
                 let meta = read_sidecar_meta(&dest_dir).unwrap().unwrap();
                 assert_eq!(meta.schema, "omog_meta_v1");
                 assert_eq!(meta.verification.vetting_status, "vetted");
+                assert!(
+                    !staging.exists(),
+                    "cross-device promotion must remove staged source dir after verified rename"
+                );
             }
             other => panic!("expected Promoted, got {other:?}"),
         }

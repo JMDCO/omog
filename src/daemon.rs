@@ -47,6 +47,9 @@ pub struct AppState {
     pub tools_client: Arc<dyn crate::adapters::github_tools::RepoSearchClient>,
     /// Single-flight lock for tools discovery.
     pub tools_refresh_lock: Arc<tokio::sync::Mutex<()>>,
+    /// Background magnet metadata-resolution tasks keyed by transfer ID so cancelling
+    /// a 0-seeder magnet aborts resolution cleanly without leaking staging dirs.
+    pub pending_magnets: Arc<tokio::sync::Mutex<std::collections::HashMap<String, tokio::task::AbortHandle>>>,
     /// Flips to true when the daemon starts shutting down, so long-lived responses
     /// (the /v1/events SSE stream) end and axum's graceful shutdown can finish.
     pub shutdown_rx: tokio::sync::watch::Receiver<bool>,
@@ -69,6 +72,7 @@ impl AppState {
             library_rescan_lock: Arc::new(tokio::sync::Mutex::new(())),
             tools_client: Arc::new(crate::adapters::github_tools::HttpRepoSearchClient::new()),
             tools_refresh_lock: Arc::new(tokio::sync::Mutex::new(())),
+            pending_magnets: Arc::new(tokio::sync::Mutex::new(std::collections::HashMap::new())),
             shutdown_rx: tokio::sync::watch::channel(false).1,
         }
     }
@@ -366,12 +370,14 @@ async fn library_handler(
     State(st): State<AppState>,
     Query(q): Query<VettingFilterQuery>,
 ) -> Response {
+    let vetting = q
+        .vetting
+        .as_deref()
+        .map(|v| crate::db::normalize_vetting_filter(Some(v)))
+        .unwrap_or("all");
     match st
         .db
-        .list_library_filtered(
-            q.item_type.as_deref(),
-            Some(crate::db::normalize_vetting_filter(q.vetting.as_deref())),
-        )
+        .list_library_filtered(q.item_type.as_deref(), Some(vetting))
     {
         Ok(library) => Json(json!({ "library": library })).into_response(),
         Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()).into_response(),
@@ -743,36 +749,135 @@ pub async fn start_transfer_for_variant(
 
     if variant.magnet_uri.trim().starts_with("magnet:?") {
         std::fs::create_dir_all(&staging_path)?;
-        let snap = st
-            .engine
-            .add_magnet(variant.magnet_uri.trim(), staging_path.clone())
-            .await?;
-        let tr = crate::db::TransferRecord {
-            id: tid.clone(),
-            variant_id: variant.id.clone(),
-            stage: "downloading".into(),
-            target_tier: target_tier.into(),
-            progress_bytes: snap.progress_bytes,
-            total_bytes: variant.size_bytes.max(snap.total_bytes),
-            uploaded_bytes_total: snap.uploaded_bytes,
-            ratio: 0.0,
-            seed_rule_id: None,
-            vetting_status: item.vetting_status.clone(),
-            updated_ts: now,
-            engine_id: Some(snap.id),
-            staging_path: Some(staging_path.to_string_lossy().to_string()),
-            download_speed_bps: snap.download_speed_bps,
-            upload_speed_bps: snap.upload_speed_bps,
-            peers: snap.peers,
-            error_msg: None,
-            quarantine_report: None,
-        };
-        st.db.upsert_transfer(&tr)?;
-        let _ = st.events_tx.send(format!("transfer:started:{tid}"));
-        return Ok(tr);
+        let magnet = variant.magnet_uri.trim().to_string();
+        let (done_tx, done_rx) =
+            tokio::sync::oneshot::channel::<Result<crate::engine::TransferSnapshot>>();
+        let st_bg = st.clone();
+        let tid_bg = tid.clone();
+        let staging_bg = staging_path.clone();
+        let size_bg = variant.size_bytes;
+
+        let join = tokio::spawn(async move {
+            let res = st_bg.engine.add_magnet(&magnet, staging_bg.clone()).await;
+            let _ = st_bg.pending_magnets.lock().await.remove(&tid_bg);
+            match done_tx.send(res) {
+                Ok(()) => {}
+                Err(Ok(snap)) => {
+                    // Caller already returned early while metadata was resolving.
+                    match st_bg.db.get_transfer(&tid_bg) {
+                        Ok(mut cur) => {
+                            cur.engine_id = Some(snap.id);
+                            cur.progress_bytes = snap.progress_bytes;
+                            cur.total_bytes = cur.total_bytes.max(size_bg).max(snap.total_bytes);
+                            cur.uploaded_bytes_total = snap.uploaded_bytes;
+                            cur.download_speed_bps = snap.download_speed_bps;
+                            cur.upload_speed_bps = snap.upload_speed_bps;
+                            cur.peers = snap.peers;
+                            cur.updated_ts = chrono::Utc::now().to_rfc3339();
+                            let _ = st_bg.db.upsert_transfer(&cur);
+                            let _ = st_bg.events_tx.send(format!("transfer:progress:{tid_bg}"));
+                        }
+                        Err(_) => {
+                            // Transfer was cancelled while resolving; remove from engine & clean staging.
+                            let _ = st_bg.engine.remove(&snap.id, false).await;
+                            let staging_root = st_bg.cfg.read().expect("cfg lock").staging_dir.clone();
+                            if staging_bg.starts_with(&staging_root)
+                                && staging_bg != staging_root
+                                && staging_bg.exists()
+                            {
+                                let _ = std::fs::remove_dir_all(&staging_bg);
+                            }
+                        }
+                    }
+                }
+                Err(Err(e)) => {
+                    if let Ok(mut cur) = st_bg.db.get_transfer(&tid_bg) {
+                        cur.stage = "error".into();
+                        cur.error_msg = Some(e.to_string());
+                        cur.updated_ts = chrono::Utc::now().to_rfc3339();
+                        let _ = st_bg.db.upsert_transfer(&cur);
+                        let _ = st_bg.events_tx.send(format!("transfer:error:{tid_bg}"));
+                    }
+                }
+            }
+        });
+        let abort_handle = join.abort_handle();
+
+        // Fast path: if metadata resolves quickly (active seeders or MockEngine), return the
+        // attached engine_id immediately. Otherwise return HTTP 200 without blocking on 0-seeder magnets.
+        match tokio::time::timeout(std::time::Duration::from_millis(250), done_rx).await {
+            Ok(Ok(Ok(snap))) => {
+                let tr = crate::db::TransferRecord {
+                    id: tid.clone(),
+                    variant_id: variant.id.clone(),
+                    stage: "downloading".into(),
+                    target_tier: target_tier.into(),
+                    progress_bytes: snap.progress_bytes,
+                    total_bytes: variant.size_bytes.max(snap.total_bytes),
+                    uploaded_bytes_total: snap.uploaded_bytes,
+                    ratio: 0.0,
+                    seed_rule_id: None,
+                    vetting_status: item.vetting_status.clone(),
+                    updated_ts: now,
+                    engine_id: Some(snap.id),
+                    staging_path: Some(staging_path.to_string_lossy().to_string()),
+                    download_speed_bps: snap.download_speed_bps,
+                    upload_speed_bps: snap.upload_speed_bps,
+                    peers: snap.peers,
+                    error_msg: None,
+                    quarantine_report: None,
+                };
+                st.db.upsert_transfer(&tr)?;
+                let _ = st.events_tx.send(format!("transfer:started:{tid}"));
+                return Ok(tr);
+            }
+            Ok(Ok(Err(e))) => {
+                let _ = std::fs::remove_dir_all(&staging_path);
+                return Err(e);
+            }
+            Ok(Err(_)) => {
+                let _ = std::fs::remove_dir_all(&staging_path);
+                return Err(OmogError::Engine("magnet resolver task terminated unexpectedly".into()));
+            }
+            Err(_elapsed) => {
+                st.pending_magnets.lock().await.insert(tid.clone(), abort_handle);
+                let tr = crate::db::TransferRecord {
+                    id: tid.clone(),
+                    variant_id: variant.id.clone(),
+                    stage: "downloading".into(),
+                    target_tier: target_tier.into(),
+                    progress_bytes: 0,
+                    total_bytes: variant.size_bytes,
+                    uploaded_bytes_total: 0,
+                    ratio: 0.0,
+                    seed_rule_id: None,
+                    vetting_status: item.vetting_status.clone(),
+                    updated_ts: now,
+                    engine_id: Some(format!("resolving:{tid}")),
+                    staging_path: Some(staging_path.to_string_lossy().to_string()),
+                    download_speed_bps: 0,
+                    upload_speed_bps: 0,
+                    peers: 0,
+                    error_msg: None,
+                    quarantine_report: None,
+                };
+                st.db.upsert_transfer(&tr)?;
+                let _ = st.events_tx.send(format!("transfer:started:{tid}"));
+                return Ok(tr);
+            }
+        }
     }
 
-    if let Some(url) = first_http_webseed(&variant.webseeds_json) {
+    let direct_http_url = first_http_webseed(&variant.webseeds_json).or_else(|| {
+        let m = variant.magnet_uri.trim();
+        if m.starts_with("http://") || m.starts_with("https://") {
+            Some(m.to_string())
+        } else {
+            None
+        }
+    });
+
+    if let Some(url) = direct_http_url {
         std::fs::create_dir_all(&staging_path)?;
         let tr = crate::db::TransferRecord {
             id: tid.clone(),
@@ -875,15 +980,16 @@ pub async fn sync_transfers_once(st: &AppState) -> usize {
         let Some(engine_id) = tr.engine_id.clone() else {
             continue;
         };
-        if engine_id.starts_with("http:") {
+        if engine_id.starts_with("http:") || engine_id.starts_with("resolving:") {
             continue;
         }
         let Ok(snap) = st.engine.status(&engine_id).await else {
             continue;
         };
         touched += 1;
+        let is_library_seed = tr.id.starts_with("seed:");
 
-        if snap.finished && tr.stage != "seeding" {
+        if snap.finished && tr.stage != "seeding" && !is_library_seed {
             // Stop/remove from engine without deleting staged files so Give-Back stays OFF
             // and promotion can safely move/copy the payload.
             let _ = st.engine.remove(&engine_id, false).await;
@@ -909,10 +1015,10 @@ pub async fn sync_transfers_once(st: &AppState) -> usize {
 
         let next_stage = if snap.paused {
             "paused"
+        } else if is_library_seed || tr.stage == "seeding" {
+            "seeding"
         } else if snap.state == "verifying" {
             "verifying"
-        } else if tr.stage == "seeding" {
-            "seeding"
         } else {
             "downloading"
         };
@@ -990,6 +1096,7 @@ async fn transfer_pause_handler(
     };
     if let Some(eid) = tr.engine_id.as_deref()
         && !eid.starts_with("http:")
+        && !eid.starts_with("resolving:")
         && let Err(e) = st.engine.pause(eid).await
     {
         return json_error(StatusCode::BAD_GATEWAY, e);
@@ -1016,11 +1123,12 @@ async fn transfer_resume_handler(
     };
     if let Some(eid) = tr.engine_id.as_deref()
         && !eid.starts_with("http:")
+        && !eid.starts_with("resolving:")
         && let Err(e) = st.engine.resume(eid).await
     {
         return json_error(StatusCode::BAD_GATEWAY, e);
     }
-    tr.stage = "downloading".into();
+    tr.stage = if tr.id.starts_with("seed:") { "seeding".into() } else { "downloading".into() };
     tr.updated_ts = chrono::Utc::now().to_rfc3339();
     if let Err(e) = st.db.upsert_transfer(&tr) {
         return json_error(StatusCode::INTERNAL_SERVER_ERROR, e);
@@ -1038,8 +1146,14 @@ async fn transfer_cancel_handler(
         Err(OmogError::NotFound(m)) => return json_error(StatusCode::NOT_FOUND, m),
         Err(e) => return json_error(StatusCode::INTERNAL_SERVER_ERROR, e),
     };
-    if let Some(eid) = tr.engine_id.as_deref()
+    if let Some(handle) = st.pending_magnets.lock().await.remove(&id) {
+        handle.abort();
+    }
+    if let Some(lib_id) = id.strip_prefix("seed:") {
+        let _ = crate::vetting::stop_seeding_library_item(&st.db, st.engine.as_ref(), lib_id).await;
+    } else if let Some(eid) = tr.engine_id.as_deref()
         && !eid.starts_with("http:")
+        && !eid.starts_with("resolving:")
     {
         let _ = st.engine.remove(eid, false).await;
     }
@@ -2200,10 +2314,52 @@ async fn news_feeds_handler(State(st): State<AppState>) -> Response {
     .into_response()
 }
 
+fn record_library_seed_transfer(
+    st: &AppState,
+    library_id: &str,
+    outcome: &crate::vetting::SeedOutcome,
+) {
+    if outcome.status != "seeding" {
+        return;
+    }
+    let size_bytes = st
+        .db
+        .get_library_entry(library_id)
+        .map(|e| e.size_bytes)
+        .unwrap_or(0);
+    let tr = crate::db::TransferRecord {
+        id: format!("seed:{library_id}"),
+        variant_id: library_id.to_string(),
+        stage: "seeding".into(),
+        target_tier: "archive".into(),
+        progress_bytes: size_bytes,
+        total_bytes: size_bytes,
+        uploaded_bytes_total: 0,
+        ratio: 0.0,
+        seed_rule_id: None,
+        vetting_status: outcome.vetting_status.clone(),
+        updated_ts: chrono::Utc::now().to_rfc3339(),
+        engine_id: outcome.engine_id.clone(),
+        // Never point staging_path at an archive entry so cancelling a seed cannot touch archive files.
+        staging_path: None,
+        download_speed_bps: 0,
+        upload_speed_bps: 0,
+        peers: 0,
+        error_msg: None,
+        quarantine_report: None,
+    };
+    let _ = st.db.upsert_transfer(&tr);
+}
+
+fn clear_library_seed_transfer(st: &AppState, library_id: &str) {
+    let _ = st.db.delete_transfer(&format!("seed:{library_id}"));
+}
+
 async fn library_seed_handler(State(st): State<AppState>, AxumPath(id): AxumPath<String>) -> Response {
     let cfg = st.cfg.read().expect("cfg lock").clone();
     match crate::vetting::seed_library_item(&cfg, &st.db, st.engine.as_ref(), &id).await {
         Ok(outcome) => {
+            record_library_seed_transfer(&st, &id, &outcome);
             let blocked = outcome.status == "quarantined";
             let _ = st.events_tx.send(format!("library:seed:{id}:{}", outcome.status));
             if blocked {
@@ -2220,6 +2376,7 @@ async fn library_seed_handler(State(st): State<AppState>, AxumPath(id): AxumPath
 async fn library_stop_seeding_handler(State(st): State<AppState>, AxumPath(id): AxumPath<String>) -> Response {
     match crate::vetting::stop_seeding_library_item(&st.db, st.engine.as_ref(), &id).await {
         Ok(outcome) => {
+            clear_library_seed_transfer(&st, &id);
             let _ = st.events_tx.send(format!("library:stop-seeding:{id}"));
             Json(outcome).into_response()
         }
@@ -2240,6 +2397,7 @@ async fn library_seed_body_handler(
     let cfg = st.cfg.read().expect("cfg lock").clone();
     match crate::vetting::seed_library_item(&cfg, &st.db, st.engine.as_ref(), &body.id).await {
         Ok(outcome) => {
+            record_library_seed_transfer(&st, &body.id, &outcome);
             let blocked = outcome.status == "quarantined";
             let _ = st.events_tx.send(format!("library:seed:{}:{}", body.id, outcome.status));
             if blocked {
@@ -2259,6 +2417,7 @@ async fn library_stop_seeding_body_handler(
 ) -> Response {
     match crate::vetting::stop_seeding_library_item(&st.db, st.engine.as_ref(), &body.id).await {
         Ok(outcome) => {
+            clear_library_seed_transfer(&st, &body.id);
             let _ = st.events_tx.send(format!("library:stop-seeding:{}", body.id));
             Json(outcome).into_response()
         }
@@ -4638,5 +4797,429 @@ mod storage_dir_autocreate_tests {
         let (code, resp) = call(&app, "POST", "/v1/settings", Some(r#"{"show_news_ticker":false}"#)).await;
         assert_eq!(code, StatusCode::OK, "{resp}");
         assert!(!tmp.path().join("staging").exists());
+    }
+}
+
+#[cfg(test)]
+mod phase3_bugfix_tests {
+    use super::*;
+    use async_trait::async_trait;
+    use axum::body::Body;
+    use axum::http::Request;
+    use tower::ServiceExt;
+
+    async fn call(app: &Router, method: &str, uri: &str, body: Option<&str>) -> (StatusCode, String) {
+        let mut b = Request::builder().method(method).uri(uri);
+        if body.is_some() {
+            b = b.header("content-type", "application/json");
+        }
+        let req = b
+            .body(body.map(|s| Body::from(s.to_string())).unwrap_or(Body::empty()))
+            .unwrap();
+        let resp = app.clone().oneshot(req).await.unwrap();
+        let status = resp.status();
+        let bytes = axum::body::to_bytes(resp.into_body(), usize::MAX).await.unwrap();
+        (status, String::from_utf8_lossy(&bytes).to_string())
+    }
+
+    fn make_state(tmp: &std::path::Path) -> AppState {
+        let cfg = OmogConfig {
+            storage_layout: "two_tier".into(),
+            archive_enabled: true,
+            staging_dir: tmp.join("staging"),
+            quarantine_dir: tmp.join("quarantine"),
+            state_dir: tmp.join("state"),
+            weights_library_dir: tmp.join("Models"),
+            tools_library_dir: tmp.join("AI-Tools"),
+            datasets_library_dir: tmp.join("Datasets"),
+            vetting_enabled: true,
+            give_back_enabled: true,
+            ..Default::default()
+        };
+        let db = Database::open_in_memory().unwrap();
+        let (tx, _) = broadcast::channel(32);
+        AppState::new(cfg, db, tx)
+    }
+
+    #[tokio::test]
+    async fn approve_github_tool_variant_with_https_magnet_uri_starts_http_transfer() {
+        let tmp = tempfile::tempdir().unwrap();
+        let st = make_state(tmp.path());
+        let bundle = crate::adapters::CatalogBundle {
+            item: crate::db::CatalogItem {
+                id: "tool:demo-cli".into(),
+                item_type: "tool".into(),
+                slug: "demo-cli".into(),
+                org: "demo".into(),
+                name: "Demo CLI".into(),
+                category: "cli".into(),
+                repo_id: "demo/demo-cli".into(),
+                version: "v1.0.0".into(),
+                revision: "v1.0.0".into(),
+                family: "tool".into(),
+                platforms_json: "[]".into(),
+                formats_json: "[]".into(),
+                packages_json: "[]".into(),
+                upstream_status: "active".into(),
+                tags_json: "[]".into(),
+                license: "MIT".into(),
+                summary: "Test GitHub release tool".into(),
+                source_adapter: "github_releases".into(),
+                trust_source: "github_release".into(),
+                badges_json: "[]".into(),
+                release_ts: chrono::Utc::now().to_rfc3339(),
+                min_vram_gb: 0.0,
+                vetting_status: "vetted".into(),
+                likes: 0,
+                hf_likes: 0,
+                trending_score: 0.0,
+                seeders: 0,
+            },
+            variants: vec![crate::db::VariantRecord {
+                id: "tool-demo-cli-v1.0.0".into(),
+                item_id: "tool:demo-cli".into(),
+                infohash_v1: None,
+                infohash_v2: None,
+                quant_label: Some("v1.0.0".into()),
+                files_json: r#"["demo-cli.tar.gz"]"#.into(),
+                size_bytes: 1024,
+                est_vram_gb: 0.0,
+                est_kv_gb_per_8k: 0.0,
+                // Direct HTTPS URL stored in magnet_uri with empty webseeds_json (real GitHub tool shape)
+                magnet_uri: "http://127.0.0.1:9/demo-cli.tar.gz".into(),
+                magnet_v2_only: false,
+                seeds: 0,
+                leechers: 0,
+                has_pickle: false,
+                terms_gated: false,
+                terms_accepted_at: None,
+                trust_source: "github_release".into(),
+                packing_version: None,
+                webseeds_json: "[]".into(),
+                badges_json: "[]".into(),
+                trust_json: "{}".into(),
+            }],
+        };
+        st.db.upsert_catalog_bundles(&[bundle]).unwrap();
+        let app = build_router(st);
+
+        let (code, q_body) = call(
+            &app,
+            "POST",
+            "/v1/queue",
+            Some(r#"{"variant_id":"tool-demo-cli-v1.0.0","agent_id":"test","reason":"install"}"#),
+        )
+        .await;
+        assert_eq!(code, StatusCode::OK, "enqueue failed: {q_body}");
+        let req_id = serde_json::from_str::<serde_json::Value>(&q_body).unwrap()["req_id"]
+            .as_str()
+            .unwrap()
+            .to_string();
+
+        let (code, approve_body) = call(&app, "POST", &format!("/v1/queue/{req_id}/approve"), None).await;
+        assert_eq!(code, StatusCode::OK, "expected 200 (not 422), got {code}: {approve_body}");
+        let v: serde_json::Value = serde_json::from_str(&approve_body).unwrap();
+        assert_eq!(v["transfer"]["stage"], "downloading");
+        assert!(
+            v["transfer"]["engine_id"]
+                .as_str()
+                .unwrap_or("")
+                .starts_with("http:"),
+            "expected http: engine_id, got {v}"
+        );
+    }
+
+    #[tokio::test]
+    async fn library_handler_defaults_to_all_vetting_statuses() {
+        let tmp = tempfile::tempdir().unwrap();
+        let st = make_state(tmp.path());
+        for (id, status) in [("local:v1", "vetted"), ("local:u1", "unvetted")] {
+            st.db
+                .upsert_library_entry(&crate::db::LibraryEntry {
+                    id: id.into(),
+                    item_type: "model".into(),
+                    category: "llm".into(),
+                    dest_path: tmp.path().join(id).to_string_lossy().to_string(),
+                    verified_sha256: String::new(),
+                    header_check: "skipped".into(),
+                    vetting_status: status.into(),
+                    ready_for_json: "[]".into(),
+                    seeding_active: false,
+                    added_ts: chrono::Utc::now().to_rfc3339(),
+                    size_bytes: 4096,
+                    torrent_path: None,
+                    magnet_uri: None,
+                    quarantine_report: None,
+                })
+                .unwrap();
+        }
+        let app = build_router(st);
+
+        let (code, body) = call(&app, "GET", "/v1/library", None).await;
+        assert_eq!(code, StatusCode::OK);
+        let arr = serde_json::from_str::<serde_json::Value>(&body).unwrap()["library"]
+            .as_array()
+            .unwrap()
+            .clone();
+        assert_eq!(arr.len(), 2, "default GET /v1/library should return all items");
+
+        let (code, body_v) = call(&app, "GET", "/v1/library?vetting=vetted", None).await;
+        assert_eq!(code, StatusCode::OK);
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(&body_v).unwrap()["library"]
+                .as_array()
+                .unwrap()
+                .len(),
+            1
+        );
+    }
+
+    #[tokio::test]
+    async fn library_seed_registers_seeding_transfer_in_swarm_and_stop_clears_it() {
+        let tmp = tempfile::tempdir().unwrap();
+        let st = make_state(tmp.path());
+        let item_dir = tmp.path().join("Models/demo-seed");
+        std::fs::create_dir_all(&item_dir).unwrap();
+        let mut gguf = Vec::from(&b"GGUF"[..]);
+        gguf.extend_from_slice(&3u32.to_le_bytes());
+        gguf.extend_from_slice(&4u64.to_le_bytes());
+        gguf.extend_from_slice(&2u64.to_le_bytes());
+        std::fs::write(item_dir.join("model.gguf"), &gguf).unwrap();
+
+        let lib_id = "local:Models/demo-seed";
+        st.db
+            .upsert_library_entry(&crate::db::LibraryEntry {
+                id: lib_id.into(),
+                item_type: "model".into(),
+                category: "llm".into(),
+                dest_path: item_dir.to_string_lossy().to_string(),
+                verified_sha256: String::new(),
+                header_check: "passed".into(),
+                vetting_status: "unvetted".into(),
+                ready_for_json: "[]".into(),
+                seeding_active: false,
+                added_ts: chrono::Utc::now().to_rfc3339(),
+                size_bytes: gguf.len() as u64,
+                torrent_path: None,
+                magnet_uri: None,
+                quarantine_report: None,
+            })
+            .unwrap();
+        let app = build_router(st.clone());
+
+        let (code, seed_body) = call(
+            &app,
+            "POST",
+            "/v1/library/seed",
+            Some(&format!(r#"{{"id":"{lib_id}"}}"#)),
+        )
+        .await;
+        assert_eq!(code, StatusCode::OK, "seed failed: {seed_body}");
+
+        // Must appear in /v1/swarm as a seeding transfer
+        let (code, swarm_body) = call(&app, "GET", "/v1/swarm?vetting=all", None).await;
+        assert_eq!(code, StatusCode::OK);
+        let transfers = serde_json::from_str::<serde_json::Value>(&swarm_body).unwrap()["transfers"]
+            .as_array()
+            .unwrap()
+            .clone();
+        let seed_tx = transfers
+            .iter()
+            .find(|t| t["id"] == format!("seed:{lib_id}"))
+            .expect("seeding transfer must appear in /v1/swarm");
+        assert_eq!(seed_tx["stage"], "seeding");
+        assert!(seed_tx["engine_id"].as_str().is_some());
+
+        // Polling must keep it seeding and never promote it
+        sync_transfers_once(&st).await;
+        let after_sync = st.db.get_transfer(&format!("seed:{lib_id}")).unwrap();
+        assert_eq!(after_sync.stage, "seeding");
+
+        // Stop seeding clears transfer record and sets seeding_active = false
+        let (code, stop_body) = call(
+            &app,
+            "POST",
+            "/v1/library/stop-seeding",
+            Some(&format!(r#"{{"id":"{lib_id}"}}"#)),
+        )
+        .await;
+        assert_eq!(code, StatusCode::OK, "stop-seeding failed: {stop_body}");
+
+        let (code, swarm_after) = call(&app, "GET", "/v1/swarm?vetting=all", None).await;
+        assert_eq!(code, StatusCode::OK);
+        let transfers_after = serde_json::from_str::<serde_json::Value>(&swarm_after).unwrap()["transfers"]
+            .as_array()
+            .unwrap()
+            .clone();
+        assert!(
+            !transfers_after.iter().any(|t| t["id"] == format!("seed:{lib_id}")),
+            "seeding transfer must be cleared after stop-seeding"
+        );
+        assert!(!st.db.get_library_entry(lib_id).unwrap().seeding_active);
+    }
+
+    struct SlowMagnetEngine;
+
+    #[async_trait]
+    impl crate::engine::TorrentEngine for SlowMagnetEngine {
+        async fn add_magnet(
+            &self,
+            _magnet_uri: &str,
+            _output_dir: PathBuf,
+        ) -> Result<crate::engine::TransferSnapshot> {
+            tokio::time::sleep(std::time::Duration::from_secs(30)).await;
+            Err(OmogError::Engine("timed out".into()))
+        }
+        async fn pause(&self, _id: &str) -> Result<()> { Ok(()) }
+        async fn resume(&self, _id: &str) -> Result<()> { Ok(()) }
+        async fn remove(&self, _id: &str, _delete_files: bool) -> Result<()> { Ok(()) }
+        async fn status(&self, id: &str) -> Result<crate::engine::TransferSnapshot> {
+            Err(OmogError::NotFound(id.into()))
+        }
+        async fn list_transfers(&self) -> Result<Vec<crate::engine::TransferSnapshot>> {
+            Ok(vec![])
+        }
+        async fn seed_local(
+            &self,
+            _req: crate::engine::SeedLocalRequest,
+        ) -> Result<crate::engine::TransferSnapshot> {
+            Err(OmogError::Engine("unused".into()))
+        }
+    }
+
+    #[tokio::test]
+    async fn approve_zero_seeder_magnet_returns_promptly_and_cancel_cleans_up() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut st = make_state(tmp.path());
+        st.engine = Arc::new(SlowMagnetEngine);
+
+        let bundle = crate::adapters::CatalogBundle {
+            item: crate::db::CatalogItem {
+                id: "model:dead-magnet".into(),
+                item_type: "model".into(),
+                slug: "dead-magnet".into(),
+                org: "demo".into(),
+                name: "Dead Magnet".into(),
+                category: "llm".into(),
+                repo_id: "demo/dead-magnet".into(),
+                version: "v1".into(),
+                revision: "main".into(),
+                family: "gguf".into(),
+                platforms_json: "[]".into(),
+                formats_json: "[]".into(),
+                packages_json: "[]".into(),
+                upstream_status: "active".into(),
+                tags_json: "[]".into(),
+                license: "MIT".into(),
+                summary: "0-seeder magnet".into(),
+                source_adapter: "test".into(),
+                trust_source: "test".into(),
+                badges_json: "[]".into(),
+                release_ts: chrono::Utc::now().to_rfc3339(),
+                min_vram_gb: 2.0,
+                vetting_status: "vetted".into(),
+                likes: 0,
+                hf_likes: 0,
+                trending_score: 0.0,
+                seeders: 0,
+            },
+            variants: vec![crate::db::VariantRecord {
+                id: "var-dead-magnet".into(),
+                item_id: "model:dead-magnet".into(),
+                infohash_v1: Some("0123456789abcdef0123456789abcdef01234567".into()),
+                infohash_v2: None,
+                quant_label: Some("Q4".into()),
+                files_json: "[]".into(),
+                size_bytes: 2048,
+                est_vram_gb: 1.0,
+                est_kv_gb_per_8k: 0.5,
+                magnet_uri: "magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567&dn=dead".into(),
+                magnet_v2_only: false,
+                seeds: 0,
+                leechers: 0,
+                has_pickle: false,
+                terms_gated: false,
+                terms_accepted_at: None,
+                trust_source: "test".into(),
+                packing_version: None,
+                webseeds_json: "[]".into(),
+                badges_json: "[]".into(),
+                trust_json: "{}".into(),
+            }],
+        };
+        st.db.upsert_catalog_bundles(&[bundle]).unwrap();
+        let app = build_router(st.clone());
+
+        let (code, q_body) = call(
+            &app,
+            "POST",
+            "/v1/queue",
+            Some(r#"{"variant_id":"var-dead-magnet","agent_id":"test","reason":"pull"}"#),
+        )
+        .await;
+        assert_eq!(code, StatusCode::OK);
+        let req_id = serde_json::from_str::<serde_json::Value>(&q_body).unwrap()["req_id"]
+            .as_str()
+            .unwrap()
+            .to_string();
+
+        let started = std::time::Instant::now();
+        let (code, approve_body) = call(&app, "POST", &format!("/v1/queue/{req_id}/approve"), None).await;
+        assert_eq!(code, StatusCode::OK, "approve failed: {approve_body}");
+        assert!(
+            started.elapsed() < std::time::Duration::from_secs(2),
+            "approve hung on 0-seeder magnet: {:?}",
+            started.elapsed()
+        );
+        let v: serde_json::Value = serde_json::from_str(&approve_body).unwrap();
+        let tid = v["transfer"]["id"].as_str().unwrap().to_string();
+        let staging_dir = PathBuf::from(v["transfer"]["staging_path"].as_str().unwrap());
+        assert!(staging_dir.exists());
+
+        // Cancel must abort background resolution and remove the empty staging dir
+        let (code, _) = call(&app, "POST", &format!("/v1/transfers/{tid}/cancel"), None).await;
+        assert_eq!(code, StatusCode::OK);
+        assert!(!staging_dir.exists(), "empty staging dir leaked after cancel");
+        assert!(st.pending_magnets.lock().await.is_empty());
+    }
+
+    #[tokio::test]
+    async fn swarm_default_vetted_view_still_surfaces_quarantined_transfers() {
+        let tmp = tempfile::tempdir().unwrap();
+        let st = make_state(tmp.path());
+        st.db
+            .upsert_transfer(&crate::db::TransferRecord {
+                id: "tx-quar".into(),
+                variant_id: "var-evil".into(),
+                stage: "quarantined".into(),
+                target_tier: "archive".into(),
+                progress_bytes: 100,
+                total_bytes: 100,
+                uploaded_bytes_total: 0,
+                ratio: 0.0,
+                seed_rule_id: None,
+                vetting_status: "quarantined".into(),
+                updated_ts: chrono::Utc::now().to_rfc3339(),
+                engine_id: None,
+                staging_path: None,
+                download_speed_bps: 0,
+                upload_speed_bps: 0,
+                peers: 0,
+                error_msg: Some("pickle opcode".into()),
+                quarantine_report: None,
+            })
+            .unwrap();
+        let app = build_router(st);
+
+        let (code, body) = call(&app, "GET", "/v1/swarm", None).await;
+        assert_eq!(code, StatusCode::OK);
+        let transfers = serde_json::from_str::<serde_json::Value>(&body).unwrap()["transfers"]
+            .as_array()
+            .unwrap()
+            .clone();
+        assert!(
+            transfers.iter().any(|t| t["id"] == "tx-quar"),
+            "default /v1/swarm must surface quarantined transfers: {body}"
+        );
     }
 }

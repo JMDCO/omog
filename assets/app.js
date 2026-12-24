@@ -49,10 +49,11 @@
     transfers: [],
     seedRules: [],
     library: [],
+    libraryAll: [],
     news: [],
     tickerItems: [],
     feeds: [],
-    avnv: { "dash-dl": "V", "dash-ul": "V", search: "V", traffic: "V", library: "V" },
+    avnv: { "dash-dl": "V", "dash-ul": "V", search: "V", traffic: "V", library: "A" },
     searchCat: "all",
     // Search results stay hidden (idle prompt) until the user searches or picks a filter/browse action.
     searchStarted: false,
@@ -324,7 +325,10 @@
     if (closed && state.modalReturn && document.contains(state.modalReturn)) {
       state.modalReturn.focus();
     }
-    if (closed) state.modalReturn = null;
+    if (closed) {
+      state.modalReturn = null;
+      if (typeof updateFooterHints === "function") updateFooterHints();
+    }
     return closed;
   }
 
@@ -425,10 +429,15 @@
   }
 
   async function loadLibrary() {
+    const vLib = avnvToQuery(state.avnv.library);
     const params = new URLSearchParams();
-    params.set("vetting", avnvToQuery(state.avnv.library));
-    const data = await api("/v1/library?" + params.toString());
+    params.set("vetting", vLib);
+    const [data, allData] = await Promise.all([
+      api("/v1/library?" + params.toString()),
+      vLib === "all" ? null : api("/v1/library?vetting=all"),
+    ]);
     state.library = data.library || [];
+    state.libraryAll = allData ? (allData.library || []) : state.library;
     renderLibrary();
     renderVitals();
     return data;
@@ -532,8 +541,10 @@
     const stagingBytes = dl.reduce((acc, t) => acc + Number(t.progress_bytes || 0), 0);
     const quotaGb = Number(cfg.nvme_seeding_quota_gb || 500);
     const pct = quotaGb > 0 ? Math.min(100, (stagingBytes / (quotaGb * 1024 * 1024 * 1024)) * 100) : 0;
-    const vettedLib = state.library.filter((e) => e.vetting_status === "vetted").length;
-    const unvettedLib = state.library.filter((e) => e.vetting_status !== "vetted").length;
+    const allLib = state.libraryAll || state.library;
+    const archiveBytes = allLib.reduce((acc, e) => acc + Number(e.size_bytes || 0), 0);
+    const vettedLib = allLib.filter((e) => e.vetting_status === "vetted").length;
+    const unvettedLib = allLib.filter((e) => e.vetting_status !== "vetted").length;
     const vettingOn = state.settings ? !!state.settings.vetting_enabled : true;
     const gbOn = state.settings ? !!state.settings.give_back_enabled : false;
 
@@ -546,7 +557,7 @@
     $("#vital-staging-val").innerHTML = esc(fmtBytes(stagingBytes)) + " <small>/ " + quotaGb + " GB</small>";
     $("#vital-staging-bar").style.width = pct.toFixed(1) + "%";
     $("#vital-staging-sub").textContent = cfg.staging_dir || "staging dir";
-    $("#vital-archive-val").innerHTML = state.library.length + " <small>items</small>";
+    $("#vital-archive-val").innerHTML = allLib.length + " <small>items" + (archiveBytes > 0 ? " · " + esc(fmtBytes(archiveBytes)) : "") + "</small>";
     $("#vital-archive-sub").textContent = cfg.weights_library_dir || "archive dir";
 
     const vetVal = $("#vital-vetting-val");
@@ -4161,7 +4172,12 @@
       }
     });
 
-    /* Global keyboard shortcuts */
+    /* Global keyboard shortcuts (also handle Escape dispatched directly on window) */
+    window.addEventListener("keydown", (e) => {
+      if ((e.key === "Escape" || e.key === "Esc") && e.target === window && closeAnyModal()) {
+        e.preventDefault();
+      }
+    });
     document.addEventListener("keydown", (e) => {
       const active = document.activeElement;
       const tag = active ? active.tagName : "";
@@ -4179,7 +4195,7 @@
       if (settingsSaveShortcut(e)) return;
       if (themeListKey(e)) return;
 
-      if (e.key === "Escape") {
+      if (e.key === "Escape" || e.key === "Esc") {
         if (closeAnyModal()) { e.preventDefault(); return; }
         if (isSelect) selectMenuOpen = false;
         if (isText || isSelect) {

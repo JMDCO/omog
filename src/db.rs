@@ -1185,7 +1185,12 @@ impl Database {
             && vf != "all"
             && !vf.is_empty()
         {
-            sql.push_str(" AND t.vetting_status = ?");
+            if vf == "vetted" {
+                // Never hide quarantined transfers from the default vetted Traffic/Swarm view.
+                sql.push_str(" AND (t.vetting_status = ? OR t.stage = 'quarantined' OR t.vetting_status = 'quarantined')");
+            } else {
+                sql.push_str(" AND t.vetting_status = ?");
+            }
             binds.push(vf.to_string());
         }
         sql.push_str(" ORDER BY t.updated_ts DESC");
@@ -2181,6 +2186,13 @@ mod tests {
         let unvetted = db.list_transfers_filtered(Some("unvetted")).unwrap();
         assert_eq!(unvetted.len(), 1);
         assert_eq!(unvetted[0].id, "tx-u1");
+
+        // Quarantined transfers must still appear in the default vetted swarm view.
+        let vetted_view = db.list_transfers_filtered(Some("vetted")).unwrap();
+        assert!(
+            vetted_view.iter().any(|t| t.id == "tx-q1"),
+            "quarantined transfer must not be hidden from default vetted view"
+        );
     }
 
     // ---- Search relevance (DBS-28) ---------------------------------------

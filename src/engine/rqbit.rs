@@ -217,9 +217,16 @@ impl TorrentEngine for RqbitEngine {
         // identity ("Omog <ver> (unvetted)") which is also stamped into the .torrent metadata.
         let _ = &req.client_name;
         let output_folder = if req.path.is_dir() {
-            req.path.parent().map(|p| p.to_path_buf()).unwrap_or_else(|| req.path.clone())
+            // librqbit::create_torrent strips path from multi-file entries and maps them
+            // directly under output_folder. Passing req.path verifies in-place without
+            // ever writing files into req.path.parent().
+            req.path.clone()
         } else {
-            req.path.parent().map(|p| p.to_path_buf()).unwrap_or_else(|| self.default_output_dir.clone())
+            // Single-file torrents store the basename in info.name, so the parent dir maps in-place.
+            req.path
+                .parent()
+                .map(|p| p.to_path_buf())
+                .unwrap_or_else(|| self.default_output_dir.clone())
         };
         let opts = AddTorrentOptions {
             output_folder: Some(output_folder.to_string_lossy().to_string()),
@@ -236,5 +243,71 @@ impl TorrentEngine for RqbitEngine {
             .ok_or_else(|| OmogError::Engine("torrent added in list-only mode".into()))?;
         let id = handle.id();
         Ok(self.snapshot_from_handle(id, &handle))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tempfile::tempdir;
+
+    #[tokio::test]
+    async fn seed_local_directory_verifies_in_place_without_writing_to_parent() {
+        let tmp = tempdir().unwrap();
+        let parent = tmp.path().join("archive");
+        let model_dir = parent.join("demo-model");
+        let sub_dir = model_dir.join("sub");
+        std::fs::create_dir_all(&sub_dir).unwrap();
+        let mut gguf = Vec::from(&b"GGUF"[..]);
+        gguf.extend_from_slice(&3u32.to_le_bytes());
+        gguf.extend_from_slice(b"demo-payload");
+        std::fs::write(model_dir.join("weights.gguf"), &gguf).unwrap();
+        std::fs::write(sub_dir.join("config.json"), r#"{"arch":"demo"}"#).unwrap();
+
+        let (torrent_bytes, _magnet) = crate::vetting::generate_torrent(&model_dir, &[])
+            .await
+            .expect("generate_torrent");
+
+        let staging = tmp.path().join("staging");
+        let state = tmp.path().join("state");
+        let engine = RqbitEngine::start(staging, state, None, false, true, 0, false)
+            .await
+            .expect("start RqbitEngine");
+
+        let snap = engine
+            .seed_local(SeedLocalRequest {
+                library_id: "local:demo-model".into(),
+                path: model_dir.clone(),
+                torrent_bytes,
+                unvetted: false,
+                client_name: "Omog 0.2.0".into(),
+            })
+            .await
+            .expect("seed_local");
+
+        // Give librqbit a brief window to initialize/verify pieces in-place.
+        for _ in 0..20 {
+            if let Ok(cur) = engine.status(&snap.id).await
+                && cur.finished
+            {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+
+        let parent_entries: Vec<String> = std::fs::read_dir(&parent)
+            .unwrap()
+            .flatten()
+            .map(|e| e.file_name().to_string_lossy().to_string())
+            .collect();
+        assert_eq!(
+            parent_entries,
+            vec!["demo-model".to_string()],
+            "seed_local must never create or write files into req.path.parent(); found {parent_entries:?}"
+        );
+        assert!(model_dir.join("weights.gguf").is_file());
+        assert!(sub_dir.join("config.json").is_file());
+
+        engine.shutdown().await;
     }
 }
