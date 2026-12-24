@@ -307,6 +307,89 @@ pub fn normalize_vetting_filter(raw: Option<&str>) -> &'static str {
     }
 }
 
+/// A built-in starter feed whose URL (and possibly name/id) was replaced by a newer starter pack.
+struct ReplacedStarterFeed {
+    /// Current starter feed id.
+    feed_id: &'static str,
+    /// Current starter feed URL.
+    new_url: &'static str,
+    /// Current starter feed display name (stored as `news_items.source`).
+    new_name: &'static str,
+    /// Previous feed ids (if the id itself changed).
+    old_ids: &'static [&'static str],
+    /// Previous feed URLs.
+    old_urls: &'static [&'static str],
+    /// Previous display names (`news_items.source` values written by the old feed).
+    old_names: &'static [&'static str],
+}
+
+/// Starter feeds replaced in later builds. Keep entries here so existing databases drop stale stories.
+const REPLACED_STARTER_FEEDS: &[ReplacedStarterFeed] = &[ReplacedStarterFeed {
+    // Mick, Dec 24, 2026: Policy starter feed swapped from Ars Technica Tech Policy to Ars Technica AI.
+    feed_id: "ars-tech-policy",
+    new_url: "https://arstechnica.com/ai/feed/",
+    new_name: "Ars Technica AI",
+    old_ids: &[],
+    old_urls: &[
+        "https://feeds.arstechnica.com/arstechnica/tech-policy",
+        "https://arstechnica.com/tech-policy/feed/",
+        "https://arstechnica.com/tech-policy/feed",
+    ],
+    old_names: &[
+        "Ars Technica Tech Policy",
+        "Ars Technica — Tech Policy",
+        "Ars Technica – Tech Policy",
+        "Ars Technica - Tech Policy",
+    ],
+}];
+
+/// Startup sync for replaced starter feeds. Runs on every `Database::open` and is idempotent.
+///
+/// `news_items` has no feed_id column; stories are attributed by `source` (the feed display name).
+/// So when a starter feed is replaced we delete:
+/// - every story whose `source` is an old feed name or old feed id, and
+/// - when the URL changed under the same id but the name did not, every story whose `source`
+///   is the (unchanged) current name, but only while `news_feed_cache.last_url` still records
+///   the old URL (after the next successful refresh `last_url` is the new URL, so fresh stories stay).
+///
+/// The old feed's cached ETag/Last-Modified validators and status row are dropped too, unless the
+/// cache already records the new URL.
+fn purge_replaced_starter_news(conn: &Connection) -> Result<()> {
+    for r in REPLACED_STARTER_FEEDS {
+        // Old names, old ids, and the current id (in case stories were ever attributed by id).
+        for name in r.old_names.iter().chain(r.old_ids.iter()).chain(std::iter::once(&r.feed_id)) {
+            conn.execute("DELETE FROM news_items WHERE source = ?1", params![name])?;
+        }
+        for old_id in r.old_ids {
+            conn.execute("DELETE FROM news_feed_cache WHERE feed_id = ?1", params![old_id])?;
+        }
+        let last_url: Option<Option<String>> = conn
+            .query_row(
+                "SELECT last_url FROM news_feed_cache WHERE feed_id = ?1",
+                params![r.feed_id],
+                |row| row.get::<_, Option<String>>(0),
+            )
+            .optional()?;
+        let Some(last_url) = last_url else { continue };
+        let cached_is_new = last_url.as_deref() == Some(r.new_url);
+        if cached_is_new {
+            continue;
+        }
+        let cached_is_old = match last_url.as_deref() {
+            Some(u) => r.old_urls.contains(&u),
+            // Pre-`last_url` cache rows: the name/id purge above already ran; treat as old.
+            None => true,
+        };
+        if cached_is_old {
+            // Cache still records the old URL, so nothing under the current name can have come
+            // from the new URL yet (covers a URL-only change that keeps the same name).
+            conn.execute("DELETE FROM news_items WHERE source = ?1", params![r.new_name])?;
+            conn.execute("DELETE FROM news_feed_cache WHERE feed_id = ?1", params![r.feed_id])?;
+        }
+    }
+    Ok(())
+}
+
 impl Database {
     pub fn open(path: &Path) -> Result<Self> {
         if let Some(parent) = path.parent() {
@@ -538,6 +621,9 @@ impl Database {
         ensure_column(&conn, "library_entries", "size_bytes", "INTEGER NOT NULL DEFAULT 0");
         ensure_column(&conn, "library_entries", "torrent_path", "TEXT");
         ensure_column(&conn, "library_entries", "magnet_uri", "TEXT");
+
+        // Starter feed replacements: purge stories + validators left by a retired feed URL/name/id.
+        purge_replaced_starter_news(&conn)?;
 
         // Default Give-Back seed rule is strictly OFF (opt-in) by default!
         conn.execute(
@@ -2820,5 +2906,100 @@ mod news_per_source_cap_tests {
         // Default limit (0 -> 100) behaves like the API default.
         let def = db.list_news(&NewsQuery { kinds: vec!["models".into()], ..Default::default() }).unwrap();
         assert_eq!(def.len(), 39);
+    }
+}
+
+#[cfg(test)]
+mod replaced_starter_feed_tests {
+    use super::*;
+
+    fn item(id: &str, source: &str, url: &str) -> NewsItem {
+        NewsItem {
+            id: id.into(),
+            kind: "policy".into(),
+            source: source.into(),
+            title: format!("Story {id}"),
+            url: url.into(),
+            summary: String::new(),
+            published_ts: "2026-12-20T00:00:00+00:00".into(),
+            is_breaking: false,
+            read_at: None,
+            fetched_ts: "2026-12-24T00:00:00+00:00".into(),
+        }
+    }
+
+    fn count_source(db: &Database, source: &str) -> i64 {
+        let conn = db.conn.lock().unwrap();
+        conn.query_row("SELECT COUNT(*) FROM news_items WHERE source = ?1", params![source], |r| r.get(0))
+            .unwrap()
+    }
+
+    #[test]
+    fn ars_technica_ai_starter_feed_replaces_tech_policy() {
+        let feeds = crate::news::starter_feeds();
+        let ars: Vec<_> = feeds.iter().filter(|f| f.id == "ars-tech-policy" || f.name.contains("Ars Technica")).collect();
+        assert_eq!(ars.len(), 1, "exactly one Ars Technica starter feed");
+        assert_eq!(ars[0].name, "Ars Technica AI");
+        assert_eq!(ars[0].url, "https://arstechnica.com/ai/feed/");
+        assert_eq!(ars[0].kind, crate::news::NewsKind::Policy);
+        assert!(feeds.iter().all(|f| !f.url.contains("tech-policy")), "old Tech Policy URL must not remain");
+        assert!(!crate::news::STARTER_NEWS_FEEDS_JSON.contains("arstechnica/tech-policy"));
+    }
+
+    #[test]
+    fn startup_sync_purges_old_ars_tech_policy_items_and_cache() {
+        let dir = std::env::temp_dir().join(format!("omog-ars-migrate-{}-{}", std::process::id(), Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("omog.db");
+        {
+            let db = Database::open(&path).unwrap();
+            // Old live state: Tech Policy stories under the old name (+ dash variants), same feed id.
+            db.upsert_news_item(&item("a1", "Ars Technica Tech Policy", "https://arstechnica.com/tech-policy/2026/12/x/")).unwrap();
+            db.upsert_news_item(&item("a2", "Ars Technica Tech Policy", "https://arstechnica.com/ai/2026/12/y/")).unwrap();
+            db.upsert_news_item(&item("a3", "Ars Technica — Tech Policy", "https://arstechnica.com/tech-policy/2026/12/z/")).unwrap();
+            db.upsert_news_item(&item("e1", "EFF Deeplinks", "https://eff.org/1")).unwrap();
+            db.set_news_feed_cache_for_url(
+                "ars-tech-policy",
+                "https://feeds.arstechnica.com/arstechnica/tech-policy",
+                Some("old-etag"),
+                None,
+            )
+            .unwrap();
+        }
+        // Daemon restart on the new build: startup sync runs in Database::open.
+        let db = Database::open(&path).unwrap();
+        assert_eq!(count_source(&db, "Ars Technica Tech Policy"), 0);
+        assert_eq!(count_source(&db, "Ars Technica — Tech Policy"), 0);
+        assert_eq!(count_source(&db, "EFF Deeplinks"), 1, "other feeds untouched");
+        assert!(db.get_news_feed_cache("ars-tech-policy").unwrap().is_none(), "old validators dropped");
+
+        // After refresh from the new AI URL, fresh Ars Technica AI stories survive later restarts.
+        db.upsert_news_item(&item("n1", "Ars Technica AI", "https://arstechnica.com/ai/2026/12/new/")).unwrap();
+        db.set_news_feed_cache_for_url("ars-tech-policy", "https://arstechnica.com/ai/feed/", Some("new-etag"), None)
+            .unwrap();
+        drop(db);
+        let db = Database::open(&path).unwrap();
+        assert_eq!(count_source(&db, "Ars Technica AI"), 1);
+        assert!(db.get_news_feed_cache("ars-tech-policy").unwrap().is_some());
+        drop(db);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn startup_sync_purges_same_name_items_when_only_url_changed_and_old_feed_ids() {
+        let db = Database::open_in_memory().unwrap();
+        // Simulate a URL-only change under the same id: cache still records an old URL.
+        db.upsert_news_item(&item("s1", "Ars Technica AI", "https://arstechnica.com/tech-policy/2026/12/old/")).unwrap();
+        db.set_news_feed_cache_for_url("ars-tech-policy", "https://arstechnica.com/tech-policy/feed/", Some("e"), None)
+            .unwrap();
+        // Old feed id row (id changed case).
+        {
+            let conn = db.conn.lock().unwrap();
+            conn.execute("INSERT INTO news_items (id, kind, source, title, url, summary, published_ts, is_breaking, fetched_ts) VALUES ('o1','policy','ars-tech-policy','Old','https://x/','','2026-12-01T00:00:00+00:00',0,'2026-12-01T00:00:00+00:00')", []).unwrap();
+            purge_replaced_starter_news(&conn).unwrap();
+        }
+        assert_eq!(count_source(&db, "Ars Technica AI"), 0);
+        assert_eq!(count_source(&db, "ars-tech-policy"), 0);
+        assert!(db.get_news_feed_cache("ars-tech-policy").unwrap().is_none());
     }
 }
