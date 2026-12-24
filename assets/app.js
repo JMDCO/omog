@@ -369,7 +369,7 @@
     if (!banner) return;
     if (msgEl) {
       msgEl.textContent = fieldsText
-        ? "Saved to config.toml — restart daemon to apply: " + fieldsText
+        ? "Settings saved — restart the daemon to apply: " + fieldsText
         : "Saved settings require a daemon restart to apply.";
     }
     banner.hidden = false;
@@ -431,11 +431,11 @@
     const foot = $("#restart-modal-foot");
     if (pill) { pill.className = "pill warn"; pill.textContent = "◌ Reconnecting"; }
     if (title) title.textContent = "Reconnecting…";
-    if (msg) msg.textContent = "Daemon is shutting down gracefully and restarting. Waiting for /v1/health…";
+    if (msg) msg.textContent = "Omog is restarting in the background. Waiting for it to come back online…";
     if (pollEl) { pollEl.hidden = false; pollEl.textContent = "Sending restart request…"; }
     if (confirmBtn) confirmBtn.hidden = true;
     if (retryBtn) retryBtn.hidden = true;
-    if (foot) foot.textContent = "Polling /v1/health automatically";
+    if (foot) foot.textContent = "Checking automatically every second";
     setDaemonRestartInline("Reconnecting…", "warn");
     openBackdrop("restart-backdrop", trigger, ".modal-x");
 

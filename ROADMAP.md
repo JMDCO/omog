@@ -4,7 +4,10 @@ This roadmap tracks the major features and polish items planned after the v2.0 B
 
 ## Security & Vetting
 
-- **Optional One-Click Deep Consensus Vetting Add-On:** Opt-in offline sandbox runner that complements Omog's built-in pure-Rust vetting gate with external community scanners (`gguf-radar`, `ModelSieve`, `gguf-check`) for users who want multi-engine consensus checks on high-risk or unverified drops.
+- **Optional One-Click Deep Consensus Vetting Add-On:** Opt-in offline sandbox runner that complements Omog's built-in pure-Rust base vetting gate with multi-engine community scanners across all three asset types for high-risk or unverified drops:
+  - **Models:** `gguf-radar`, `ModelSieve`, `gguf-check`, full Pickle VM opcode disassembler (`fickling`), and `.keras`/`.h5`/`.onnx` external-data and lambda checks.
+  - **Datasets:** Deep `.tar`/`.tar.gz`/`.7z` recursive extraction in an offline sandbox, PII/prompt-injection/poisoned-sample heuristics, and full Parquet row-group decoding.
+  - **Tools:** Sandboxed static and dynamic analyzers (ClamAV/YARA rulesets, `semgrep`/`bandit` for Python and JavaScript tool repos), `minisign`/`cosign`/GPG signature verification, and SBOM & dependency vulnerability audit.
 
 ## P2P Swarms & Give-Back Seeding
 

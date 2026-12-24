@@ -147,7 +147,7 @@
       <div class="search-main">
         <div class="search-top">
           <div class="searchbox">
-            <input id="search-input" type="search" placeholder="Search models, tools, datasets, orgs, infohash…   ( / )" aria-label="Search">
+            <input id="search-input" type="search" placeholder="Search models, tools, datasets, orgs, or hash…   ( / )" aria-label="Search">
             <button type="button" id="search-run-btn" aria-label="Run search"><svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2"><circle cx="8.5" cy="8.5" r="5.5"/><path d="M12.8 12.8 18 18"/></svg></button>
           </div>
         </div>
@@ -316,7 +316,7 @@
     <section class="screen" id="screen-library" aria-label="Library">
       <div class="library-search">
         <div class="searchbox">
-          <input id="library-search" type="search" placeholder="Search local archive by name, path, format, ready_for…   ( / )" aria-label="Search library">
+          <input id="library-search" type="search" placeholder="Search your library by name, folder, format, or tool…   ( / )" aria-label="Search library">
           <button type="button" id="library-search-btn" aria-label="Search library"><svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2"><circle cx="8.5" cy="8.5" r="5.5"/><path d="M12.8 12.8 18 18"/></svg></button>
         </div>
       </div>
@@ -389,7 +389,7 @@
         </div>
       </div>
       <div class="policy-hint" id="news-policy-hint" hidden>
-        <span><strong>Policy &amp; Access</strong> feeds are OFF in Settings (zero network calls while off). Enable opt-in to poll regulatory &amp; access feeds.</span>
+        <span><strong>Policy &amp; Access</strong> news is turned off in Settings (Omog makes no requests to these feeds while off). Turn it on to see AI policy and access stories.</span>
         <div style="display:flex;gap:8px">
           <button class="btn sm primary" type="button" id="btn-enable-policy-inline">Enable Policy opt-in</button>
           <button class="btn sm" type="button" id="btn-open-news-settings">Open Settings</button>
@@ -447,7 +447,7 @@
             <div class="toggle-row">
               <div class="txt">
                 <b>Show Dashboard News Ticker</b>
-                <span>Stepped rotating headlines strip on Dashboard: the newest 2 stories from each story type (6, or 8 with Policy).</span>
+                <span>Rotating headline strip on the Dashboard showing the 2 latest stories per category (6 total, or 8 with Policy enabled).</span>
               </div>
               <button class="switch" type="button" role="switch" id="sw-show-ticker" aria-checked="true" aria-label="Show Dashboard News Ticker"><span class="st">ON</span></button>
             </div>
@@ -457,7 +457,7 @@
         <div class="set-section" data-set="storage" hidden>
           <header class="panel-head appearance-head storage-head"><h2>03 Storage &amp; Paths</h2><div class="appearance-head-actions"><span class="set-status" id="status-storage" role="status" aria-live="polite"></span><button class="btn" type="button" id="btn-reset-storage" hidden>Reset</button><button class="btn primary" type="submit" form="form-storage" id="btn-save-storage">Save to Apply</button></div></header>
           <form class="set-body set-form" id="form-storage" novalidate>
-            <p class="set-note storage-note" id="storage-path-note">Paths must be absolute (start with <code>/</code> or <code>~/</code>). Folders are created by Omog when needed.</p>
+            <p class="set-note storage-note" id="storage-path-note">Use full folder paths starting with <code>/</code> or <code>~/</code>. Omog creates missing folders automatically.</p>
             <div class="set-group">
               <h3>Storage mode</h3>
               <div class="storage-mode-row">
@@ -503,19 +503,19 @@
             <div class="toggle-row">
               <div class="txt">
                 <b>Malicious-Code &amp; Integrity Vetting Gate</b>
-                <span>Automatically scans incoming downloads and unvetted library seeds before promotion or seeding. Default ON.</span>
+                <span>Automatically scans downloads and library items for unsafe code or broken files before adding or seeding them. On by default.</span>
               </div>
               <span class="pill ok" id="vetting-status-pill">■ ON</span>
             </div>
             <p class="mono muted" style="font-size:var(--omog-fs-xs);margin:0">
-              Note: When vetting is OFF, Omog stamps BEP 10 client handshakes with <code>(unvetted)</code>; handshake identity updates on daemon restart.
+              Note: When vetting is off, Omog marks your peer ID as <code>(unvetted)</code> for other peers. Restart the daemon for this change to take effect.
             </p>
             <div style="display:flex;gap:8px;flex-wrap:wrap">
               <button class="btn primary" type="button" id="btn-vetting-enable" hidden>Re-enable Vetting Gate</button>
               <button class="btn danger" type="button" id="btn-vetting-disable-start">Disable Vetting…</button>
             </div>
             <div class="vetting-danger-box" id="vetting-confirm-box" hidden>
-              <p><strong>Confirm disabling Vetting Gate:</strong> Unvetted downloads and seeds will skip pickle/header/checksum gates and carry <code>NV</code> / <code>(unvetted)</code> status. Type <code>DISABLE VETTING</code> below to confirm.</p>
+              <p><strong>Confirm turning off Vetting:</strong> Downloads and seeds will skip safety and integrity checks and show as Not Vetted (<code>NV</code>). Type <code>DISABLE VETTING</code> below to confirm.</p>
               <div class="vetting-danger-row">
                 <input type="text" id="vetting-confirm-input" placeholder="Type DISABLE VETTING" autocomplete="off" aria-label="Confirmation phrase">
                 <button class="btn danger" type="button" id="btn-vetting-disable-confirm">Confirm Disable</button>
@@ -531,7 +531,7 @@
             <div class="toggle-row">
               <div class="txt">
                 <b>Opt-in Give-Back Seeding</b>
-                <span>Automatically helps seed endangered vetted swarms (&lt; 5 seeds) within your ratio and disk caps. Default OFF.</span>
+                <span>Automatically helps keep rare, verified files alive (fewer than 5 seeders) while staying under your upload ratio and disk limits. Off by default.</span>
               </div>
               <button class="switch" type="button" role="switch" id="sw-giveback" aria-checked="false" aria-label="Give-Back Seeding"><span class="st">OFF</span></button>
             </div>
@@ -549,7 +549,7 @@
             <div class="toggle-row">
               <div class="txt">
                 <b>Policy &amp; Access News Feeds (Opt-in)</b>
-                <span>Regulatory, export-control, and open-weights access news. OFF by default — zero network calls are made to policy feeds while OFF.</span>
+                <span>AI policy, regulation, and open-weights access news. Off by default — Omog never contacts these feeds unless you turn this on.</span>
               </div>
               <button class="switch" type="button" role="switch" id="sw-news-policy" aria-checked="false" aria-label="Policy &amp; Access News Feeds"><span class="st">OFF</span></button>
             </div>
@@ -595,12 +595,12 @@
           <header class="panel-head appearance-head"><h2>07 Daemon &amp; Setup Wizard</h2><div class="appearance-head-actions"><span class="set-status" id="status-daemon" role="status" aria-live="polite"></span><button class="btn" type="button" id="btn-reset-daemon" hidden>Reset</button><button class="btn primary" type="submit" form="form-daemon" id="btn-save-daemon">Save to Apply</button></div></header>
           <form class="set-body set-form" id="form-daemon" novalidate>
             <div class="set-group">
-              <h3>Control plane network</h3>
+              <h3>Web UI &amp; API network</h3>
               <div class="set-grid">
                 <label class="set-field wide" for="set-bind-addrs"><span>Bind Addresses <em class="restart-tag">restart</em></span><input id="set-bind-addrs" type="text" spellcheck="false" autocomplete="off" placeholder="127.0.0.1:7879, 100.x.y.z:7879"></label>
                 <label class="set-field" for="set-bind-interface"><span>Bind Network Interface <em class="restart-tag">restart</em></span><input id="set-bind-interface" type="text" spellcheck="false" autocomplete="off" placeholder="(any) e.g. tailscale0"></label>
               </div>
-              <p class="set-note">Comma-separated <code>IP:port</code> list. Only loopback or Tailscale addresses are allowed; <code>0.0.0.0</code> is refused. Leave the interface blank for any interface.</p>
+              <p class="set-note">Comma-separated <code>IP:port</code> addresses (local or Tailscale only; <code>0.0.0.0</code> is blocked for safety). Leave the network interface blank to allow any matching local or Tailscale interface.</p>
             </div>
             <div class="set-group">
               <h3>BitTorrent engine</h3>
@@ -608,14 +608,14 @@
                 <label class="set-field" for="set-bt-listen-port"><span>BitTorrent Listen Port <em class="restart-tag">restart</em></span><input id="set-bt-listen-port" type="number" min="1024" max="65535" step="1" placeholder="6881"></label>
                 <label class="check set-check" for="set-bt-upnp-enabled"><input id="set-bt-upnp-enabled" type="checkbox"><span class="box"></span><span>Enable UPnP port forwarding <em class="restart-tag">restart</em></span></label>
               </div>
-              <p class="set-note">BitTorrent port (1024–65535) and UPnP apply on daemon restart.</p>
+              <p class="set-note">Port (1024–65535) and automatic router port forwarding (UPnP) take effect after restarting the daemon.</p>
             </div>
             <div class="set-group">
               <div class="list-head-row">
                 <h3>Trackers</h3>
                 <span class="mono muted" id="settings-trackers-summary" style="font-size:var(--omog-fs-xs)">0 active</span>
               </div>
-              <p class="set-note" style="margin-bottom:8px">Enabled trackers are embedded immediately into newly created <code>.torrent</code> files and magnet URIs (<code>udp://</code>, <code>http://</code>, <code>https://</code>, <code>wss://</code>).</p>
+              <p class="set-note" style="margin-bottom:8px">Enabled trackers are included automatically in new <code>.torrent</code> files and magnet links (supports <code>udp://</code>, <code>http://</code>, <code>https://</code>, and <code>wss://</code>).</p>
               <div class="tracker-list" id="settings-trackers-list"></div>
               <div class="add-item-box" style="margin-top:10px" aria-label="Add custom tracker">
                 <h4 class="sub-eyebrow">Add Tracker</h4>
@@ -634,12 +634,12 @@
               <div class="set-grid">
                 <div class="set-field wide path-field"><label for="set-omarchy-dir"><span>Omarchy Theme State Directory <em class="restart-tag">restart</em></span></label><div class="path-row"><input id="set-omarchy-dir" type="text" spellcheck="false" autocomplete="off" placeholder="~/.local/state/omarchy/current"><button class="btn browse-btn" type="button" data-browse-for="set-omarchy-dir" data-browse-label="Omarchy Theme State Directory" aria-label="Browse for Omarchy Theme State Directory" title="Browse folders on the daemon host">Browse</button></div></div>
               </div>
-              <p class="set-note">Directory containing active Omarchy <code>theme/colors.toml</code> and <code>theme.name</code> for live hot-swap. Applies on daemon restart.</p>
+              <p class="set-note">Folder where Omarchy stores its active theme (<code>theme/colors.toml</code> and <code>theme.name</code>) for automatic theme syncing. Takes effect after restarting the daemon.</p>
             </div>
             <div class="kv" id="settings-daemon-kv"></div>
             <div class="set-group">
               <h3>Daemon lifecycle</h3>
-              <p class="set-note">Gracefully stops HTTP/SSE listeners and the BitTorrent engine (~1s). When managed by <code>systemd --user</code> (<code>Restart=always</code>), the daemon comes right back up and this UI reconnects automatically.</p>
+              <p class="set-note">Cleanly pauses active connections and restarts the background service (~1s). When run as a system service, Omog comes right back up and this page reconnects on its own.</p>
               <div class="set-actions" style="margin-top:8px">
                 <button class="btn warn" type="button" id="btn-restart-daemon">Restart Daemon Now</button>
                 <span class="set-status" id="daemon-restart-status" role="status" aria-live="polite"></span>
@@ -647,7 +647,7 @@
             </div>
             <div class="set-group">
               <h3>Optional first-run onboarding</h3>
-              <p class="set-note">Every setting can be changed directly in Settings 01–07. The Setup Wizard is optional and only needed for guided first-run onboarding.</p>
+              <p class="set-note">You can change any setting directly in Settings 01–07. The Setup Wizard is optional and just walks you through first-time setup.</p>
               <div><button class="btn" type="button" id="btn-open-wizard">Run Setup Wizard (optional)</button></div>
             </div>
           </form>
@@ -869,12 +869,22 @@
   <div class="modal legend-modal" id="legend-modal" role="dialog" aria-modal="true" aria-labelledby="legend-title" tabindex="-1">
     <header class="modal-head">
       <div class="modal-title">
-        <div class="modal-kicker"><span class="pill plain">■ Reference</span><span class="mono muted">categories · vetting · traffic &amp; storage</span></div>
+        <div class="modal-kicker"><span class="pill plain">■ Reference</span><span class="mono muted">settings · categories · vetting · traffic &amp; storage</span></div>
         <h2 id="legend-title">Legend</h2>
       </div>
       <button class="modal-x" id="legend-close" type="button" aria-label="Close Legend" data-tooltip="Close (Esc / l)" data-tooltip-pos="bottom" data-tooltip-align="right">×</button>
     </header>
     <div class="legend-modal-body" id="legend-modal-body" tabindex="0" role="region" aria-label="Omog legend reference">
+      <section class="legend-sec">
+        <h3 class="eyebrow">Settings</h3>
+        <div class="legend-grid">
+          <div class="legend-row">
+            <span class="legend-key"><span class="restart-tag">Restart</span></span>
+            <span class="legend-desc"><strong>Restart required</strong> — this setting takes effect after a quick daemon restart. Click <strong>Restart Daemon Now</strong> on the Save banner or in <strong>Settings → 07</strong>.</span>
+          </div>
+        </div>
+      </section>
+
       <section class="legend-sec">
         <h3 class="eyebrow">Categories</h3>
         <div class="legend-grid">
@@ -940,7 +950,7 @@
           </div>
           <div class="legend-row">
             <span class="legend-key"><span class="pill ok">■ seeding</span></span>
-            <span class="legend-desc">Actively seeding back to the swarm via Give-Back (opt-in); <span class="pill plain">□ not seeding</span> is stored locally only.</span>
+            <span class="legend-desc">Actively seeding back to the swarm via Give-Back (opt-in). Library items without this badge are stored locally only.</span>
           </div>
           <div class="legend-row">
             <span class="legend-key"><span class="mono">staging · archive</span></span>
