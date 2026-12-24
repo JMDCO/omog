@@ -28,6 +28,7 @@
     { keys: ["Enter"], action: "Inspect focused item or open focused News article" },
     { keys: ["Esc"], action: "Close open modal, or clear/blur active search input" },
     { keys: ["?"], action: "Open or close this Keyboard Shortcuts modal" },
+    { keys: ["l"], action: "Open or close the Legend modal" },
     { keys: ["Ctrl+S", "Cmd+S"], action: "Settings: jump focus to the active panel's Save to Apply button (then Enter saves)" },
     { keys: ["Alt+↑", "Alt+↓"], action: "Settings 01 theme list: skip 10 themes at a time" },
     { keys: ["→", "Tab"], action: "Settings 01 theme list: jump down to Built-in Fallbacks (Dark)" },
@@ -154,9 +155,9 @@
   }
 
   function vetBadge(status) {
-    if (status === "quarantined") return '<span class="vet nv" title="Q · Quarantined" data-tip="Q · Quarantined">■ Q</span>';
-    if (status === "unvetted") return '<span class="vet nv" title="NV · Not vetted" data-tip="NV · Not vetted">□ NV</span>';
-    return '<span class="vet v" title="V · Vetted" data-tip="V · Vetted">■ V</span>';
+    if (status === "quarantined") return '<span class="vet nv" data-tooltip="Q · Quarantined" data-tooltip-pos="top" data-tooltip-align="right">■ Q</span>';
+    if (status === "unvetted") return '<span class="vet nv" data-tooltip="NV · Not vetted" data-tooltip-pos="top" data-tooltip-align="right">□ NV</span>';
+    return '<span class="vet v" data-tooltip="V · Vetted" data-tooltip-pos="top" data-tooltip-align="right">■ V</span>';
   }
 
   function kindTag(kind) {
@@ -276,7 +277,8 @@
     const btn = $("#btn-refresh");
     if (!btn) return;
     const lbl = REFRESH_LABELS[state.tab] || "Refresh (r · Shift+R all)";
-    btn.title = lbl;
+    btn.removeAttribute("title");
+    btn.setAttribute("data-tooltip", lbl);
     btn.setAttribute("aria-label", lbl);
   }
 
@@ -358,6 +360,15 @@
     openBackdrop("keybinds-backdrop", trigger, ".modal-x");
   }
 
+  function toggleLegendModal(trigger) {
+    const bd = $("#legend-backdrop");
+    if (bd && !bd.hidden) {
+      closeAnyModal();
+      return;
+    }
+    openBackdrop("legend-backdrop", trigger, ".modal-x");
+  }
+
   /* ---------- Data Loaders ---------- */
   async function loadHealth() {
     const h = await api("/v1/health");
@@ -415,17 +426,58 @@
     return q;
   }
 
-  async function loadDrops() {
+  let dropsAbort = null;
+  let dropsSeq = 0;
+
+  function setSearchLiveBusy(on) {
+    const el = $("#search-live-status");
+    if (el) el.hidden = !on;
+    const res = $("#search-results");
+    if (res) res.classList.toggle("search-results-loading", !!on);
+  }
+
+  async function loadDrops(opts) {
+    const options = opts || {};
     const qVal = ($("#search-input") ? $("#search-input").value : "").trim();
+    const wantLive = !!(qVal && options.live !== false);
     const params = new URLSearchParams();
     params.set("item_type", state.searchCat);
     params.set("vetting", avnvToQuery(state.avnv.search));
     if (qVal) params.set("q", qVal);
-    const data = await api("/v1/drops?" + params.toString());
-    state.drops = data.items || [];
-    updateHubDropdown();
-    renderSearchResults();
-    return data;
+    if (wantLive) params.set("live", "1");
+
+    if (dropsAbort) {
+      try { dropsAbort.abort(); } catch (_) {}
+      dropsAbort = null;
+    }
+    const ctrl = typeof AbortController === "function" ? new AbortController() : null;
+    dropsAbort = ctrl;
+    const seq = ++dropsSeq;
+
+    if (wantLive) {
+      setSearchLiveBusy(true);
+      const wrap = $("#search-results");
+      if (wrap && (!state.drops.length || $("#search-idle-prompt"))) {
+        wrap.innerHTML = '<div class="empty-state search-busy-state"><span class="search-live-spin" aria-hidden="true"></span><span>Searching live hubs (OpenFace, Bit Face, NostrFace, Swarm Finder)…</span></div>';
+      }
+    }
+
+    try {
+      const data = await api("/v1/drops?" + params.toString(), ctrl ? { signal: ctrl.signal } : undefined);
+      if (seq !== dropsSeq) return data;
+      state.drops = data.items || [];
+      updateHubDropdown();
+      renderSearchResults();
+      return data;
+    } catch (err) {
+      if (err && err.name === "AbortError") return { items: state.drops, aborted: true };
+      throw err;
+    } finally {
+      if (seq === dropsSeq) {
+        dropsAbort = null;
+        setSearchLiveBusy(false);
+      }
+    }
   }
 
   async function loadLibrary() {
@@ -950,6 +1002,161 @@
     return String(e.category || "");
   }
 
+  /* Derive a clean, human-readable display title from raw folder/file slugs while
+     preserving version numbers, parameter counts (e.g. 74B-A9B), quant tags, and shards. */
+  function humanizeLibraryEntry(e) {
+    const rawPath = String((e && e.dest_path) || "");
+    const rawId = String((e && e.id) || "");
+    const norm = rawPath.replace(/\\/g, "/");
+    let rel = norm
+      .replace(/^\/mnt\/[^/]+\/(?:Models|Datasets|Tools|Weights)\//i, "")
+      .replace(/^.*\/(?:Models|Datasets|Tools|Weights)\//i, "");
+    if (!rel || rel === norm) {
+      rel = rawId.replace(/^local:(?:model|tool|dataset):/i, "");
+    }
+    const parts = rel.split("/").filter(Boolean);
+    const rawName = parts.length ? parts[parts.length - 1] : (rawId || "Untitled");
+
+    let format = "";
+    const extMatch = rawName.match(/\.(gguf|safetensors|pth|pt|bin|onnx|ckpt|tar\.gz|zip)$/i);
+    if (extMatch) format = extMatch[1].toUpperCase();
+
+    let org = "";
+    let repoSlug = "";
+    let repoIdx = -1;
+    for (let i = 0; i < parts.length; i++) {
+      const seg = parts[i];
+      if (/^(?:models|datasets)--.+--.+$/i.test(seg)) {
+        const m = seg.match(/^(?:models|datasets)--([^/]+?)--(.+)$/i);
+        if (m) { org = m[1]; repoSlug = m[2]; repoIdx = i; }
+      } else if (seg.includes("__")) {
+        const idx = seg.indexOf("__");
+        org = seg.slice(0, idx);
+        repoSlug = seg.slice(idx + 2);
+        repoIdx = i;
+      }
+    }
+    if (!org && parts.length >= 3) {
+      org = parts[parts.length - 2];
+    }
+
+    const QUANT_ONLY_RE = /^((?:IQ|Q)[0-9](?:_[A-Z0-9]+)*|(?:BF|FP|F)(?:16|32|8)(?:_E\d+M\d+)?|INT[48]|MXFP4|NVFP4|AWQ|GPTQ|EXL2)$/i;
+    const ACRONYM_MAP = {
+      ltx: "LTX", vae: "VAE", tts: "TTS", asr: "ASR", ocr: "OCR", vl: "VL",
+      lora: "LoRA", clip: "CLIP", xl: "XL", xxl: "XXL", sdxl: "SDXL", flux: "FLUX",
+      glm: "GLM", llm: "LLM", ai: "AI", t5: "T5", umt5: "UMT5", xlm: "XLM",
+      vit: "ViT", gpt: "GPT", gguf: "GGUF", qat: "QAT", swe: "SWE", enc: "Encoder",
+    };
+
+    function smartCaseIfLower(text) {
+      if (!text || text !== text.toLowerCase()) return text;
+      return text.split(" ").map((w) => {
+        const low = w.toLowerCase();
+        if (ACRONYM_MAP[low]) return ACRONYM_MAP[low];
+        if (/^(?:v\d|r\d|\d)/.test(w)) return w;
+        return w.charAt(0).toUpperCase() + w.slice(1);
+      }).join(" ");
+    }
+
+    function cleanSlug(s) {
+      let t = String(s || "").trim();
+      t = t.replace(/\.(gguf|safetensors|pth|pt|bin|onnx|ckpt|tar\.gz|zip)$/i, "");
+      let shard = "";
+      t = t.replace(/[-_.]?0*(\d+)-of-0*(\d+)$/i, (_, a, b) => {
+        shard = Number(a) + "/" + Number(b);
+        return "";
+      });
+      let isMmproj = false;
+      if (/^mmproj[-_]/i.test(t)) {
+        isMmproj = true;
+        t = t.replace(/^mmproj[-_]/i, "");
+      }
+      if (QUANT_ONLY_RE.test(t)) {
+        return { text: "", quant: t.toUpperCase(), shard, isMmproj };
+      }
+      let quant = "";
+      const qMatch = t.match(/[-_.]((?:IQ|Q)[0-9](?:_[A-Z0-9]+)*|(?:BF|FP|F)(?:16|32|8)(?:_E\d+M\d+)?|INT[48]|MXFP4|NVFP4|AWQ|GPTQ|EXL2)$/i);
+      if (qMatch) {
+        quant = qMatch[1].toUpperCase();
+        t = t.slice(0, t.length - qMatch[0].length);
+      }
+      t = t.replace(/[-_ ]gguf$/i, "");
+      const tokens = [];
+      const protect = (re, fn) => {
+        t = t.replace(re, (m) => {
+          const val = fn ? fn(m) : m;
+          const key = "\uE000" + tokens.length + "\uE001";
+          tokens.push(val);
+          return key;
+        });
+      };
+      protect(/\b\d+(?:\.\d+)?[BM]-A\d+(?:\.\d+)?[BM]\b/gi, (m) => m.toUpperCase());
+      t = t.replace(/[_-]+/g, " ").replace(/\s+/g, " ").trim();
+      t = t.replace(/\uE000(\d+)\uE001/g, (_, idx) => tokens[Number(idx)]);
+      t = t.replace(/\b(\d+(?:\.\d+)?)([bm])\b/g, (_, n, u) => n + u.toUpperCase());
+      t = smartCaseIfLower(t);
+      t = t.replace(/\bic lora\b/gi, "IC-LoRA").replace(/\blora\b/gi, "LoRA");
+      return { text: t, quant, shard, isMmproj };
+    }
+
+    let title = "";
+    let quant = "";
+    let shard = "";
+
+    if (repoIdx >= 0 && repoIdx === parts.length - 1) {
+      const c = cleanSlug(repoSlug);
+      title = c.text;
+      quant = c.quant;
+      shard = c.shard;
+    } else if (repoIdx >= 0 && repoIdx < parts.length - 1) {
+      const subParts = parts.slice(repoIdx + 1);
+      const leaf = subParts[subParts.length - 1];
+      const repoClean = cleanSlug(repoSlug);
+      const leafClean = cleanSlug(leaf);
+      quant = leafClean.quant || repoClean.quant;
+      shard = leafClean.shard;
+
+      const isGenericLeaf = !leafClean.text
+        || /^(?:diffusion models|vae|clip vision|text encoders|loras|checkpoints|background removal|codec|feat\d+|model|weights|config|tokenizer|split files|unet|controlnet|upscale models|encoder|decoder)$/i.test(leafClean.text)
+        || leafClean.text.length < 10;
+
+      if (leafClean.isMmproj) {
+        title = (repoClean.text || leafClean.text) + " — mmproj";
+      } else if (!leafClean.text && quant) {
+        title = repoClean.text || rawName;
+      } else if (isGenericLeaf) {
+        const repoEnd = repoClean.text.toLowerCase();
+        const leafLow = leafClean.text.toLowerCase();
+        title = (leafLow && repoEnd.endsWith(leafLow)) ? repoClean.text : (repoClean.text + " — " + leafClean.text);
+      } else {
+        const repoLow = repoClean.text.toLowerCase();
+        const leafLow = leafClean.text.toLowerCase();
+        if (leafLow === repoLow) {
+          title = repoClean.text;
+        } else if (leafLow.startsWith(repoLow + " ")) {
+          title = repoClean.text + leafClean.text.slice(repoClean.text.length);
+        } else if (repoClean.text && !leafLow.includes(repoLow.split(" ")[0])) {
+          title = repoClean.text + " — " + leafClean.text;
+        } else {
+          title = leafClean.text;
+        }
+      }
+    } else {
+      const c = cleanSlug(rawName);
+      title = c.text;
+      quant = c.quant;
+      shard = c.shard;
+      if (c.isMmproj) title += " — mmproj";
+    }
+
+    const suffixParts = [];
+    if (quant) suffixParts.push(quant);
+    if (shard) suffixParts.push("part " + shard);
+    const fullTitle = suffixParts.length ? (title || rawName) + " (" + suffixParts.join(" · ") + ")" : (title || rawName);
+
+    return { title: fullTitle, org, quant, shard, format, rawName, relPath: rel };
+  }
+
   function copyText(text, label) {
     const done = () => { toast("Copied " + label + ": " + text); setFootStatus("Copied " + label); };
     if (navigator.clipboard && navigator.clipboard.writeText) {
@@ -1135,44 +1342,62 @@
       if (state.libSeedingOnly && !e.seeding_active) return false;
       return true;
     });
-    rows = rows.slice().sort((a, b) => {
-      if (state.libSort === "recent") return String(b.added_ts || "").localeCompare(String(a.added_ts || ""));
-      if (state.libSort === "org") return libOrg(a).localeCompare(libOrg(b)) || String(a.id).localeCompare(String(b.id));
-      if (state.libSort === "category") return String(a.category || "").localeCompare(String(b.category || "")) || String(a.id).localeCompare(String(b.id));
-      return String(a.id || "").localeCompare(String(b.id || ""));
+    const enriched = rows.map((e) => ({ e, h: humanizeLibraryEntry(e) }));
+    enriched.sort((a, b) => {
+      if (state.libSort === "recent") return String(b.e.added_ts || "").localeCompare(String(a.e.added_ts || ""));
+      if (state.libSort === "org") return (a.h.org || libOrg(a.e)).localeCompare(b.h.org || libOrg(b.e)) || a.h.title.localeCompare(b.h.title);
+      if (state.libSort === "category") return String(a.e.category || "").localeCompare(String(b.e.category || "")) || a.h.title.localeCompare(b.h.title);
+      return a.h.title.localeCompare(b.h.title, undefined, { sensitivity: "base" });
     });
-    if (q) {
-      rows = rows.filter((e) => {
-        const hay = [e.id, e.category, e.dest_path, e.header_check, e.ready_for_json].join(" ").toLowerCase();
-        return hay.includes(q);
-      });
-    }
+    const filtered = q
+      ? enriched.filter(({ e, h }) => {
+          const hay = [h.title, h.org, h.quant, h.format, h.rawName, h.relPath, e.id, e.category, e.dest_path, e.header_check, e.ready_for_json].join(" ").toLowerCase();
+          return hay.includes(q);
+        })
+      : enriched;
 
-    $("#library-count").textContent = rows.length + " items";
-    const tb = $("#library-tbody");
-    if (!rows.length) {
-      tb.innerHTML = '<tr><td colspan="7"><div class="empty-state">No local ' + esc(state.libSub) + " items matching this filter.</div></td></tr>";
+    $("#library-count").textContent = filtered.length + " items";
+    const listEl = $("#library-list");
+    if (!listEl) return;
+    if (!filtered.length) {
+      listEl.innerHTML = '<div class="empty-state">No local ' + esc(state.libSub) + " items matching this filter.</div>";
       return;
     }
 
-    tb.innerHTML = rows.map((e) => {
+    listEl.innerHTML = filtered.map(({ e, h }) => {
       const ready = parseJsonArr(e.ready_for_json);
       const seeding = !!e.seeding_active;
       const quarantined = e.vetting_status === "quarantined" || e.vetting_status === "held";
-      return '<tr data-lib-id="' + esc(e.id) + '">'
-        + '<td><span class="name">' + esc(e.id) + "</span></td>"
-        + '<td><span class="mono muted">' + esc(e.category || e.item_type) + "</span></td>"
-        + '<td><span class="mono muted" style="font-size:var(--omog-fs-xs)">' + esc(e.dest_path) + "</span></td>"
-        + '<td><div class="badges">' + (ready.length ? ready.map((r) => '<span class="pill plain">' + esc(r) + "</span>").join("") : '<span class="mono muted">—</span>') + "</div></td>"
-        + '<td><span class="pill ' + (seeding ? "ok" : "plain") + '">' + (seeding ? "■ seeding" : "□ not seeding") + "</span></td>"
-        + "<td>" + vetBadge(e.vetting_status) + "</td>"
-        + '<td class="acts">'
-        + '<button class="btn sm" type="button" data-copy-path="' + esc(e.dest_path) + '">Copy path</button> '
-        + (e.magnet_uri ? '<button class="btn sm" type="button" data-copy-magnet="' + esc(e.magnet_uri) + '">Copy magnet</button> ' : "")
-        + '<button class="btn sm" type="button" data-lib-inspect="' + esc(e.id) + '">Inspect</button> '
-        + '<button class="btn sm seedbtn' + (seeding ? " on" : "") + '" type="button" data-seed-id="' + esc(e.id) + '" data-seeding="' + (seeding ? "1" : "0") + '"' + (quarantined ? ' disabled title="Quarantined items cannot be seeded"' : "") + ">" + (seeding ? "Stop seeding" : "Seed") + "</button>"
-        + "</td>"
-        + "</tr>";
+      const sizeText = Number(e.size_bytes || 0) > 0 ? fmtBytes(e.size_bytes) : "";
+      const fmtLabel = h.format || (libFormat(e) && libFormat(e) !== String(e.category || "").toLowerCase() ? libFormat(e).toUpperCase() : "");
+      return '<article class="lib-card" role="listitem" data-lib-id="' + esc(e.id) + '">'
+        + '<div class="lib-card-head">'
+        + '<div class="lib-card-title-wrap">'
+        + '<h3 class="lib-card-title">' + esc(h.title) + "</h3>"
+        + (h.org ? '<span class="lib-card-org mono muted">' + esc(h.org) + "</span>" : "")
+        + "</div>"
+        + '<div class="lib-card-status">'
+        + '<span class="pill ' + (seeding ? "ok" : "plain") + '">' + (seeding ? "■ seeding" : "□ not seeding") + "</span>"
+        + vetBadge(e.vetting_status)
+        + "</div>"
+        + "</div>"
+        + '<div class="lib-card-meta">'
+        + '<span class="pill plain">' + esc(e.category || e.item_type) + "</span>"
+        + (sizeText ? '<span class="mono muted lib-card-size">' + esc(sizeText) + "</span>" : "")
+        + (fmtLabel ? '<span class="pill plain">' + esc(fmtLabel) + "</span>" : "")
+        + (h.quant ? '<span class="pill plain">' + esc(h.quant) + "</span>" : "")
+        + (ready.length ? ready.map((r) => '<span class="pill plain">' + esc(r) + "</span>").join("") : "")
+        + "</div>"
+        + '<div class="lib-card-foot">'
+        + '<div class="lib-card-path mono muted">' + esc(h.relPath || e.dest_path) + "</div>"
+        + '<div class="lib-card-acts">'
+        + '<button class="btn sm" type="button" data-copy-path="' + esc(e.dest_path) + '">Copy path</button>'
+        + (e.magnet_uri ? '<button class="btn sm" type="button" data-copy-magnet="' + esc(e.magnet_uri) + '">Copy magnet</button>' : "")
+        + '<button class="btn sm" type="button" data-lib-inspect="' + esc(e.id) + '">Inspect</button>'
+        + '<button class="btn sm seedbtn' + (seeding ? " on" : "") + '" type="button" data-seed-id="' + esc(e.id) + '" data-seeding="' + (seeding ? "1" : "0") + '"' + (quarantined ? ' disabled data-tooltip="Quarantined items cannot be seeded" data-tooltip-pos="top" data-tooltip-align="right"' : "") + ">" + (seeding ? "Stop seeding" : "Seed") + "</button>"
+        + "</div>"
+        + "</div>"
+        + "</article>";
     }).join("");
   }
 
@@ -1905,8 +2130,8 @@
       cat.textContent = it.item_type || "model";
       const vet = $("#insp-vet");
       vet.className = "vetpill " + (it.vetting_status === "vetted" ? "v" : "nv");
-      vet.setAttribute("data-tip", it.vetting_status === "vetted" ? "V · Vetted" : "NV · Not vetted");
-      vet.setAttribute("title", it.vetting_status === "vetted" ? "V · Vetted" : "NV · Not vetted");
+      vet.removeAttribute("title");
+      vet.setAttribute("data-tooltip", it.vetting_status === "vetted" ? "V · Vetted" : "NV · Not vetted");
       vet.textContent = it.vetting_status === "vetted" ? "■ V · Vetted" : "□ NV · " + (it.vetting_status || "Unvetted");
       $("#insp-meta").textContent = (it.license || "") + (it.release_ts ? " · " + fmtAge(it.release_ts) : "");
       $("#insp-title").textContent = it.repo_id || it.name || itemId;
@@ -1959,12 +2184,13 @@
     }
     const vet = $("#insp-vet");
     vet.className = "vetpill " + (e.vetting_status === "vetted" ? "v" : "nv");
-    vet.setAttribute("data-tip", e.vetting_status === "vetted" ? "V · Vetted" : "NV · Not vetted");
-    vet.setAttribute("title", e.vetting_status === "vetted" ? "V · Vetted" : "NV · Not vetted");
+    vet.removeAttribute("title");
+    vet.setAttribute("data-tooltip", e.vetting_status === "vetted" ? "V · Vetted" : "NV · Not vetted");
     vet.textContent = e.vetting_status === "vetted" ? "■ V · Vetted" : "□ NV · " + (e.vetting_status || "Unvetted");
-    $("#insp-meta").textContent = (e.category || "") + (e.added_ts ? " · added " + fmtAge(e.added_ts) : "");
-    $("#insp-title").textContent = e.id;
-    $("#insp-sub").textContent = "Local archive entry";
+    const hLib = humanizeLibraryEntry(e);
+    $("#insp-meta").textContent = (e.category || "") + (hLib.org ? " · " + hLib.org : "") + (e.added_ts ? " · added " + fmtAge(e.added_ts) : "");
+    $("#insp-title").textContent = hLib.title;
+    $("#insp-sub").textContent = e.dest_path || e.id;
     $("#insp-trust").innerHTML = '<span class="pill plain">SHA256: ' + esc((e.verified_sha256 || "—").slice(0, 16)) + '</span><span class="pill plain">header: ' + esc(e.header_check || "—") + "</span>";
     const ready = parseJsonArr(e.ready_for_json);
     $("#insp-files-count").textContent = "1 local item";
@@ -2156,7 +2382,7 @@
       } else if (t === "search") {
         // Programmatic GitHub AI tools discovery (cooldown-guarded server-side; falls back to cached/starter tools).
         const toolsRes = await api("/v1/tools/refresh", { method: "POST" }).catch(() => null);
-        await Promise.all([loadDrops(), loadQueue()]);
+        await Promise.all([loadDrops({ live: !!searchQueryValue() }), loadQueue()]);
         const tmsg = "Search synced · " + state.drops.length + " items" + (toolsRes && toolsRes.message ? " · " + toolsRes.message : "");
         setFootStatus(tmsg);
         toast(tmsg);
@@ -2218,7 +2444,7 @@
         loadThemes(),
         loadSwarm(),
         loadQueue(),
-        loadDrops(),
+        loadDrops({ live: false }),
         loadLibrary(),
         loadNews(),
         loadNewsTicker(),
@@ -2261,7 +2487,7 @@
         if (raw.startsWith("library:")) { loadLibrary().catch(() => {}); return; }
         if (raw.startsWith("quarantine:")) { loadSwarm().catch(() => {}); return; }
         if (raw === "news:refreshed") { loadNews().catch(() => {}); loadNewsTicker().catch(() => {}); return; }
-        if (raw === "catalog:synced") { loadDrops().catch(() => {}); return; }
+        if (raw === "catalog:synced") { loadDrops({ live: false }).catch(() => {}); return; }
       };
     } catch (_) { /* EventSource unsupported */ }
   }
@@ -2288,7 +2514,7 @@
     '[tabindex]:not([tabindex="-1"])',
   ].join(", ");
   /* Logical list rows: vertical arrows step row-to-row, horizontal arrows step between the row's controls. */
-  const LIST_ROW_SEL = ".trow, .xrow, .rrow, .qcard, #library-tbody > tr, .attn .line";
+  const LIST_ROW_SEL = ".trow, .xrow, .rrow, .qcard, .lib-card, .attn .line";
   let selectMenuOpen = false;
 
   function visible(el) {
@@ -3128,6 +3354,7 @@
       return ["Enter activate", "↑↓ folders", "←→ toolbar", "Backspace up", "Esc close"];
     }
     if (keybindsModalOpen()) return ["↑↓ scroll", "PgUp/PgDn jump", "Home/End top/bottom", "Esc close"];
+    if (legendModalOpen()) return ["↑↓ scroll", "PgUp/PgDn jump", "Home/End top/bottom", "Esc close"];
     if (anyModalOpen()) return ["Esc close", "Tab/↑↓ move"];
     const tab = state.tab;
     const tabHints = {
@@ -3234,7 +3461,7 @@
     if (saveSec && $(".appearance-head-actions .btn.primary", saveSec) && !parts.some((x) => x.includes("Ctrl/Cmd+S"))) {
       parts = parts.concat(["Ctrl/Cmd+S save"]);
     }
-    const html = hintParts(parts) + " · " + hintParts(["? keybinds"]);
+    const html = hintParts(parts);
     if (out.innerHTML !== html) out.innerHTML = html;
   }
 
@@ -3305,6 +3532,25 @@
      Arrow keys used to sit on × while the shortcuts list ran past the modal bottom.
      ↑/↓ scroll the bounded list body, PgUp/PgDn jump ~80% of its height, Home/End go
      to the top/bottom. Esc / ? still close via the shared modal handling. */
+  function legendModalOpen() {
+    const bd = $("#legend-backdrop");
+    return !!(bd && !bd.hidden);
+  }
+  function legendModalKey(e) {
+    if (!legendModalOpen() || e.altKey || e.ctrlKey || e.metaKey) return false;
+    const body = $("#legend-modal-body");
+    if (!body) return false;
+    const step = 64;
+    const page = Math.max(160, Math.round(body.clientHeight * 0.85));
+    if (e.key === "ArrowDown") { e.preventDefault(); body.scrollBy({ top: step, behavior: "smooth" }); return true; }
+    if (e.key === "ArrowUp") { e.preventDefault(); body.scrollBy({ top: -step, behavior: "smooth" }); return true; }
+    if (e.key === "PageDown" || e.key === " ") { e.preventDefault(); body.scrollBy({ top: page, behavior: "smooth" }); return true; }
+    if (e.key === "PageUp") { e.preventDefault(); body.scrollBy({ top: -page, behavior: "smooth" }); return true; }
+    if (e.key === "Home") { e.preventDefault(); body.scrollTo({ top: 0, behavior: "smooth" }); return true; }
+    if (e.key === "End") { e.preventDefault(); body.scrollTo({ top: body.scrollHeight, behavior: "smooth" }); return true; }
+    return false;
+  }
+
   function keybindsModalOpen() {
     const bd = $("#keybinds-backdrop");
     return !!(bd && !bd.hidden);
@@ -3602,17 +3848,22 @@
     let searchTimer = null;
     $("#search-input").addEventListener("input", () => {
       clearTimeout(searchTimer);
-      if (searchQueryValue()) startSearch();
-      searchTimer = setTimeout(() => loadDrops().catch(() => {}), 150);
+      const hasQ = !!searchQueryValue();
+      if (hasQ) startSearch();
+      searchTimer = setTimeout(() => loadDrops({ live: hasQ }).catch(() => {}), hasQ ? 450 : 120);
     });
     $("#search-input").addEventListener("keydown", (e) => {
       if (e.key !== "Enter") return;
       e.preventDefault();
       clearTimeout(searchTimer);
       startSearch();
-      loadDrops().catch(() => {});
+      loadDrops({ live: !!searchQueryValue() }).catch(() => {});
     });
-    $("#search-run-btn").addEventListener("click", () => { startSearch(); loadDrops().catch(() => {}); });
+    $("#search-run-btn").addEventListener("click", () => {
+      clearTimeout(searchTimer);
+      startSearch();
+      loadDrops({ live: !!searchQueryValue() }).catch(() => {});
+    });
     $$("[data-search-cat]").forEach((b) => b.addEventListener("click", () => {
       if (state.searchCat === "tool" && b.dataset.searchCat !== "tool") state.searchToolsVettingOverride = null;
       state.searchCat = b.dataset.searchCat;
@@ -3757,7 +4008,7 @@
       state.libSeedingOnly = e.currentTarget.checked;
       renderLibrary();
     });
-    $("#library-tbody").addEventListener("click", async (e) => {
+    $("#library-list").addEventListener("click", async (e) => {
       const cp = e.target.closest("[data-copy-path]");
       if (cp) { copyText(cp.dataset.copyPath, "path"); return; }
       const cm = e.target.closest("[data-copy-magnet]");
@@ -4136,14 +4387,18 @@
     });
 
     /* Modal close & actions */
-    ["inspect-close", "insp-close", "about-close", "news-close", "keybinds-close"].forEach((id) => {
+    ["inspect-close", "insp-close", "about-close", "news-close", "keybinds-close", "legend-close"].forEach((id) => {
       const el = $("#" + id);
       if (el) el.addEventListener("click", closeAnyModal);
     });
-    ["inspect-backdrop", "about-backdrop", "news-backdrop", "keybinds-backdrop"].forEach((id) => {
+    ["inspect-backdrop", "about-backdrop", "news-backdrop", "keybinds-backdrop", "legend-backdrop"].forEach((id) => {
       const el = $("#" + id);
       if (el) el.addEventListener("mousedown", (e) => { if (e.target === e.currentTarget) closeAnyModal(); });
     });
+    const legendBtn = $("#btn-legend");
+    if (legendBtn) legendBtn.addEventListener("click", () => toggleLegendModal(legendBtn));
+    const kbBtn = $("#btn-keybinds");
+    if (kbBtn) kbBtn.addEventListener("click", () => toggleKeybindsModal(kbBtn));
     $("#insp-files").addEventListener("change", (e) => {
       if (e.target.name === "insp-var") {
         state.selectedVariantId = e.target.value;
@@ -4191,6 +4446,7 @@
       if (folderModalOpen() && e.key !== "Escape" && e.key !== "Tab" && folderModalKey(e)) return;
       if (newsModalOpen() && newsModalKey(e)) return;
       if (keybindsModalOpen() && keybindsModalKey(e)) return;
+      if (legendModalOpen() && legendModalKey(e)) return;
 
       if (settingsSaveShortcut(e)) return;
       if (themeListKey(e)) return;
@@ -4266,6 +4522,12 @@
         return;
       }
 
+      if (e.key === "l" && !e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey && !isText && !isSelect) {
+        e.preventDefault();
+        toggleLegendModal(active);
+        return;
+      }
+
       if (anyModalOpen()) return;
 
       if (["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"].includes(e.key) && !e.altKey && !e.ctrlKey && !e.metaKey) {
@@ -4332,7 +4594,7 @@
         loadThemes(),
         loadSwarm(),
         loadQueue(),
-        loadDrops(),
+        loadDrops({ live: false }),
         loadLibrary(),
         loadNews(),
         loadNewsTicker(),

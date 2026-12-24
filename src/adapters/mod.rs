@@ -438,22 +438,25 @@ pub async fn live_search_adapters(
         return 0;
     }
 
+    const HUB_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(8);
     let (of_res, bf_res, nf_res, sf_res) = tokio::join!(
-        openface::search_openface_repos(q, item_type, 25),
-        async {
+        tokio::time::timeout(HUB_TIMEOUT, openface::search_openface_repos(q, item_type, 25)),
+        tokio::time::timeout(HUB_TIMEOUT, async {
             if include_models {
                 bitface::search_bitface_models(q, 25).await
             } else {
                 Ok(Vec::new())
             }
-        },
-        nostrface::search_nostrface_torznab(q, item_type, 25),
-        swarmfinder::search_swarmfinder(q, 25),
+        }),
+        tokio::time::timeout(HUB_TIMEOUT, nostrface::search_nostrface_torznab(q, item_type, 25)),
+        tokio::time::timeout(HUB_TIMEOUT, swarmfinder::search_swarmfinder(q, 25)),
     );
 
     let mut bundles = Vec::new();
-    for items in [of_res, bf_res, nf_res, sf_res].into_iter().flatten() {
-        bundles.extend(items);
+    for res in [of_res, bf_res, nf_res, sf_res] {
+        if let Ok(Ok(items)) = res {
+            bundles.extend(items);
+        }
     }
     if bundles.is_empty() {
         return 0;

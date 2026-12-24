@@ -2926,3 +2926,345 @@ select:focus-visible {
 .search-idle .search-idle-hint { margin: 0 auto; max-width: 60ch; line-height: 1.6; color: var(--omog-text); }
 /* Storage save errors must be fully readable, not clipped to 34ch */
 .appearance-head-actions .set-status.err { max-width: min(72ch, 100%); white-space: normal; overflow: visible; text-overflow: clip; text-align: right; line-height: 1.4; }
+
+
+/* ==========================================================================
+   Omog Beta Polish: Live Search indicator, Library Cards, Legend Modal,
+   and Fast Pure-CSS 0.45s Tooltips ([data-tooltip])
+   ========================================================================== */
+
+/* --- 1 · Live Search status pill & spinner --- */
+.search-results-head {
+  flex-wrap: wrap;
+  gap: 8px 12px;
+}
+.search-results-head .search-hubs-note {
+  margin-left: auto;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.search-live-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 3px 10px;
+  border: var(--omog-border-w) solid var(--omog-accent);
+  border-radius: 999px;
+  background: var(--omog-accent-soft);
+  color: var(--omog-text-strong);
+  font-family: var(--font-mono);
+  font-size: var(--omog-fs-xs);
+  font-weight: 700;
+  letter-spacing: var(--omog-track-label);
+  white-space: nowrap;
+}
+.search-live-status[hidden] { display: none; }
+.search-live-spin {
+  width: 12px;
+  height: 12px;
+  flex: none;
+  border: 2px solid var(--omog-border-strong);
+  border-top-color: var(--omog-accent);
+  border-radius: 50%;
+  animation: news-refresh-rotate 0.8s linear infinite;
+}
+.search-results-loading {
+  opacity: 0.65;
+  transition: opacity 0.15s ease;
+}
+.search-busy-state {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding: 28px 16px;
+}
+@media (prefers-reduced-motion: reduce) {
+  .search-live-spin { animation-duration: 2.4s; }
+}
+
+/* --- 2 · Library stacked cards (zero horizontal overflow at all viewports) --- */
+#screen-library .panel {
+  min-width: 0;
+  max-width: 100%;
+}
+.lib-list {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
+}
+.lib-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 14px 16px;
+  border-bottom: 1px solid var(--omog-border);
+  min-width: 0;
+  max-width: 100%;
+  box-sizing: border-box;
+  overflow: hidden;
+}
+.lib-card:last-child { border-bottom: 0; }
+.lib-card:hover { background: var(--omog-surface-raised, rgba(255,255,255,0.02)); }
+.lib-card-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px 12px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+.lib-card-title-wrap {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  flex: 1 1 240px;
+  min-width: 0;
+}
+.lib-card-title {
+  margin: 0;
+  font-size: var(--omog-fs-md, 1rem);
+  font-weight: 700;
+  line-height: 1.3;
+  color: var(--omog-text-strong);
+  overflow-wrap: anywhere;
+  word-break: break-word;
+  min-width: 0;
+}
+.lib-card-org {
+  font-size: var(--omog-fs-xs);
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+.lib-card-status {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  flex: 0 0 auto;
+  max-width: 100%;
+}
+.lib-card-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+  min-width: 0;
+  max-width: 100%;
+}
+.lib-card-size {
+  font-size: var(--omog-fs-xs);
+  white-space: nowrap;
+}
+.lib-card-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  min-width: 0;
+  max-width: 100%;
+}
+.lib-card-path {
+  flex: 1 1 220px;
+  min-width: 0;
+  max-width: 100%;
+  font-size: var(--omog-fs-xs);
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+.lib-card-acts {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  flex: 0 1 auto;
+  justify-content: flex-end;
+  max-width: 100%;
+}
+@media (max-width: 720px) {
+  .lib-card { padding: 12px; }
+  .lib-card-acts { justify-content: flex-start; }
+}
+[data-theme="high-contrast"] .lib-card {
+  border-bottom: 2px solid var(--omog-border-strong);
+}
+
+/* --- 3 · Footer clickable Legend & Keybinds buttons + Legend Modal --- */
+.footer .grp.hints {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+}
+.foot-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: 0 0 auto;
+}
+.foot-link-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 8px;
+  border: 1px solid var(--omog-border-strong);
+  border-radius: var(--omog-radius-sm, 5px);
+  background: transparent;
+  color: var(--omog-text);
+  font-family: var(--font-mono);
+  font-size: var(--omog-fs-xs);
+  line-height: 1.35;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.foot-link-btn:hover {
+  border-color: var(--omog-accent);
+  color: var(--omog-text-strong);
+  background: var(--omog-accent-soft);
+}
+.foot-link-btn:focus-visible {
+  outline: var(--omog-focus-w, 3px) solid var(--omog-focus);
+  outline-offset: 2px;
+}
+[data-theme="high-contrast"] .foot-link-btn {
+  border-width: 2px;
+  border-color: currentColor;
+  color: var(--omog-text-strong);
+}
+
+.legend-modal {
+  max-width: 680px;
+  width: min(680px, calc(100vw - 24px));
+  max-height: min(86vh, 760px);
+  display: flex;
+  flex-direction: column;
+}
+.legend-modal .modal-head,
+.legend-modal .modal-foot { flex: 0 0 auto; }
+.legend-modal-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 16px 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+.legend-modal-body:focus-visible { outline-offset: -3px; }
+.legend-sec {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.legend-sec h3 {
+  margin: 0;
+  padding-bottom: 6px;
+  border-bottom: 1px solid var(--omog-border);
+}
+.legend-grid {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.legend-row {
+  display: grid;
+  grid-template-columns: minmax(112px, 148px) minmax(0, 1fr);
+  align-items: start;
+  gap: 8px 14px;
+}
+.legend-key {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-width: 0;
+}
+.legend-desc {
+  font-size: var(--omog-fs-sm);
+  line-height: 1.45;
+  color: var(--omog-text);
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+.legend-avnv-chip {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 32px;
+  padding: 2px 8px;
+  border: var(--omog-border-w) solid var(--omog-border-strong);
+  border-radius: var(--omog-radius-sm, 5px);
+  font-family: var(--font-mono);
+  font-size: var(--omog-fs-xs);
+  font-weight: 700;
+  color: var(--omog-text-strong);
+  background: var(--omog-bg-sunken);
+}
+@media (max-width: 580px) {
+  .legend-row {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 4px;
+  }
+}
+
+/* --- 4 · Fast pure-CSS custom tooltips (0.45s hover/focus delay, 0s hide) --- */
+[data-tooltip] {
+  position: relative;
+}
+[data-tooltip]::after {
+  content: attr(data-tooltip);
+  position: absolute;
+  bottom: calc(100% + 8px);
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 80;
+  pointer-events: none;
+  opacity: 0;
+  visibility: hidden;
+  transition: opacity 0.12s ease 0s, visibility 0s linear 0.12s;
+  padding: 5px 9px;
+  border: var(--omog-border-w, 1px) solid var(--omog-accent);
+  border-radius: var(--omog-radius-sm, 5px);
+  background: var(--omog-bg-sunken);
+  color: var(--omog-text-strong);
+  box-shadow: 0 8px 20px rgba(0, 0, 0, 0.45);
+  font-family: var(--font-mono);
+  font-size: var(--omog-fs-xs);
+  font-weight: 600;
+  line-height: 1.3;
+  white-space: nowrap;
+  max-width: min(320px, calc(100vw - 24px));
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+[data-tooltip-pos="bottom"]::after {
+  bottom: auto;
+  top: calc(100% + 8px);
+}
+[data-tooltip-align="right"]::after {
+  left: auto;
+  right: 0;
+  transform: none;
+}
+[data-tooltip-align="left"]::after {
+  left: 0;
+  right: auto;
+  transform: none;
+}
+[data-tooltip]:hover::after,
+[data-tooltip]:focus-visible::after {
+  opacity: 1;
+  visibility: visible;
+  transition: opacity 0.14s ease 0.45s, visibility 0s linear 0.45s;
+}
+[data-theme="high-contrast"] [data-tooltip]::after {
+  border-width: 2px;
+  border-color: var(--omog-focus, #ffff00);
+  background: #000000;
+  color: #ffffff;
+}

@@ -14,7 +14,7 @@
 <div class="app">
   <!-- ============ Shared top folder-tab bar ============ -->
   <header class="tabbar">
-    <button class="brand" type="button" id="brand-about" title="About Omog" aria-label="About Omog" aria-haspopup="dialog">
+    <button class="brand" type="button" id="brand-about" data-tooltip="About Omog" data-tooltip-pos="bottom" data-tooltip-align="left" aria-label="About Omog" aria-haspopup="dialog">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 557 190" role="img" aria-label="Omog">
   <title>Omog wordmark V3-A</title>
   <g fill="currentColor"><path fill-rule="evenodd" d="M 8.00 80.00 A 56.00 56.00 0 1 0 120.00 80.00 A 56.00 56.00 0 1 0 8.00 80.00 Z M 30.00 80.00 A 34.00 34.00 0 1 1 98.00 80.00 A 34.00 34.00 0 1 1 30.00 80.00 Z"/><path d="M 96.60 112.60 v 14.00 h 14.00 v -14.00 Z"/><path d="M 17.40 112.60 v 14.00 h 14.00 v -14.00 Z"/><path d="M 17.40 33.40 v 14.00 h 14.00 v -14.00 Z"/><path d="M 96.60 33.40 v 14.00 h 14.00 v -14.00 Z"/><path d="M 137.00 24.00 h 154.00 v 22.00 h -154.00 Z"/><path d="M 137.00 46.00 h 22.00 v 90.00 h -22.00 Z"/><path d="M 203.00 46.00 h 22.00 v 90.00 h -22.00 Z"/><path d="M 269.00 46.00 h 22.00 v 90.00 h -22.00 Z"/><path fill-rule="evenodd" d="M 308.00 80.00 A 56.00 56.00 0 1 0 420.00 80.00 A 56.00 56.00 0 1 0 308.00 80.00 Z M 330.00 80.00 A 34.00 34.00 0 1 1 398.00 80.00 A 34.00 34.00 0 1 1 330.00 80.00 Z"/><path d="M 396.60 112.60 v 14.00 h 14.00 v -14.00 Z"/><path d="M 317.40 112.60 v 14.00 h 14.00 v -14.00 Z"/><path d="M 317.40 33.40 v 14.00 h 14.00 v -14.00 Z"/><path d="M 396.60 33.40 v 14.00 h 14.00 v -14.00 Z"/><path fill-rule="evenodd" d="M 437.00 80.00 A 56.00 56.00 0 1 0 549.00 80.00 A 56.00 56.00 0 1 0 437.00 80.00 Z M 459.00 80.00 A 34.00 34.00 0 1 1 527.00 80.00 A 34.00 34.00 0 1 1 459.00 80.00 Z"/><path d="M 527.00 24.00 h 22.00 v 148.00 h -22.00 Z"/><path d="M 446.40 112.60 v 14.00 h 14.00 v -14.00 Z"/><path d="M 446.40 33.40 v 14.00 h 14.00 v -14.00 Z"/><path d="M 8.00 150.00 h 541.00 v 22.00 h -541.00 Z"/></g>
@@ -28,10 +28,10 @@
       <a class="ftab" href="#tab=news" data-tab="news" data-go="news"><span class="k">5</span>News</a>
     </nav>
     <div class="spacer"></div>
-    <button class="util rd" type="button" id="btn-refresh" title="Refresh data (r)" aria-label="Refresh data">
+    <button class="util rd" type="button" id="btn-refresh" data-tooltip="Refresh data (r · Shift+R all)" data-tooltip-pos="bottom" data-tooltip-align="right" aria-label="Refresh data">
       <svg class="ico" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20.5 12a8.5 8.5 0 0 1-14.8 5.7"/><path d="M3.5 12A8.5 8.5 0 0 1 18.3 6.3"/><path d="M18.6 2.6v4h-4"/><path d="M5.4 21.4v-4h4"/></svg>
     </button>
-    <a class="ftab util s" href="#tab=settings" data-tab="settings" data-go="settings" title="Settings (6)" aria-label="Settings">
+    <a class="ftab util s" href="#tab=settings" data-tab="settings" data-go="settings" data-tooltip="Settings (6)" data-tooltip-pos="bottom" data-tooltip-align="right" aria-label="Settings">
       <svg class="ico" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3.2"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>
     </a>
   </header>
@@ -85,7 +85,7 @@
           </div>
         </section>
         <aside class="attn" id="attn" aria-label="Need attention" hidden>
-          <div class="head"><span class="bang" aria-hidden="true" title="! · Attention" data-tip="! · Attention: items needing your review">!</span><span class="eyebrow">NEED ATTN.</span></div>
+          <div class="head"><span class="bang" aria-hidden="true" data-tooltip="! · Attention: items needing your review" data-tooltip-pos="bottom" data-tooltip-align="left">!</span><span class="eyebrow">NEED ATTN.</span></div>
           <div class="body" id="attn-body"></div>
         </aside>
       </div>
@@ -103,9 +103,9 @@
               <span class="count" id="dash-dl-count">0</span>
               <div class="right">
                 <div class="avnv" data-group="dash-dl" role="group" aria-label="Vetting filter">
-                  <button type="button" data-mode="A" aria-pressed="false" title="All · vetted and not vetted" data-tip="All · vetted and not vetted">A</button>
-                  <button type="button" data-mode="V" aria-pressed="true" title="V · Vetted" data-tip="V · Vetted">V</button>
-                  <button type="button" data-mode="NV" aria-pressed="false" title="NV · Not vetted" data-tip="NV · Not vetted">NV</button>
+                  <button type="button" data-mode="A" aria-pressed="false" data-tooltip="All · vetted and not vetted" data-tooltip-pos="top" data-tooltip-align="right">A</button>
+                  <button type="button" data-mode="V" aria-pressed="true" data-tooltip="V · Vetted" data-tooltip-pos="top" data-tooltip-align="right">V</button>
+                  <button type="button" data-mode="NV" aria-pressed="false" data-tooltip="NV · Not vetted" data-tooltip-pos="top" data-tooltip-align="right">NV</button>
                 </div>
               </div>
             </header>
@@ -118,9 +118,9 @@
               <span class="count" id="dash-ul-count">0</span>
               <div class="right">
                 <div class="avnv" data-group="dash-ul" role="group" aria-label="Vetting filter">
-                  <button type="button" data-mode="A" aria-pressed="false" title="All · vetted and not vetted" data-tip="All · vetted and not vetted">A</button>
-                  <button type="button" data-mode="V" aria-pressed="true" title="V · Vetted" data-tip="V · Vetted">V</button>
-                  <button type="button" data-mode="NV" aria-pressed="false" title="NV · Not vetted" data-tip="NV · Not vetted">NV</button>
+                  <button type="button" data-mode="A" aria-pressed="false" data-tooltip="All · vetted and not vetted" data-tooltip-pos="top" data-tooltip-align="right">A</button>
+                  <button type="button" data-mode="V" aria-pressed="true" data-tooltip="V · Vetted" data-tooltip-pos="top" data-tooltip-align="right">V</button>
+                  <button type="button" data-mode="NV" aria-pressed="false" data-tooltip="NV · Not vetted" data-tooltip-pos="top" data-tooltip-align="right">NV</button>
                 </div>
               </div>
             </header>
@@ -184,17 +184,18 @@
           <div class="filter-vetting">
             <span class="avnv-label">VETTING</span>
             <div class="avnv" data-group="search" role="group" aria-label="Vetting filter">
-              <button type="button" data-mode="A" aria-pressed="false" title="All · vetted and not vetted" data-tip="All · vetted and not vetted">A</button>
-              <button type="button" data-mode="V" aria-pressed="true" title="V · Vetted" data-tip="V · Vetted">V</button>
-              <button type="button" data-mode="NV" aria-pressed="false" title="NV · Not vetted" data-tip="NV · Not vetted">NV</button>
+              <button type="button" data-mode="A" aria-pressed="false" data-tooltip="All · vetted and not vetted" data-tooltip-pos="top" data-tooltip-align="right">A</button>
+              <button type="button" data-mode="V" aria-pressed="true" data-tooltip="V · Vetted" data-tooltip-pos="top" data-tooltip-align="right">V</button>
+              <button type="button" data-mode="NV" aria-pressed="false" data-tooltip="NV · Not vetted" data-tooltip-pos="top" data-tooltip-align="right">NV</button>
             </div>
           </div>
         </div>
         <section class="panel results" aria-label="Results">
-          <header class="panel-head">
+          <header class="panel-head search-results-head">
             <span class="eyebrow">Results</span>
             <span class="count" id="search-count">0</span>
-            <span class="count" style="margin-left:auto">merged across NostrFace · OpenFace · HF · GitHub</span>
+            <span class="search-live-status" id="search-live-status" role="status" aria-live="polite" hidden><span class="search-live-spin" aria-hidden="true"></span><span>SEARCHING HUBS…</span></span>
+            <span class="count search-hubs-note">live across OpenFace · Bit Face · NostrFace · Swarm Finder · HF · GitHub</span>
           </header>
           <div id="search-results"></div>
         </section>
@@ -267,9 +268,9 @@
         <div class="filter-vetting">
           <span class="avnv-label">VETTING</span>
             <div class="avnv" data-group="traffic" role="group" aria-label="Vetting filter">
-              <button type="button" data-mode="A" aria-pressed="false" title="All · vetted and not vetted" data-tip="All · vetted and not vetted">A</button>
-              <button type="button" data-mode="V" aria-pressed="true" title="V · Vetted" data-tip="V · Vetted">V</button>
-              <button type="button" data-mode="NV" aria-pressed="false" title="NV · Not vetted" data-tip="NV · Not vetted">NV</button>
+              <button type="button" data-mode="A" aria-pressed="false" data-tooltip="All · vetted and not vetted" data-tooltip-pos="top" data-tooltip-align="right">A</button>
+              <button type="button" data-mode="V" aria-pressed="true" data-tooltip="V · Vetted" data-tooltip-pos="top" data-tooltip-align="right">V</button>
+              <button type="button" data-mode="NV" aria-pressed="false" data-tooltip="NV · Not vetted" data-tooltip-pos="top" data-tooltip-align="right">NV</button>
             </div>
         </div>
       </div>
@@ -350,9 +351,9 @@
         <div class="filter-vetting">
           <span class="avnv-label">VETTING</span>
             <div class="avnv" data-group="library" role="group" aria-label="Vetting filter">
-              <button type="button" data-mode="A" aria-pressed="true" title="All · vetted and not vetted" data-tip="All · vetted and not vetted">A</button>
-              <button type="button" data-mode="V" aria-pressed="false" title="V · Vetted" data-tip="V · Vetted">V</button>
-              <button type="button" data-mode="NV" aria-pressed="false" title="NV · Not vetted" data-tip="NV · Not vetted">NV</button>
+              <button type="button" data-mode="A" aria-pressed="true" data-tooltip="All · vetted and not vetted" data-tooltip-pos="top" data-tooltip-align="right">A</button>
+              <button type="button" data-mode="V" aria-pressed="false" data-tooltip="V · Vetted" data-tooltip-pos="top" data-tooltip-align="right">V</button>
+              <button type="button" data-mode="NV" aria-pressed="false" data-tooltip="NV · Not vetted" data-tooltip-pos="top" data-tooltip-align="right">NV</button>
             </div>
         </div>
       </div>
@@ -362,22 +363,7 @@
           <span class="eyebrow">Local Archive</span>
           <span class="count" id="library-count">0</span>
         </header>
-        <div style="overflow:auto">
-          <table class="ltable" aria-label="Local library items">
-            <thead>
-              <tr>
-                <th>Item</th>
-                <th>Category</th>
-                <th>Path</th>
-                <th>Ready For</th>
-                <th>Seeding</th>
-                <th>Vetting</th>
-                <th>Actions</th>
-              </tr>
-            </thead>
-            <tbody id="library-tbody"></tbody>
-          </table>
-        </div>
+        <div class="lib-list" id="library-list" role="list" aria-label="Local library items"></div>
       </section>
     </section>
 
@@ -743,12 +729,16 @@
     <div class="grp status">
       <span class="lbl">Status</span>
       <span><span class="dot"></span>daemon <b id="foot-daemon">running</b></span>
-      <span class="foot-tele" id="foot-traffic" title="Live traffic bandwidth (download / upload)">↓ <b id="foot-down">0.0</b> ↑ <b id="foot-up">0.0</b> <span class="foot-unit">MB/s</span></span>
-      <span class="foot-tele" id="foot-disk" title="Free disk space"><span id="foot-staging-part">staging <b id="foot-staging-free">–</b> free</span><span id="foot-archive-part"> · archive <b id="foot-archive-free">–</b> free</span></span>
+      <span class="foot-tele" id="foot-traffic" data-tooltip="Live traffic bandwidth (download / upload)" data-tooltip-pos="top" data-tooltip-align="left">↓ <b id="foot-down">0.0</b> ↑ <b id="foot-up">0.0</b> <span class="foot-unit">MB/s</span></span>
+      <span class="foot-tele" id="foot-disk" data-tooltip="Free disk space on Staging and Archive" data-tooltip-pos="top" data-tooltip-align="left"><span id="foot-staging-part">staging <b id="foot-staging-free">–</b> free</span><span id="foot-archive-part"> · archive <b id="foot-archive-free">–</b> free</span></span>
     </div>
     <div class="grp hints">
       <span class="lbl">Hints</span>
-      <span id="foot-hints"><kbd>1-5</kbd> <kbd>6</kbd> tabs · <kbd>↑↓←→</kbd> nav · <kbd>r</kbd> refresh · <kbd>Shift+R</kbd> all · <kbd>/</kbd> search · <kbd>?</kbd> keybinds</span>
+      <span id="foot-hints"><kbd>1-5</kbd> <kbd>6</kbd> tabs · <kbd>↑↓←→</kbd> nav · <kbd>r</kbd> refresh · <kbd>/</kbd> search</span>
+      <span class="foot-actions">
+        <button class="foot-link-btn" type="button" id="btn-legend" data-tooltip="Open Legend (l)" data-tooltip-pos="top" data-tooltip-align="right" aria-label="Open Legend" aria-haspopup="dialog"><kbd>l</kbd> Legend</button>
+        <button class="foot-link-btn" type="button" id="btn-keybinds" data-tooltip="Keyboard shortcuts (?)" data-tooltip-pos="top" data-tooltip-align="right" aria-label="Keyboard shortcuts" aria-haspopup="dialog"><kbd>?</kbd> keybinds</button>
+      </span>
     </div>
   </footer>
 </div>
@@ -760,7 +750,7 @@
       <div class="modal-title">
         <div class="modal-kicker">
           <span class="tag model" id="insp-cat">Model</span>
-          <span class="vetpill v" id="insp-vet" title="V · Vetted" data-tip="V · Vetted">■ V · Vetted</span>
+          <span class="vetpill v" id="insp-vet" data-tooltip="V · Vetted" data-tooltip-pos="top" data-tooltip-align="right">■ V · Vetted</span>
           <span class="mono muted" id="insp-meta"></span>
         </div>
         <h2 id="insp-title">Inspect</h2>
@@ -857,6 +847,97 @@
     <div class="keybinds-modal-body" id="keybinds-modal-body" tabindex="0" role="region" aria-label="Keyboard shortcuts list"></div>
     <footer class="modal-foot">
       <span class="mono muted">Esc or ? closes</span>
+    </footer>
+  </div>
+</div>
+
+<!-- ============ Legend Modal (l) ============ -->
+<div class="modal-backdrop" id="legend-backdrop" hidden>
+  <div class="modal legend-modal" id="legend-modal" role="dialog" aria-modal="true" aria-labelledby="legend-title" tabindex="-1">
+    <header class="modal-head">
+      <div class="modal-title">
+        <div class="modal-kicker"><span class="pill plain">■ Reference</span><span class="mono muted">categories · vetting · traffic &amp; storage</span></div>
+        <h2 id="legend-title">Legend</h2>
+      </div>
+      <button class="modal-x" id="legend-close" type="button" aria-label="Close Legend" data-tooltip="Close (Esc / l)" data-tooltip-pos="bottom" data-tooltip-align="right">×</button>
+    </header>
+    <div class="legend-modal-body" id="legend-modal-body" tabindex="0" role="region" aria-label="Omog legend reference">
+      <section class="legend-sec">
+        <h3 class="eyebrow">Categories</h3>
+        <div class="legend-grid">
+          <div class="legend-row">
+            <span class="legend-key"><span class="tag model">Model</span></span>
+            <span class="legend-desc">Open AI weights across subcategories: LLMs, Vision/Video, Image, Audio/TTS/ASR, Embeddings, OCR, and LoRAs (<code>.gguf</code>, <code>.safetensors</code>, <code>.pth</code>).</span>
+          </div>
+          <div class="legend-row">
+            <span class="legend-key"><span class="tag tool">Tool</span></span>
+            <span class="legend-desc">Local inference engines, UIs, runners, and utilities tracked via verified GitHub releases.</span>
+          </div>
+          <div class="legend-row">
+            <span class="legend-key"><span class="tag dataset">Dataset</span></span>
+            <span class="legend-desc">Training, fine-tuning, evaluation, and multimodal corpora (stored in the separate Datasets folder when enabled).</span>
+          </div>
+        </div>
+      </section>
+
+      <section class="legend-sec">
+        <h3 class="eyebrow">Vetting Filters &amp; Badges</h3>
+        <div class="legend-grid">
+          <div class="legend-row">
+            <span class="legend-key"><span class="legend-avnv-chip">A</span></span>
+            <span class="legend-desc"><strong>All</strong> — show both vetted and unvetted items.</span>
+          </div>
+          <div class="legend-row">
+            <span class="legend-key"><span class="legend-avnv-chip">V</span></span>
+            <span class="legend-desc"><strong>Vetted only</strong> — default filter; shows items that passed verification.</span>
+          </div>
+          <div class="legend-row">
+            <span class="legend-key"><span class="legend-avnv-chip">NV</span></span>
+            <span class="legend-desc"><strong>Not Vetted</strong> — unvetted or pending-verification items only.</span>
+          </div>
+          <div class="legend-row">
+            <span class="legend-key"><span class="vet v">■ V</span></span>
+            <span class="legend-desc"><strong>Vetted</strong> — SHA-256 hash and file header / pickle safety checks passed.</span>
+          </div>
+          <div class="legend-row">
+            <span class="legend-key"><span class="vet nv">□ NV</span></span>
+            <span class="legend-desc"><strong>Unvetted</strong> — indexed locally or from a hub without completed vetting verification.</span>
+          </div>
+          <div class="legend-row">
+            <span class="legend-key"><span class="vet nv">■ Q</span></span>
+            <span class="legend-desc"><strong>Quarantined</strong> — flagged by the vetting gate; held outside Library and never promoted or seeded.</span>
+          </div>
+        </div>
+      </section>
+
+      <section class="legend-sec">
+        <h3 class="eyebrow">Traffic, Give-Back &amp; Storage</h3>
+        <div class="legend-grid">
+          <div class="legend-row">
+            <span class="legend-key"><span class="mono">↓ / ↑</span></span>
+            <span class="legend-desc">Live download (<code>↓</code>) and upload (<code>↑</code>) bandwidth in MB/s, plus swarm seeder counts (<code>↑ N seeds</code>).</span>
+          </div>
+          <div class="legend-row">
+            <span class="legend-key"><span class="pill warn">Endangered &lt; 5</span></span>
+            <span class="legend-desc">Swarms with fewer than 5 active seeders — prioritized when Give-Back Seeding is enabled.</span>
+          </div>
+          <div class="legend-row">
+            <span class="legend-key"><span class="pill ok">■ fits rig</span></span>
+            <span class="legend-desc">Estimated VRAM fits your configured rig memory; <span class="pill warn">□ needs VRAM</span> exceeds it.</span>
+          </div>
+          <div class="legend-row">
+            <span class="legend-key"><span class="pill ok">■ seeding</span></span>
+            <span class="legend-desc">Actively seeding back to the swarm via Give-Back (opt-in); <span class="pill plain">□ not seeding</span> is stored locally only.</span>
+          </div>
+          <div class="legend-row">
+            <span class="legend-key"><span class="mono">staging · archive</span></span>
+            <span class="legend-desc"><strong>Staging</strong> holds active NVMe downloads &amp; verification; <strong>Archive</strong> holds promoted, verified Library items.</span>
+          </div>
+        </div>
+      </section>
+    </div>
+    <footer class="modal-foot">
+      <span class="mono muted">Esc or l closes</span>
     </footer>
   </div>
 </div>
