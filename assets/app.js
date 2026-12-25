@@ -965,6 +965,29 @@
     state.searchStarted = true;
   }
 
+  /* Debounce timer for the Search input (shared so clearing can cancel it). */
+  let searchTimer = null;
+
+  /* Clearing the Search bar returns the Search tab to its clean initial
+     empty state: cancel the pending debounce, abort any in-flight search,
+     bump the request sequence so a stale response can never repopulate
+     results, drop the spinner, and show the idle prompt again. */
+  function clearSearchToIdle() {
+    clearTimeout(searchTimer);
+    searchTimer = null;
+    if (dropsAbort) {
+      try { dropsAbort.abort(); } catch (_) {}
+      dropsAbort = null;
+    }
+    dropsSeq += 1;
+    state.searchStarted = false;
+    state.drops = [];
+    state.searchLimit = 100;
+    setSearchLiveBusy(false);
+    updateHubDropdown();
+    renderSearchIdlePrompt();
+  }
+
   function renderSearchIdlePrompt() {
     const wrap = $("#search-results");
     const count = $("#search-count");
@@ -4556,13 +4579,25 @@
     });
 
     /* Search filters */
-    let searchTimer = null;
-    $("#search-input").addEventListener("input", () => {
+    let lastSearchInputValue = searchQueryValue();
+    const onSearchInputChanged = () => {
       clearTimeout(searchTimer);
       const hasQ = !!searchQueryValue();
-      if (hasQ) startSearch();
-      searchTimer = setTimeout(() => loadDrops({ live: hasQ }).catch(() => {}), hasQ ? 450 : 120);
-    });
+      const wasEmpty = !lastSearchInputValue;
+      lastSearchInputValue = searchQueryValue();
+      if (!hasQ) {
+        /* Only a real clear (text went from non-empty to empty) resets results,
+           so a stray "search" event on an already-empty box never wipes an
+           explicit category/filter browse. */
+        if (!wasEmpty) clearSearchToIdle();
+        return;
+      }
+      startSearch();
+      searchTimer = setTimeout(() => loadDrops({ live: true }).catch(() => {}), 450);
+    };
+    $("#search-input").addEventListener("input", onSearchInputChanged);
+    /* Native × clear button on <input type="search"> fires a "search" event. */
+    $("#search-input").addEventListener("search", onSearchInputChanged);
     $("#search-input").addEventListener("keydown", (e) => {
       if (e.key !== "Enter") return;
       e.preventDefault();
