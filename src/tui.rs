@@ -1984,6 +1984,40 @@ fn render_footer(f: &mut Frame, area: Rect, st: &TuiState, pal: &Pal) {
     );
 }
 
+/// High-contrast foreground for text rendered on top of an accent background.
+fn contrast_fg_on(color: Color) -> Color {
+    match color {
+        Color::Rgb(r, g, b) => {
+            let lum = 0.2126 * (r as f32) + 0.7152 * (g as f32) + 0.0722 * (b as f32);
+            if lum > 155.0 {
+                Color::Rgb(16, 16, 20)
+            } else {
+                Color::Rgb(255, 255, 255)
+            }
+        }
+        _ => Color::White,
+    }
+}
+
+/// Active/focused search box shared across 2 SEARCH, 4 LIBRARY, and 5 NEWS:
+/// unchanged idle border color, full inner background filled with theme accent,
+/// high-contrast text, and only `Search: <query>█` with no instructional text.
+fn render_active_search_box(f: &mut Frame, area: Rect, query: &str, pal: &Pal) {
+    let b = Block::default()
+        .borders(Borders::ALL)
+        .border_style(Style::default().fg(pal.border));
+    let inner = b.inner(area);
+    f.render_widget(b, area);
+    let fill = Style::default()
+        .fg(contrast_fg_on(pal.accent))
+        .bg(pal.accent)
+        .add_modifier(Modifier::BOLD);
+    f.render_widget(
+        Paragraph::new(Line::from(format!(" Search: {query}█"))).style(fill),
+        inner,
+    );
+}
+
 /// Always-visible Search bar on 2 SEARCH: idle prompt, live typing, loading spinner, or kept filter.
 fn render_search_strip(f: &mut Frame, area: Rect, st: &TuiState, pal: &Pal) {
     let inverted = Style::default().fg(pal.bg).bg(pal.accent).add_modifier(Modifier::BOLD);
@@ -1996,28 +2030,7 @@ fn render_search_strip(f: &mut Frame, area: Rect, st: &TuiState, pal: &Pal) {
     };
     let q = st.search_query.trim();
     if st.search_mode && st.input_target == InputTarget::Search {
-        let status = if st.search_loading {
-            format!("  [ {spin} searching live… ]  ")
-        } else if st.live_search_enabled && st.search_filter_active() && !st.search_live_ready {
-            "  [ press Enter to search ]  ".to_string()
-        } else if st.search_filter_active() {
-            format!("  [ {} ]  ", st.search_match_label())
-        } else {
-            "  [ live hubs ]  ".to_string()
-        };
-        let line = Line::from(vec![
-            Span::styled(format!(" / Search: {}█ ", st.search_query), inverted),
-            Span::styled(status, count_style),
-            Span::styled("  Enter: search · Esc: clear · Ctrl+U: clear text ", inverted),
-        ]);
-        let para = Paragraph::new(line).style(inverted).block(
-            Block::default()
-                .title(Span::styled(" SEARCH ", Style::default().fg(pal.accent).add_modifier(Modifier::BOLD)))
-                .borders(Borders::ALL)
-                .border_type(BorderType::Thick)
-                .border_style(Style::default().fg(pal.accent).add_modifier(Modifier::BOLD)),
-        );
-        f.render_widget(para, area);
+        render_active_search_box(f, area, &st.search_query, pal);
     } else if st.search_loading {
         let line = Line::from(vec![
             Span::styled(format!(" {spin} Searching live hubs for \"{q}\"… "), inverted),
@@ -2815,19 +2828,20 @@ fn draw_library(f: &mut Frame, area: Rect, st: &mut TuiState, pal: &Pal) {
         .direction(Direction::Vertical)
         .constraints([Constraint::Length(3), Constraint::Length(1), Constraint::Min(3)])
         .split(area);
-    let typing = st.library_search_mode;
-    let inverted = Style::default().fg(pal.bg).bg(pal.accent).add_modifier(Modifier::BOLD);
-    let line = if typing {
-        Line::from(Span::styled(format!(" / Search library: {}█   Enter: keep · Esc: clear ", st.library_query), inverted))
-    } else if !st.library_query.trim().is_empty() {
-        Line::from(Span::styled(format!(" ★ library filter: \"{}\" · {} shown · Esc: clear · /: edit ", st.library_query.trim(), st.library.len()), inverted))
+    if st.library_search_mode {
+        render_active_search_box(f, rows[0], &st.library_query, pal);
     } else {
-        Line::from(Span::styled(" Search library... ( / )  · name, path, format, ready_for ", Style::default().fg(pal.strong)))
-    };
-    f.render_widget(
-        Paragraph::new(line).block(Block::default().borders(Borders::ALL).border_style(Style::default().fg(if typing { pal.accent } else { pal.border }))),
-        rows[0],
-    );
+        let inverted = Style::default().fg(contrast_fg_on(pal.accent)).bg(pal.accent).add_modifier(Modifier::BOLD);
+        let line = if !st.library_query.trim().is_empty() {
+            Line::from(Span::styled(format!(" ★ library filter: \"{}\" · {} shown · Esc: clear · /: edit ", st.library_query.trim(), st.library.len()), inverted))
+        } else {
+            Line::from(Span::styled(" Search library... ( / )  · name, path, format, ready_for ", Style::default().fg(pal.strong)))
+        };
+        f.render_widget(
+            Paragraph::new(line).block(Block::default().borders(Borders::ALL).border_style(Style::default().fg(pal.border))),
+            rows[0],
+        );
+    }
     let mut spans = vec![Span::raw(" ")];
     spans.extend(sub_spans(LIBRARY_SUBS.iter().map(|s| s.to_string()).collect(), st.lib_sub, pal));
     spans.push(Span::styled("  │  ", Style::default().fg(pal.fg)));
@@ -2912,19 +2926,20 @@ fn draw_news(f: &mut Frame, area: Rect, st: &mut TuiState, pal: &Pal) {
         .direction(Direction::Vertical)
         .constraints([Constraint::Length(3), Constraint::Length(1), Constraint::Min(3)])
         .split(area);
-    let typing = st.news_search_mode;
-    let inverted = Style::default().fg(pal.bg).bg(pal.accent).add_modifier(Modifier::BOLD);
-    let line = if typing {
-        Line::from(Span::styled(format!(" / Search news: {}█   Enter: keep · Esc: clear ", st.news_query), inverted))
-    } else if !st.news_query.trim().is_empty() {
-        Line::from(Span::styled(format!(" ★ news filter: \"{}\" · {} shown · Esc: clear ", st.news_query.trim(), st.news.len()), inverted))
+    if st.news_search_mode {
+        render_active_search_box(f, rows[0], &st.news_query, pal);
     } else {
-        Line::from(Span::styled(" Search news... ( / ) ", Style::default().fg(pal.strong)))
-    };
-    f.render_widget(
-        Paragraph::new(line).block(Block::default().borders(Borders::ALL).border_style(Style::default().fg(if typing { pal.accent } else { pal.border }))),
-        rows[0],
-    );
+        let inverted = Style::default().fg(contrast_fg_on(pal.accent)).bg(pal.accent).add_modifier(Modifier::BOLD);
+        let line = if !st.news_query.trim().is_empty() {
+            Line::from(Span::styled(format!(" ★ news filter: \"{}\" · {} shown · Esc: clear ", st.news_query.trim(), st.news.len()), inverted))
+        } else {
+            Line::from(Span::styled(" Search news... ( / ) ", Style::default().fg(pal.strong)))
+        };
+        f.render_widget(
+            Paragraph::new(line).block(Block::default().borders(Borders::ALL).border_style(Style::default().fg(pal.border))),
+            rows[0],
+        );
+    }
     let mut spans = vec![Span::raw(" ")];
     for (i, (key, label)) in [("7", "Models"), ("8", "Tools"), ("9", "Datasets")].iter().enumerate() {
         let on = st.news_kinds[i];
@@ -3838,9 +3853,8 @@ mod tests {
         assert!(st.search_mode);
         assert_eq!(st.tab, Tab::Search, "/ on 2 SEARCH stays on 2 SEARCH");
         let screen = draw_sized(&mut t, &mut st);
-        assert!(screen.contains("/ Search:"), "{screen}");
-        assert!(screen.contains("[ live hubs ]"), "{screen}");
-        assert!(screen.contains("Enter: search · Esc: clear"), "{screen}");
+        assert!(screen.contains("Search: █"), "{screen}");
+        assert!(!screen.contains("Enter: search"), "no instructional clutter inside active search box\n{screen}");
 
         type_text(&mut st, &db, "unsloth");
         assert_eq!(st.drops.len(), 1);
@@ -3848,8 +3862,7 @@ mod tests {
         assert_eq!(st.drops_state.offset(), 0);
         assert_eq!(st.inspected.as_ref().map(|v| v.item.org.as_str()), Some("unsloth"));
         let screen = draw_sized(&mut t, &mut st);
-        assert!(screen.contains("/ Search: unsloth"), "{screen}");
-        assert!(screen.contains(&format!("[ 1 / {TOTAL} matches ]")), "search bar count\n{screen}");
+        assert!(screen.contains("Search: unsloth█"), "{screen}");
         assert!(screen.contains("unsloth/Qwen3-32B-GGUF"), "match visible\n{screen}");
         assert!(!screen.contains("org/model-00"), "non-matches filtered out\n{screen}");
         assert!(screen.contains("unsloth / Qwen3-32B-GGUF"), "inspect synced\n{screen}");
@@ -3875,7 +3888,7 @@ mod tests {
         assert!(st.drops.is_empty());
         assert!(st.inspected.is_none());
         let screen = draw_sized(&mut t, &mut st);
-        assert!(screen.contains(&format!("[ 0 / {TOTAL} matches ]")), "{screen}");
+        assert!(screen.contains("Search: zzzz-no-match█"), "{screen}");
         assert!(screen.contains("No matches for \"zzzz-no-match\" — press Esc to clear"), "{screen}");
 
         press(&mut st, &db, KeyCode::Esc);
@@ -3911,7 +3924,7 @@ mod tests {
         assert!(screen.contains("filter: \"unsloth\""), "{screen}");
         assert!(screen.contains(&format!("2 / {total} matches")), "{screen}");
         assert!(screen.contains("Esc: clear filter"), "{screen}");
-        assert!(!screen.contains("/ Search:"), "{screen}");
+        assert!(!screen.contains("Search: unsloth█"), "{screen}");
 
         assert_eq!(st.selected_drop, 0);
         press(&mut st, &db, KeyCode::Down);
@@ -3976,7 +3989,7 @@ mod tests {
             assert!(st.search_mode);
             type_text(&mut st, &db, "unsloth");
             let screen = draw_sized(&mut t, &mut st);
-            assert!(screen.contains("/ Search: unsloth"), "{screen}");
+            assert!(screen.contains("Search: unsloth█"), "{screen}");
             assert!(screen.contains("unsloth/Qwen3-32B-GGUF"), "{screen}");
         }
         // Library and News: / filters that tab instead.
