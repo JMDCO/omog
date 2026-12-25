@@ -1,7 +1,5 @@
 # Omog Contributor License Agreement (CLA)
 
-> **Draft Template for Maintainer Review.** This document is a plain-English draft prepared for Mick Jay to review and adjust before Omog is published. It is **not formal legal advice** and has not been reviewed by a lawyer. Terms may change before the beta release.
-
 This Contributor License Agreement ("Agreement") explains what happens to contributions you submit to Omog. It is modeled on the conventions of the Apache Individual Contributor License Agreement (ICLA) and Harmony CLA agreements, rewritten in plain English.
 
 In this Agreement:
@@ -70,4 +68,4 @@ You only need to do this once per pull request. If you are contributing on behal
 
 ## 8. Questions
 
-If you have questions about this draft, open an issue or discussion in the Omog repository so the Maintainer can clarify or update the terms before publishing.
+If you have questions about this Agreement, open an issue or discussion in the Omog repository so the Maintainer can clarify or update the terms.

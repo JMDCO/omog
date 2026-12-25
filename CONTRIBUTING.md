@@ -7,7 +7,7 @@ This guide explains how to propose changes and how to sign off on the Contributo
 ## License and CLA
 
 - Omog is source-available under [`MITNC-1.1` (MIT + No Capture)](LICENSE). By contributing, you agree that your contributions may be distributed under that license (or a future project license, as described in the CLA).
-- All contributions are covered by the [Omog Contributor License Agreement (CLA)](CLA.md). Please read it before opening a pull request. It is currently a draft template for maintainer review.
+- All contributions are covered by the [Omog Contributor License Agreement (CLA)](CLA.md). Please read it before opening a pull request.
 
 ### CLA sign-off (simple, once per pull request)
 
