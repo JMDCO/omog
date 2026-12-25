@@ -69,6 +69,7 @@ pub const KEYBINDS: &[Keybind] = &[
     Keybind { group: "Actions", keys: "n / , · < >", action: "Dashboard ticker: next / previous story" },
     Keybind { group: "Actions", keys: "p", action: "Dashboard ticker: pause / resume rotation" },
     Keybind { group: "Help", keys: "?", action: "Open or close the Keybinds modal (ignored while typing)" },
+    Keybind { group: "Help", keys: "i", action: "Open or close the About Omog modal (ignored while typing)" },
     Keybind { group: "Help", keys: "q", action: "Quit the TUI" },
 ];
 
@@ -323,6 +324,8 @@ pub struct TuiState {
     pub inspect_open: bool,
     pub keybinds_open: bool,
     pub keybinds_scroll: u16,
+    pub about_open: bool,
+    pub about_scroll: u16,
     pub drops_state: TableState,
     pub inspect_state: TableState,
     pub swarm_state: TableState,
@@ -417,6 +420,8 @@ impl TuiState {
             inspect_open: false,
             keybinds_open: false,
             keybinds_scroll: 0,
+            about_open: false,
+            about_scroll: 0,
             drops_state: TableState::default(),
             inspect_state: TableState::default(),
             swarm_state: TableState::default(),
@@ -1647,6 +1652,32 @@ pub fn handle_key(
         return Ok(true);
     }
 
+    // About modal traps keys; Esc or i closes without touching any state; arrows/PgUp/PgDn scroll.
+    if st.about_open {
+        match code {
+            KeyCode::Esc | KeyCode::Char('i') => {
+                st.about_open = false;
+                st.about_scroll = 0;
+            }
+            KeyCode::Down | KeyCode::Char('j') => {
+                st.about_scroll = st.about_scroll.saturating_add(1).min(40);
+            }
+            KeyCode::Up | KeyCode::Char('k') => {
+                st.about_scroll = st.about_scroll.saturating_sub(1);
+            }
+            KeyCode::PageDown => {
+                st.about_scroll = st.about_scroll.saturating_add(10).min(40);
+            }
+            KeyCode::PageUp => {
+                st.about_scroll = st.about_scroll.saturating_sub(10);
+            }
+            KeyCode::Home | KeyCode::Char('g') => st.about_scroll = 0,
+            KeyCode::End | KeyCode::Char('G') => st.about_scroll = 40,
+            _ => {}
+        }
+        return Ok(true);
+    }
+
     // Keybinds modal traps keys; Esc or ? closes without touching any state; arrows/PgUp/PgDn scroll.
     if st.keybinds_open {
         match code {
@@ -1720,6 +1751,7 @@ pub fn handle_key(
     match code {
         KeyCode::Char('q') => return Ok(false),
         KeyCode::Char('?') => { st.keybinds_open = true; st.keybinds_scroll = 0; },
+        KeyCode::Char('i') => { st.about_open = true; st.about_scroll = 0; },
         KeyCode::Char('1') => st.switch_tab(Tab::Dashboard),
         KeyCode::Char('2') => st.switch_tab(Tab::Search),
         KeyCode::Char('3') => st.switch_tab(Tab::Traffic),
@@ -1951,7 +1983,7 @@ fn footer_hints(tab: Tab) -> String {
         Tab::News => "/ filter · 7/8/9 categories · Enter read",
         Tab::Settings => "[ ] section · ↑↓ rows · Enter/Space toggle/edit",
     };
-    format!("HINTS  1-6 tabs · ↑↓ nav · {specific} · r refresh · Shift+R all · / search · ? keybinds")
+    format!("HINTS  1-6 tabs · ↑↓ nav · {specific} · r refresh · Shift+R all · / search · ? keybinds · i about")
 }
 
 fn render_footer(f: &mut Frame, area: Rect, st: &TuiState, pal: &Pal) {
@@ -2187,6 +2219,9 @@ pub fn draw_dashboard(f: &mut Frame, st: &mut TuiState) {
     }
     if st.keybinds_open {
         draw_keybinds_modal(f, st, &pal);
+    }
+    if st.about_open {
+        draw_about_modal(f, st, &pal);
     }
     if let Some(buf) = &st.disable_vetting_prompt {
         let area = centered_rect(f.area(), 70, 30);
@@ -3191,6 +3226,92 @@ fn draw_keybinds_modal(f: &mut Frame, st: &TuiState, pal: &Pal) {
     f.render_widget(
         Paragraph::new(Line::from(Span::styled(
             "Esc or ? closes · ↑/↓ or PgUp/PgDn scroll",
+            Style::default().fg(pal.strong).add_modifier(Modifier::BOLD),
+        ))),
+        split[1],
+    );
+}
+
+fn about_lines(pal: &Pal) -> Vec<Line<'static>> {
+    let ver = format!("Omog v{} · by JMDCO (https://jmdco.design/)", env!("CARGO_PKG_VERSION"));
+    let mut lines = vec![
+        Line::from(Span::styled(
+            "Peer-to-peer open AI models, tools & datasets · Mogging the oligarchy.",
+            Style::default().fg(pal.strong).add_modifier(Modifier::BOLD),
+        )),
+        Line::from(Span::styled(ver, Style::default().fg(pal.accent).add_modifier(Modifier::BOLD))),
+        Line::from(""),
+        Line::from(Span::styled(
+            "A one-stop-shop for the sovereign AI movement. Omog lets you discover, download, and seed open models, tools, and datasets across peer-to-peer and web hubs. Every download and seed gets vetted for integrity and safety before promotion, stays on your own drives, and has a permission queue so your agents can request pulls as well.",
+            Style::default().fg(pal.fg),
+        )),
+        Line::from(""),
+        Line::from(vec![
+            Span::styled("■ License: ", Style::default().fg(pal.ok).add_modifier(Modifier::BOLD)),
+            Span::styled(
+                "MITNC-1.1 (MIT + No Capture) · source-available",
+                Style::default().fg(pal.strong).add_modifier(Modifier::BOLD),
+            ),
+        ]),
+        Line::from(vec![
+            Span::styled("Built with: ", Style::default().fg(pal.accent).add_modifier(Modifier::BOLD)),
+            Span::styled("Rust | Grok Bot | Axum | Ratatui | SQLite", Style::default().fg(pal.fg)),
+        ]),
+        Line::from(""),
+        Line::from(Span::styled("LINKS", Style::default().fg(pal.accent).add_modifier(Modifier::BOLD))),
+    ];
+    for (label, url) in [
+        ("GitHub", "https://github.com/JMDCO/omog"),
+        ("README", "https://github.com/JMDCO/omog/blob/main/README.md"),
+        ("License", "https://github.com/the-shop/mitnc"),
+        ("Roadmap", "https://github.com/JMDCO/omog/blob/main/ROADMAP.md"),
+        ("Contributing", "https://github.com/JMDCO/omog/blob/main/CONTRIBUTING.md"),
+        ("CLA", "https://github.com/JMDCO/omog/blob/main/CLA.md"),
+    ] {
+        lines.push(Line::from(vec![
+            Span::styled(format!("  {label:<14}"), Style::default().fg(pal.strong).add_modifier(Modifier::BOLD)),
+            Span::styled(url, Style::default().fg(pal.fg)),
+        ]));
+    }
+    lines.push(Line::from(""));
+    lines.push(Line::from(Span::styled("CONTRIBUTORS", Style::default().fg(pal.accent).add_modifier(Modifier::BOLD))));
+    for (name, role) in [
+        ("Mick Jay", "Creator, product direction & UX/UI design"),
+        ("Gigi", "Project lead & coordination"),
+        ("Daedalus", "Core Rust engine, Web UI & TUI"),
+        ("DaVinci", "Initial mockups, visual direction & polish"),
+        ("Hephaestus", "Systems, networking & live testing"),
+        ("Mimir", "Research, P2P hubs, trackers & vetting strategy"),
+    ] {
+        lines.push(Line::from(vec![
+            Span::styled(format!("  {name:<14}"), Style::default().fg(pal.strong).add_modifier(Modifier::BOLD)),
+            Span::styled(role, Style::default().fg(pal.fg)),
+        ]));
+    }
+    lines
+}
+
+fn draw_about_modal(f: &mut Frame, st: &TuiState, pal: &Pal) {
+    let area = centered_rect(f.area(), 88, 92);
+    f.render_widget(Clear, area);
+    let outer = Block::default()
+        .title(Span::styled(" ABOUT OMOG ", Style::default().fg(pal.accent).add_modifier(Modifier::BOLD)))
+        .borders(Borders::ALL)
+        .border_type(BorderType::Thick)
+        .border_style(Style::default().fg(pal.accent).add_modifier(Modifier::BOLD));
+    let inner = outer.inner(area);
+    f.render_widget(outer, area);
+    let split = Layout::default()
+        .direction(Direction::Vertical)
+        .constraints([Constraint::Min(3), Constraint::Length(1)])
+        .split(inner);
+    f.render_widget(
+        Paragraph::new(about_lines(pal)).wrap(Wrap { trim: false }).scroll((st.about_scroll, 0)),
+        split[0],
+    );
+    f.render_widget(
+        Paragraph::new(Line::from(Span::styled(
+            "© 2026 JMDCO  ·  Esc or i closes  ·  ↑/↓ or PgUp/PgDn scroll",
             Style::default().fg(pal.strong).add_modifier(Modifier::BOLD),
         ))),
         split[1],
@@ -4336,6 +4457,56 @@ mod tests {
         assert_eq!(st.search_vetting, "unvetted");
         // Other tabs keep their own shared filter untouched by Search defaults.
         assert_eq!(st.vetting_filter, "vetted");
+    }
+
+    #[test]
+    fn about_modal_opens_scrolls_closes_and_is_ignored_while_typing() {
+        let db = search_db();
+        let mut st = loaded(&db);
+        st.tab = Tab::Search;
+        let mut t = term(160, 44);
+        // Typing 'i' in Search input stays text and never opens About.
+        press(&mut st, &db, KeyCode::Char('/'));
+        type_text(&mut st, &db, "mistral");
+        assert!(!st.about_open, "'i' typed in search input must stay text");
+        assert_eq!(st.search_query, "mistral");
+        press(&mut st, &db, KeyCode::Esc);
+
+        // Footer advertises the About keybind.
+        let base_screen = draw_sized(&mut t, &mut st);
+        assert!(base_screen.contains("i about"), "footer must advertise i about: {base_screen}");
+
+        // Pressing 'i' outside input opens About with all expected Web UI parity fields.
+        press(&mut st, &db, KeyCode::Char('i'));
+        assert!(st.about_open);
+        let screen = draw_sized(&mut t, &mut st);
+        assert!(screen.contains("ABOUT OMOG"), "{screen}");
+        assert!(screen.contains("Mogging the oligarchy."), "{screen}");
+        assert!(screen.contains("Omog v0.1.0-beta · by JMDCO"), "{screen}");
+        assert!(screen.contains("MITNC-1.1"), "{screen}");
+        assert!(screen.contains("Rust | Grok Bot | Axum | Ratatui | SQLite"), "{screen}");
+        assert!(!screen.to_lowercase().contains("tailwind"), "must never mention Tailwind: {screen}");
+        assert!(screen.contains("https://github.com/JMDCO/omog"), "{screen}");
+        assert!(screen.contains("Mick Jay"), "{screen}");
+        assert!(screen.contains("© 2026 JMDCO"), "{screen}");
+        assert!(screen.contains("Esc or i closes"), "{screen}");
+
+        // Arrow/PgDn scroll works while open and Esc closes + resets scroll.
+        press(&mut st, &db, KeyCode::Down);
+        assert_eq!(st.about_scroll, 1);
+        press(&mut st, &db, KeyCode::PageDown);
+        assert_eq!(st.about_scroll, 11);
+        press(&mut st, &db, KeyCode::Up);
+        assert_eq!(st.about_scroll, 10);
+        press(&mut st, &db, KeyCode::Esc);
+        assert!(!st.about_open);
+        assert_eq!(st.about_scroll, 0);
+
+        // 'i' toggles closed too.
+        press(&mut st, &db, KeyCode::Char('i'));
+        assert!(st.about_open);
+        press(&mut st, &db, KeyCode::Char('i'));
+        assert!(!st.about_open);
     }
 }
 

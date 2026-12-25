@@ -4259,6 +4259,60 @@
     return false;
   }
 
+  /* ---------- About modal keyboard navigation ----------
+     ↑↓←→ and Tab walk a closed ring across × and every link inside #about-modal. */
+  function aboutModalOpen() {
+    const bd = $("#about-backdrop");
+    return !!(bd && !bd.hidden);
+  }
+
+  function aboutModalRing() {
+    const modal = $("#about-modal");
+    if (!modal) return [];
+    return $$('button:not([disabled]), a[href], [tabindex]:not([tabindex="-1"])', modal)
+      .filter((el) => !el.hidden && !el.closest("[hidden]"));
+  }
+
+  function aboutModalKey(e) {
+    if (!aboutModalOpen() || e.altKey || e.ctrlKey || e.metaKey) return false;
+    const active = document.activeElement;
+    const ring = aboutModalRing();
+    if (!ring.length) return false;
+    if (["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"].includes(e.key)) {
+      e.preventDefault();
+      const fwd = e.key === "ArrowDown" || e.key === "ArrowRight";
+      const i = ring.indexOf(active);
+      const n = i < 0 ? (fwd ? 0 : ring.length - 1) : (i + (fwd ? 1 : -1) + ring.length) % ring.length;
+      ring[n].focus({ preventScroll: true });
+      ring[n].scrollIntoView({ block: "nearest" });
+      updateFooterHints();
+      return true;
+    }
+    if (e.key === "Tab") {
+      e.preventDefault();
+      const i = ring.indexOf(active);
+      const n = i < 0 ? (e.shiftKey ? ring.length - 1 : 0) : (i + (e.shiftKey ? -1 : 1) + ring.length) % ring.length;
+      ring[n].focus({ preventScroll: true });
+      ring[n].scrollIntoView({ block: "nearest" });
+      updateFooterHints();
+      return true;
+    }
+    if (e.key === "Home" || e.key === "End") {
+      e.preventDefault();
+      const target = e.key === "Home" ? ring[0] : ring[ring.length - 1];
+      target.focus({ preventScroll: true });
+      target.scrollIntoView({ block: "nearest" });
+      updateFooterHints();
+      return true;
+    }
+    if ((e.key === " " || e.key === "Spacebar") && active && active.tagName === "A" && active.closest("#about-modal")) {
+      e.preventDefault();
+      active.click();
+      return true;
+    }
+    return false;
+  }
+
   /* ---------- ? Keybinds modal keyboard scrolling ----------
      Arrow keys used to sit on × while the shortcuts list ran past the modal bottom.
      ↑/↓ scroll the bounded list body, PgUp/PgDn jump ~80% of its height, Home/End go
@@ -5304,6 +5358,7 @@
 
       if (folderModalOpen() && e.key !== "Escape" && e.key !== "Tab" && folderModalKey(e)) return;
       if (newsModalOpen() && newsModalKey(e)) return;
+      if (aboutModalOpen() && aboutModalKey(e)) return;
       if (keybindsModalOpen() && keybindsModalKey(e)) return;
       if (legendModalOpen() && legendModalKey(e)) return;
 
