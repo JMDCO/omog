@@ -5,6 +5,7 @@
 #   - ~/.config/systemd/user/omog.service (Restart=always, RestartSec=1)
 #   - ~/.local/share/applications/omog.desktop
 #   - ~/.local/share/icons/hicolor/scalable/apps/omog.svg
+#   - Omarchy v4 launch keybinds in ~/.config/hypr/bindings.lua (non-destructive)
 # Optionally offers a single interactive prompt to allow BitTorrent port 6881 in ufw.
 set -euo pipefail
 
@@ -82,6 +83,39 @@ if command -v systemctl >/dev/null 2>&1; then
   fi
 else
   log "systemctl not found; start the daemon manually with: ${BIN_DIR}/omog daemon"
+fi
+
+# Omarchy v4 launch keybinds (~/.config/hypr/bindings.lua) — non-destructive
+HYPR_BINDINGS="${XDG_CONFIG_HOME:-${HOME}/.config}/hypr/bindings.lua"
+if [[ -f "${HYPR_BINDINGS}" ]]; then
+  if grep -q -- '-- >>> omog-bindings >>>' "${HYPR_BINDINGS}"; then
+    log "Omarchy launch keybinds already configured in ${HYPR_BINDINGS}."
+  else
+    ADD_WEB_BIND=1
+    ADD_TUI_BIND=1
+    if grep -Eq '^[[:space:]]*o\.bind\("SUPER[[:space:]]*\+[[:space:]]*SHIFT[[:space:]]*\+[[:space:]]*L"' "${HYPR_BINDINGS}"; then
+      ADD_WEB_BIND=0
+      log "Skipping Super+Shift+L in ${HYPR_BINDINGS} (already bound by user)."
+    fi
+    if grep -Eq '^[[:space:]]*o\.bind\("SUPER[[:space:]]*\+[[:space:]]*(SHIFT[[:space:]]*\+[[:space:]]*ALT|ALT[[:space:]]*\+[[:space:]]*SHIFT)[[:space:]]*\+[[:space:]]*L"' "${HYPR_BINDINGS}"; then
+      ADD_TUI_BIND=0
+      log "Skipping Super+Shift+Alt+L in ${HYPR_BINDINGS} (already bound by user)."
+    fi
+    if (( ADD_WEB_BIND || ADD_TUI_BIND )); then
+      {
+        printf '\n-- >>> omog-bindings >>>\n'
+        printf -- '-- Omog official Omarchy launch keybinds\n'
+        if (( ADD_WEB_BIND )); then
+          printf 'o.bind("SUPER + SHIFT + L", "Omog", { webapp = "http://127.0.0.1:7879", focus = true })\n'
+        fi
+        if (( ADD_TUI_BIND )); then
+          printf 'o.bind("SUPER + SHIFT + ALT + L", "Omog TUI", { tui = "omog tui", focus = true })\n'
+        fi
+        printf -- '-- <<< omog-bindings <<<\n'
+      } >> "${HYPR_BINDINGS}"
+      log "Added Omarchy launch keybinds to ${HYPR_BINDINGS} (Super+Shift+L = Web UI, Super+Shift+Alt+L = TUI)."
+    fi
+  fi
 fi
 
 # One optional interactive firewall prompt for BitTorrent port 6881

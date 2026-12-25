@@ -7,6 +7,7 @@ pkgdesc="Clean-room single-binary Rust P2P client and hub for open-source AI wei
 arch=('x86_64' 'aarch64')
 url="https://github.com/JMDCO/omog"
 license=('custom:MITNC-1.1')
+install=omog.install
 depends=('glibc' 'gcc-libs')
 makedepends=('cargo' 'rust')
 optdepends=(
@@ -36,5 +37,6 @@ package() {
   sed -i 's|%h/.local/bin/omog|/usr/bin/omog|g' "${pkgdir}/usr/lib/systemd/user/omog.service"
   install -Dm644 "packaging/omog.desktop" "${pkgdir}/usr/share/applications/omog.desktop"
   install -Dm644 "assets/icon.svg" "${pkgdir}/usr/share/icons/hicolor/scalable/apps/omog.svg"
+  install -Dm644 "packaging/omarchy-bindings.lua" "${pkgdir}/usr/share/omog/omarchy-bindings.lua"
   install -Dm644 "LICENSE" "${pkgdir}/usr/share/licenses/${pkgname}/LICENSE"
 }

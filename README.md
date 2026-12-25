@@ -60,7 +60,7 @@ Pick whichever install lane fits your setup:
 
 ### 1. Seamless zero-CLI install (recommended for Linux / Omarchy desktop)
 
-Installs `~/.local/bin/omog`, enables the `systemd --user` daemon (`Restart=always`, so in-UI restarts and reboots work automatically), adds the Omog app launcher icon, and optionally offers a single `ufw` prompt for BitTorrent port `6881`:
+Installs `~/.local/bin/omog`, enables the `systemd --user` daemon (`Restart=always`, so in-UI restarts and reboots work automatically), adds the Omog app launcher icon, appends Omog's Omarchy v4 launch keybinds to `~/.config/hypr/bindings.lua` (`Super + Shift + L` for Web UI, `Super + Shift + Alt + L` for TUI) without clobbering existing user bindings, and optionally offers a single `ufw` prompt for BitTorrent port `6881`:
 
 ```bash
 # From a local checkout:
@@ -72,11 +72,13 @@ curl -fsSL https://raw.githubusercontent.com/JMDCO/omog/main/scripts/install.sh 
 
 ### 2. Arch / Omarchy native package (`PKGBUILD`)
 
-Builds a release package installing `/usr/bin/omog`, `/usr/lib/systemd/user/omog.service`, the desktop entry, SVG icon, and license:
+Builds a release package installing `/usr/bin/omog`, `/usr/lib/systemd/user/omog.service`, the desktop entry, SVG icon, `/usr/share/omog/omarchy-bindings.lua`, and license:
 
 ```bash
 cd packaging && makepkg -si
 systemctl --user enable --now omog.service
+# Optional Omarchy v4 launch keybinds (Super+Shift+L = Web UI, Super+Shift+Alt+L = TUI):
+cat /usr/share/omog/omarchy-bindings.lua >> ~/.config/hypr/bindings.lua
 ```
 
 ### 3. Build from source
@@ -84,6 +86,20 @@ systemctl --user enable --now omog.service
 ```bash
 ./scripts/build-release.sh          # release binary with remapped source paths
 # or: cargo build --release
+```
+
+## Omarchy Launch Keybinds
+
+On Omarchy v4, `scripts/install.sh` automatically appends Omog's launch keybinds to `~/.config/hypr/bindings.lua` (skipping any key you already bound):
+
+- **`Super + Shift + L`** — Launch (or focus) the **Omog Web UI** (`http://127.0.0.1:7879`)
+- **`Super + Shift + Alt + L`** — Launch (or focus) the **Omog TUI** (`omog tui`)
+
+To add them manually (or after installing via `PKGBUILD`), append `/usr/share/omog/omarchy-bindings.lua` or paste into `~/.config/hypr/bindings.lua`:
+
+```lua
+o.bind("SUPER + SHIFT + L", "Omog", { webapp = "http://127.0.0.1:7879", focus = true })
+o.bind("SUPER + SHIFT + ALT + L", "Omog TUI", { tui = "omog tui", focus = true })
 ```
 
 ## Quick Start

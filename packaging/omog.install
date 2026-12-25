@@ -1,0 +1,9 @@
+post_install() {
+  cat <<'EOF'
+==> Omog installed.
+    Enable the daemon:
+      systemctl --user enable --now omog.service
+    Optional Omarchy v4 launch keybinds (Super+Shift+L = Web UI, Super+Shift+Alt+L = TUI):
+      cat /usr/share/omog/omarchy-bindings.lua >> ~/.config/hypr/bindings.lua
+EOF
+}
