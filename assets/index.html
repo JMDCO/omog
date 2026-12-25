@@ -737,11 +737,15 @@
                   <div class="wiz-detected-head">
                     <div>
                       <span class="eyebrow">Detected on this machine</span>
-                      <span class="pill" id="wiz-det-badge">Scanning…</span>
+                      <span class="pill scanning" id="wiz-det-badge" role="status" aria-live="polite"><span class="wiz-scan-spinner" aria-hidden="true"></span><span class="wiz-scan-label">Scanning…</span></span>
                     </div>
                     <button class="btn sm" type="button" id="btn-wiz-use-detected">Use Detected Defaults</button>
                   </div>
                   <div class="wiz-det-grid" id="wiz-det-grid"></div>
+                  <div class="wiz-scan-error" id="wiz-scan-error" role="alert" hidden>
+                    <span id="wiz-scan-error-text"></span>
+                    <button class="btn sm" type="button" id="btn-wiz-scan-retry">Retry Scan</button>
+                  </div>
                 </div>
 
                 <div class="wizard-grid" style="margin-top:14px">

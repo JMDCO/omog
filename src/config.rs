@@ -492,6 +492,9 @@ pub struct DetectedEnvironment {
     pub vram_rationale: String,
     pub layout_rationale: String,
     pub drives: Vec<DetectedDrive>,
+    /// Human-readable OS name from /etc/os-release (PRETTY_NAME), else the OS family.
+    #[serde(default)]
+    pub os_name: String,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -746,11 +749,70 @@ fn read_pci_label(device_dir: &Path, fallback_prefix: &str) -> String {
     fallback_prefix.to_string()
 }
 
-fn probe_nvidia_smi() -> Option<GpuDetection> {
-    let out = std::process::Command::new("nvidia-smi")
-        .args(["--query-gpu=name,memory.total", "--format=csv,noheader,nounits"])
-        .output()
+/// Upper bound for any external hardware probe subprocess (e.g. `nvidia-smi`).
+const PROBE_SUBPROCESS_TIMEOUT: std::time::Duration = std::time::Duration::from_millis(2500);
+
+/// Runs a command and waits at most `timeout`. A hung child is killed and reaped,
+/// and \`None\` is returned so callers fall back instead of blocking forever.
+fn run_command_with_timeout(
+    mut cmd: std::process::Command,
+    timeout: std::time::Duration,
+) -> Option<std::process::Output> {
+    use std::process::Stdio;
+    let mut child = cmd
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
         .ok()?;
+    let started = std::time::Instant::now();
+    loop {
+        match child.try_wait() {
+            Ok(Some(_)) => return child.wait_with_output().ok(),
+            Ok(None) => {
+                if started.elapsed() >= timeout {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    return None;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(25));
+            }
+            Err(_) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return None;
+            }
+        }
+    }
+}
+
+/// Reads the OS pretty name (e.g. "Omarchy") from /etc/os-release.
+fn read_os_name() -> String {
+    if let Ok(text) = std::fs::read_to_string("/etc/os-release") {
+        for line in text.lines() {
+            if let Some(v) = line.strip_prefix("PRETTY_NAME=") {
+                let v = v.trim().trim_matches('"').trim();
+                if !v.is_empty() {
+                    return v.to_string();
+                }
+            }
+        }
+        for line in text.lines() {
+            if let Some(v) = line.strip_prefix("NAME=") {
+                let v = v.trim().trim_matches('"').trim();
+                if !v.is_empty() {
+                    return v.to_string();
+                }
+            }
+        }
+    }
+    std::env::consts::OS.to_string()
+}
+
+fn probe_nvidia_smi() -> Option<GpuDetection> {
+    let mut cmd = std::process::Command::new("nvidia-smi");
+    cmd.args(["--query-gpu=name,memory.total", "--format=csv,noheader,nounits"]);
+    let out = run_command_with_timeout(cmd, PROBE_SUBPROCESS_TIMEOUT)?;
     if !out.status.success() {
         return None;
     }
@@ -1087,6 +1149,7 @@ impl OmogConfig {
             vram_rationale: gpu.rationale,
             layout_rationale,
             drives,
+            os_name: read_os_name(),
         }
     }
 
@@ -1691,5 +1754,26 @@ NVIDIA GeForce RTX 3090, 24576
         updated.default_trackers = expected.iter().map(|s| s.to_string()).collect();
         assert_eq!(updated.active_trackers(), expected);
         assert!(updated.resolved_trackers().iter().all(|t| t.enabled && t.builtin));
+    }
+
+    #[test]
+    fn hardware_probe_subprocess_is_bounded_by_timeout() {
+        let mut slow = std::process::Command::new("sleep");
+        slow.arg("30");
+        let started = std::time::Instant::now();
+        assert!(run_command_with_timeout(slow, std::time::Duration::from_millis(300)).is_none());
+        assert!(started.elapsed() < std::time::Duration::from_secs(5));
+
+        let mut ok = std::process::Command::new("echo");
+        ok.arg("probe-ok");
+        let out = run_command_with_timeout(ok, std::time::Duration::from_secs(2)).expect("echo finishes");
+        assert!(out.status.success());
+        assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), "probe-ok");
+    }
+
+    #[test]
+    fn detect_environment_reports_os_name() {
+        let det = OmogConfig::default().detect_environment();
+        assert!(!det.os_name.trim().is_empty());
     }
 }

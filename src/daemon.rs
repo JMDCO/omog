@@ -552,14 +552,33 @@ async fn update_seed_rules_handler(
     Json(rule).into_response()
 }
 
+/// Upper bound for the whole hardware/drive probe behind GET /v1/setup.
+const SETUP_PROBE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(6);
+
 async fn get_setup_handler(State(st): State<AppState>) -> Response {
-    let cfg = st.cfg.read().expect("cfg lock");
-    let detected = cfg.detect_environment();
-    Json(json!({
-        "config": &*cfg,
-        "detected": detected
-    }))
-    .into_response()
+    // Clone the config under the lock, then probe hardware/drives off the async
+    // executor with a hard deadline so a slow mount or hung tool can never stall
+    // the Setup Wizard (or other requests) indefinitely.
+    let cfg = st.cfg.read().expect("cfg lock").clone();
+    let probe_cfg = cfg.clone();
+    let probe = tokio::task::spawn_blocking(move || probe_cfg.detect_environment());
+    match tokio::time::timeout(SETUP_PROBE_TIMEOUT, probe).await {
+        Ok(Ok(detected)) => Json(json!({
+            "config": cfg,
+            "detected": detected
+        }))
+        .into_response(),
+        Ok(Err(e)) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({ "error": format!("hardware scan failed: {e}") })),
+        )
+            .into_response(),
+        Err(_) => (
+            StatusCode::GATEWAY_TIMEOUT,
+            Json(json!({ "error": "hardware scan timed out; check mounted drives and retry" })),
+        )
+            .into_response(),
+    }
 }
 
 async fn post_setup_handler(

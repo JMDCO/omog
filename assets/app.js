@@ -2585,18 +2585,83 @@
     if (floorWrap) floorWrap.hidden = isSingle;
   }
 
+  const WIZ_SCAN_TIMEOUT_MS = 10000;
+  let wizScanSeq = 0;
+
+  function setWizardScanBadge(kind, text) {
+    const badge = $("#wiz-det-badge");
+    if (!badge) return;
+    badge.className = "pill" + (kind ? " " + kind : "");
+    badge.textContent = "";
+    if (kind === "scanning") {
+      const spin = document.createElement("span");
+      spin.className = "wiz-scan-spinner";
+      spin.setAttribute("aria-hidden", "true");
+      badge.appendChild(spin);
+    }
+    const label = document.createElement("span");
+    label.className = "wiz-scan-label";
+    label.textContent = text;
+    badge.appendChild(label);
+  }
+
+  function setWizardScanning() {
+    setWizardScanBadge("scanning", "Scanning…");
+    const errBox = $("#wiz-scan-error");
+    if (errBox) errBox.hidden = true;
+    const grid = $("#wiz-det-grid");
+    if (grid && !grid.children.length) {
+      grid.innerHTML = '<div class="wiz-det-item wiz-det-pending" style="grid-column:1 / -1"><span class="val muted">Gathering CPU, RAM, GPU, OS, and drive info…</span></div>';
+    }
+  }
+
+  function setWizardScanError(message) {
+    setWizardScanBadge("warn", "Scan failed");
+    const grid = $("#wiz-det-grid");
+    if (grid) grid.innerHTML = "";
+    const errBox = $("#wiz-scan-error");
+    const errText = $("#wiz-scan-error-text");
+    if (errText) errText.textContent = "Could not read this machine's hardware and drives: " + message + ". You can still fill in the fields below by hand, or retry the scan.";
+    if (errBox) errBox.hidden = false;
+    const strip = $("#wiz-drives-strip");
+    if (strip) {
+      strip.hidden = false;
+      strip.innerHTML = '<span class="wiz-drive-chip wiz-drive-chip-error">Drive scan unavailable · <button class="btn sm" type="button" data-wiz-scan-retry>Retry Scan</button></span>';
+    }
+  }
+
+  async function fetchSetupWithTimeout() {
+    const ctrl = typeof AbortController === "function" ? new AbortController() : null;
+    let timer = null;
+    const timeout = new Promise((_, reject) => {
+      timer = setTimeout(() => {
+        if (ctrl) ctrl.abort();
+        reject(new Error("the scan timed out after " + Math.round(WIZ_SCAN_TIMEOUT_MS / 1000) + "s"));
+      }, WIZ_SCAN_TIMEOUT_MS);
+    });
+    try {
+      return await Promise.race([api("/v1/setup", ctrl ? { signal: ctrl.signal } : undefined), timeout]);
+    } catch (err) {
+      if (err && err.name === "AbortError") throw new Error("the scan timed out");
+      throw err;
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
   function renderWizardDetectedCard(det) {
     const badge = $("#wiz-det-badge");
     const grid = $("#wiz-det-grid");
     const strip = $("#wiz-drives-strip");
     if (!det) return;
+    const errBox = $("#wiz-scan-error");
+    if (errBox) errBox.hidden = true;
 
     const vendorLabels = { amd: "AMD", nvidia: "NVIDIA", intel: "Intel", cpu: "CPU-Only" };
     const vLabel = vendorLabels[det.gpu_vendor] || "Generic";
     const memType = det.unified_memory ? "Unified Memory" : "Dedicated VRAM";
     if (badge) {
-      badge.className = "pill " + (det.gpu_vendor === "cpu" ? "warn" : "ok");
-      badge.textContent = vLabel + " · " + (det.gpu_vendor === "cpu" ? "System RAM" : memType);
+      setWizardScanBadge(det.gpu_vendor === "cpu" ? "warn" : "ok", vLabel + " · " + (det.gpu_vendor === "cpu" ? "System RAM" : memType));
     }
 
     let gpuDesc = det.gpu_name || "Unknown GPU";
@@ -2616,6 +2681,7 @@
         + "<div class=\"wiz-det-item\"><span class=\"lbl\">CPU</span><span class=\"val mono\">" + esc((det.cpu_cores || 1) + " cores · " + (det.cpu_arch || "unknown")) + "</span></div>"
         + "<div class=\"wiz-det-item\"><span class=\"lbl\">System RAM</span><span class=\"val mono\">" + esc(det.ram_gb ? det.ram_gb.toFixed(1) + " GB" : "Unknown") + "</span></div>"
         + "<div class=\"wiz-det-item\"><span class=\"lbl\">GPU / Accelerator</span><span class=\"val\">" + esc(gpuDesc) + "</span></div>"
+        + "<div class=\"wiz-det-item\"><span class=\"lbl\">Operating System</span><span class=\"val\">" + esc(det.os_name || "Unknown") + "</span></div>"
         + "<div class=\"wiz-det-item\"><span class=\"lbl\">Suggested Model Budget</span><span class=\"val mono\">" + esc(Math.round(det.recommended_vram_gb || 16) + " GB") + "</span></div>"
         + "<div class=\"wiz-det-item\" style=\"grid-column:1 / -1\"><span class=\"lbl\">Detected Drives</span><span class=\"val mono\">" + esc(drivesSummary) + "</span></div>";
     }
@@ -2779,11 +2845,30 @@
   }
 
   async function loadSetupWizard() {
+    const seq = ++wizScanSeq;
+    setWizardScanning();
+    let data;
     try {
-      const data = await api("/v1/setup");
-      const cfg = data.config || {};
-      const det = data.detected || {};
+      data = await fetchSetupWithTimeout();
+    } catch (err) {
+      if (seq !== wizScanSeq) return;
+      setWizardScanError((err && err.message) || "unknown error");
+      toast("Failed to load setup: " + ((err && err.message) || "unknown error"));
+      return;
+    }
+    if (seq !== wizScanSeq) return;
+    try {
+      const cfg = (data && data.config) || {};
+      const det = (data && data.detected) || null;
+      if (!det || typeof det !== "object") throw new Error("the daemon returned no hardware info");
       state.setupDetected = det;
+      // Render the hardware/drive scan first so a problem filling any form field
+      // can never leave the detected card stuck on "Scanning…".
+      try {
+        renderWizardDetectedCard(det);
+      } catch (renderErr) {
+        setWizardScanError("could not display the scan result (" + renderErr.message + ")");
+      }
       const isFirstRun = cfg.setup_completed === false;
 
       if (isFirstRun && !state.firstRunSkipped) {
@@ -2816,10 +2901,10 @@
       if ($("#wiz-vetting-warn")) $("#wiz-vetting-warn").hidden = $("#wiz-vetting").checked;
       if ($("#wiz-restart-banner")) $("#wiz-restart-banner").hidden = true;
 
-      renderWizardDetectedCard(det);
       syncWizardLayoutVisibility();
       setWizardStep(1);
     } catch (err) {
+      if (!state.setupDetected) setWizardScanError((err && err.message) || "unknown error");
       toast("Failed to load setup: " + err.message);
     }
   }
@@ -4988,6 +5073,15 @@
     $("#wiz-giveback").addEventListener("change", () => updateWizardInfo("giveback"));
     if ($("#btn-wiz-use-detected")) {
       $("#btn-wiz-use-detected").addEventListener("click", applyDetectedDefaultsToWizard);
+    }
+    if ($("#btn-wiz-scan-retry")) {
+      $("#btn-wiz-scan-retry").addEventListener("click", () => loadSetupWizard());
+    }
+    if ($("#wiz-drives-strip")) {
+      $("#wiz-drives-strip").addEventListener("click", (e) => {
+        const btn = e.target && e.target.closest ? e.target.closest("[data-wiz-scan-retry]") : null;
+        if (btn) loadSetupWizard();
+      });
     }
     const wizScreen = $("#screen-onboarding");
     if (wizScreen) {

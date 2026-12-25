@@ -3864,3 +3864,60 @@ body.wizard-active #screen-onboarding {
   max-width: 100%;
 }
 .about-links, .about-built, .about-doc-links { min-width: 0; max-width: 100%; }
+
+/* Setup Wizard hardware/drive scan: animated "Scanning…" pill + inline error/retry */
+.pill.scanning {
+  color: var(--omog-accent, var(--omog-text-strong));
+  border-color: color-mix(in srgb, var(--omog-accent, var(--omog-text-strong)) 55%, var(--omog-bg));
+}
+.wiz-scan-spinner {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  flex: 0 0 auto;
+  border-radius: 50%;
+  border: 2px solid color-mix(in srgb, currentColor 30%, transparent);
+  border-top-color: currentColor;
+  animation: wiz-scan-spin 0.8s linear infinite;
+}
+@keyframes wiz-scan-spin {
+  to { transform: rotate(360deg); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .wiz-scan-spinner {
+    animation: none;
+    border-top-color: color-mix(in srgb, currentColor 30%, transparent);
+    background: currentColor;
+  }
+}
+[data-theme="high-contrast"] .pill.scanning {
+  color: var(--omog-text-strong);
+  border: 2px solid currentColor;
+  font-weight: 700;
+}
+[data-theme="high-contrast"] .wiz-scan-spinner {
+  border-width: 2.5px;
+}
+.wiz-scan-error {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  padding: 8px 10px;
+  border: var(--omog-border-w) solid color-mix(in srgb, var(--omog-warn) 60%, var(--omog-bg));
+  border-radius: var(--omog-radius-1);
+  background: var(--omog-warn-soft);
+  color: var(--omog-text-strong);
+  font-size: var(--omog-fs-sm);
+  line-height: 1.45;
+}
+.wiz-scan-error[hidden] { display: none; }
+.wiz-scan-error > span {
+  flex: 1 1 220px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.wiz-drive-chip-error {
+  border-color: color-mix(in srgb, var(--omog-warn) 60%, var(--omog-bg));
+  flex-wrap: wrap;
+}
