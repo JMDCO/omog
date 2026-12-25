@@ -2012,8 +2012,11 @@ fn render_active_search_box(f: &mut Frame, area: Rect, query: &str, pal: &Pal) {
         .fg(contrast_fg_on(pal.accent))
         .bg(pal.accent)
         .add_modifier(Modifier::BOLD);
+    // Fill every single cell of the inner rect solid with the accent background,
+    // and use a thin caret (`▏`) so a light-theme foreground never visually splits the bar.
+    f.buffer_mut().set_style(inner, fill);
     f.render_widget(
-        Paragraph::new(Line::from(format!(" Search: {query}█"))).style(fill),
+        Paragraph::new(Line::from(format!(" Search: {query}▏"))).style(fill),
         inner,
     );
 }
@@ -3853,7 +3856,7 @@ mod tests {
         assert!(st.search_mode);
         assert_eq!(st.tab, Tab::Search, "/ on 2 SEARCH stays on 2 SEARCH");
         let screen = draw_sized(&mut t, &mut st);
-        assert!(screen.contains("Search: █"), "{screen}");
+        assert!(screen.contains("Search: ▏"), "{screen}");
         assert!(!screen.contains("Enter: search"), "no instructional clutter inside active search box\n{screen}");
 
         type_text(&mut st, &db, "unsloth");
@@ -3862,7 +3865,7 @@ mod tests {
         assert_eq!(st.drops_state.offset(), 0);
         assert_eq!(st.inspected.as_ref().map(|v| v.item.org.as_str()), Some("unsloth"));
         let screen = draw_sized(&mut t, &mut st);
-        assert!(screen.contains("Search: unsloth█"), "{screen}");
+        assert!(screen.contains("Search: unsloth▏"), "{screen}");
         assert!(screen.contains("unsloth/Qwen3-32B-GGUF"), "match visible\n{screen}");
         assert!(!screen.contains("org/model-00"), "non-matches filtered out\n{screen}");
         assert!(screen.contains("unsloth / Qwen3-32B-GGUF"), "inspect synced\n{screen}");
@@ -3888,7 +3891,7 @@ mod tests {
         assert!(st.drops.is_empty());
         assert!(st.inspected.is_none());
         let screen = draw_sized(&mut t, &mut st);
-        assert!(screen.contains("Search: zzzz-no-match█"), "{screen}");
+        assert!(screen.contains("Search: zzzz-no-match▏"), "{screen}");
         assert!(screen.contains("No matches for \"zzzz-no-match\" — press Esc to clear"), "{screen}");
 
         press(&mut st, &db, KeyCode::Esc);
@@ -3924,7 +3927,7 @@ mod tests {
         assert!(screen.contains("filter: \"unsloth\""), "{screen}");
         assert!(screen.contains(&format!("2 / {total} matches")), "{screen}");
         assert!(screen.contains("Esc: clear filter"), "{screen}");
-        assert!(!screen.contains("Search: unsloth█"), "{screen}");
+        assert!(!screen.contains("Search: unsloth▏"), "{screen}");
 
         assert_eq!(st.selected_drop, 0);
         press(&mut st, &db, KeyCode::Down);
@@ -3989,7 +3992,7 @@ mod tests {
             assert!(st.search_mode);
             type_text(&mut st, &db, "unsloth");
             let screen = draw_sized(&mut t, &mut st);
-            assert!(screen.contains("Search: unsloth█"), "{screen}");
+            assert!(screen.contains("Search: unsloth▏"), "{screen}");
             assert!(screen.contains("unsloth/Qwen3-32B-GGUF"), "{screen}");
         }
         // Library and News: / filters that tab instead.
