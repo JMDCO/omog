@@ -1918,6 +1918,12 @@ select:focus-visible, .chip-select:focus-visible {
   background: var(--omog-bg-sunken);
   scrollbar-width: thin;
   scrollbar-color: var(--omog-border-strong) transparent;
+  padding-top: 14px;
+}
+/* Step progress stays pinned above the scrollable step body (and keeps its full width,
+   so the chips don't rewrap when the body's scrollbar appears). */
+#screen-onboarding > .wizard-panel > .wizard-steps-bar {
+  padding: 18px 20px 0;
 }
 .titem {
   padding: 8px 10px;
@@ -3920,4 +3926,44 @@ body.wizard-active #screen-onboarding {
 .wiz-drive-chip-error {
   border-color: color-mix(in srgb, var(--omog-warn) 60%, var(--omog-bg));
   flex-wrap: wrap;
+}
+
+/* ==========================================================================
+   DBS-78 · Setup Wizard: keep the Previous / Next / Finish footer inside the card.
+   .panel sets min-height: 0, so the wizard card (a grid item of #screen-onboarding,
+   whose height is 100% of main) could shrink below its content on shorter or
+   narrower viewports, and the step body + footer spilled past the card's bottom
+   border. Cap the card to the screen, pin the header and footer, and let only the
+   step body scroll.
+   ========================================================================== */
+#screen-onboarding.active {
+  min-height: 0;
+  max-height: 100%;
+  grid-template-rows: minmax(0, auto);
+  align-content: start;
+}
+#screen-onboarding > .wizard-panel {
+  max-height: 100%;
+  min-height: 0;
+  overflow: hidden;
+}
+#screen-onboarding > .wizard-panel > .panel-head,
+#screen-onboarding > .wizard-panel > .wizard-steps-bar,
+#screen-onboarding > .wizard-panel > .wizard-foot {
+  flex: 0 0 auto;
+}
+#screen-onboarding > .wizard-panel > .wizard-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-color: var(--omog-border-strong) transparent;
+  padding-top: 14px;
+}
+/* Step progress stays pinned above the scrollable step body (and keeps its full width,
+   so the chips don't rewrap when the body's scrollbar appears). */
+#screen-onboarding > .wizard-panel > .wizard-steps-bar {
+  padding: 18px 20px 0;
 }
