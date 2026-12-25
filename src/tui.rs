@@ -385,7 +385,6 @@ pub struct TuiState {
     pub search_live_ready: bool,
     search_seq: u64,
     search_spinner: usize,
-    search_debounce: Option<Instant>,
     live_search_rx: Option<std::sync::mpsc::Receiver<LiveSearchDone>>,
 }
 
@@ -473,7 +472,6 @@ impl TuiState {
             search_live_ready: false,
             search_seq: 0,
             search_spinner: 0,
-            search_debounce: None,
             live_search_rx: None,
         };
         st.refresh(db)?;
@@ -1045,26 +1043,16 @@ impl TuiState {
         self.search_seq = self.search_seq.wrapping_add(1);
         self.search_loading = false;
         self.search_live_ready = false;
-        self.search_debounce = None;
         self.live_search_rx = None;
     }
 
-    pub fn schedule_live_search(&mut self) {
-        if !self.search_filter_active() {
-            self.cancel_live_search();
-            return;
-        }
+    pub fn on_search_input_edited(&mut self) {
         if self.live_search_enabled {
-            // Match Web UI: do not prematurely dump cached SQLite rows on keystroke 1;
-            // wait for the live /v1/drops?live=1 search response.
-            self.search_seq = self.search_seq.wrapping_add(1);
-            self.search_live_ready = false;
-            self.search_loading = true;
-            self.live_search_rx = None;
+            // Wait for Enter before running live search; clear any prior results while editing.
+            self.cancel_live_search();
             self.drops.clear();
             self.drop_match_reasons.clear();
             self.inspected = None;
-            self.search_debounce = Some(Instant::now() + Duration::from_millis(350));
         }
     }
 
@@ -1086,7 +1074,6 @@ impl TuiState {
         let seq = self.search_seq;
         self.search_live_ready = false;
         self.search_loading = true;
-        self.search_debounce = None;
         self.drops.clear();
         self.drop_match_reasons.clear();
         self.inspected = None;
@@ -1138,11 +1125,6 @@ impl TuiState {
     }
 
     pub fn poll_live_search(&mut self, db: &Database) -> Result<()> {
-        if let Some(deadline) = self.search_debounce
-            && Instant::now() >= deadline
-        {
-            self.start_live_search();
-        }
         let mut completed = None;
         if let Some(rx) = &self.live_search_rx {
             while let Ok(msg) = rx.try_recv() {
@@ -1178,7 +1160,7 @@ impl TuiState {
             InputTarget::Search => {
                 self.reset_pane(Pane::Drops);
                 self.reset_pane(Pane::Inspect);
-                self.schedule_live_search();
+                self.on_search_input_edited();
                 self.refresh(db)
             }
             InputTarget::Library => {
@@ -2016,6 +1998,8 @@ fn render_search_strip(f: &mut Frame, area: Rect, st: &TuiState, pal: &Pal) {
     if st.search_mode && st.input_target == InputTarget::Search {
         let status = if st.search_loading {
             format!("  [ {spin} searching live… ]  ")
+        } else if st.live_search_enabled && st.search_filter_active() && !st.search_live_ready {
+            "  [ press Enter to search ]  ".to_string()
         } else if st.search_filter_active() {
             format!("  [ {} ]  ", st.search_match_label())
         } else {
@@ -2506,7 +2490,7 @@ fn render_results(f: &mut Frame, area: Rect, st: &mut TuiState, pal: &Pal) {
         );
         return;
     }
-    if (st.search_loading || (st.live_search_enabled && !st.search_live_ready)) && st.drops.is_empty() {
+    if st.search_loading && st.drops.is_empty() {
         let inner = b.inner(area);
         f.render_widget(b, area);
         st.drops_state.select(None);
@@ -2518,6 +2502,27 @@ fn render_results(f: &mut Frame, area: Rect, st: &mut TuiState, pal: &Pal) {
                 Line::from(Span::styled(
                     format!("Searching live hubs for \"{}\"…", st.search_query.trim()),
                     Style::default().fg(pal.accent).add_modifier(Modifier::BOLD),
+                )),
+                Line::from(Span::styled(
+                    "OpenFace · Bit Face · NostrFace · Swarm Finder · HF · GitHub",
+                    Style::default().fg(pal.fg),
+                )),
+            ],
+        );
+        return;
+    }
+    if st.live_search_enabled && !st.search_live_ready && st.drops.is_empty() {
+        let inner = b.inner(area);
+        f.render_widget(b, area);
+        st.drops_state.select(None);
+        *st.drops_state.offset_mut() = 0;
+        centered_message(
+            f,
+            inner,
+            vec![
+                Line::from(Span::styled(
+                    format!("Press Enter to search live hubs for \"{}\"", st.search_query.trim()),
+                    Style::default().fg(pal.strong).add_modifier(Modifier::BOLD),
                 )),
                 Line::from(Span::styled(
                     "OpenFace · Bit Face · NostrFace · Swarm Finder · HF · GitHub",
@@ -3942,16 +3947,18 @@ mod tests {
 
         press(&mut st, &db, KeyCode::Char('/'));
         type_text(&mut st, &db, "unsloth");
-        // Before live /v1/drops?live=1 completes, cached local rows must NOT appear instantaneously.
-        assert!(st.search_loading, "live search should be pending/loading while typing");
+        // Typing must NOT auto-fire live search or dump cached local rows before Enter.
+        assert!(st.search_mode);
+        assert!(!st.search_loading, "live search must wait for Enter");
         assert!(!st.search_live_ready);
-        assert!(st.drops.is_empty(), "must not prematurely dump cached SQLite rows before live response");
+        assert!(st.drops.is_empty(), "must not prematurely dump cached SQLite rows while typing");
         let screen = draw_sized(&mut t, &mut st);
-        assert!(screen.contains("Searching live hubs for \"unsloth\""), "{screen}");
+        assert!(screen.contains("Press Enter to search live hubs for \"unsloth\""), "{screen}");
         assert!(!screen.contains("unsloth/Qwen3-32B-GGUF"), "{screen}");
 
         // Esc cancels and returns cleanly to idle.
         press(&mut st, &db, KeyCode::Esc);
+        assert!(!st.search_mode);
         assert!(!st.search_loading);
         assert!(!st.search_live_ready);
         assert!(st.drops.is_empty());
