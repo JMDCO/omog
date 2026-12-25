@@ -4,7 +4,7 @@ use crate::db::{Database, SeedRule};
 use crate::error::{OmogError, Result};
 use crate::mcp::{JsonRpcRequest, handle_rpc};
 use crate::theme::{ThemePalette, spawn_theme_watcher};
-use crate::web::{APP_CSS, APP_JS, ICON_SVG, INDEX_HTML, TOKENS_CSS, WORDMARK_SVG};
+use crate::web::{APP_CSS, APP_JS, AVATAR_DAEDALUS_WEBP, AVATAR_DAVINCI_WEBP, AVATAR_GIGI_WEBP, AVATAR_HEPHAESTUS_WEBP, AVATAR_MIMIR_WEBP, ICON_SVG, INDEX_HTML, TOKENS_CSS, WORDMARK_SVG};
 use axum::extract::{Path as AxumPath, Query, State};
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::sse::{Event, KeepAlive, Sse};
@@ -173,6 +173,11 @@ pub fn build_router(state: AppState) -> Router {
         .route("/assets/tokens.css", get(tokens_css_handler))
         .route("/assets/app.css", get(app_css_handler))
         .route("/assets/app.js", get(app_js_handler))
+        .route("/assets/avatars/gigi.webp", get(avatar_gigi_handler))
+        .route("/assets/avatars/daedalus.webp", get(avatar_daedalus_handler))
+        .route("/assets/avatars/davinci.webp", get(avatar_davinci_handler))
+        .route("/assets/avatars/hephaestus.webp", get(avatar_hephaestus_handler))
+        .route("/assets/avatars/mimir.webp", get(avatar_mimir_handler))
         .route("/v1/theme.css", get(theme_css_handler))
         .route("/theme/omarchy-live.css", get(theme_live_css_handler))
         .route("/v1/health", get(health_handler))
@@ -276,6 +281,40 @@ async fn app_js_handler() -> Response {
         APP_JS,
     )
         .into_response()
+}
+
+fn avatar_webp_response(bytes: &'static [u8]) -> Response {
+    (
+        [
+            (header::CONTENT_TYPE, HeaderValue::from_static("image/webp")),
+            (
+                header::CACHE_CONTROL,
+                HeaderValue::from_static("public, max-age=86400"),
+            ),
+        ],
+        bytes,
+    )
+        .into_response()
+}
+
+async fn avatar_gigi_handler() -> Response {
+    avatar_webp_response(AVATAR_GIGI_WEBP)
+}
+
+async fn avatar_daedalus_handler() -> Response {
+    avatar_webp_response(AVATAR_DAEDALUS_WEBP)
+}
+
+async fn avatar_davinci_handler() -> Response {
+    avatar_webp_response(AVATAR_DAVINCI_WEBP)
+}
+
+async fn avatar_hephaestus_handler() -> Response {
+    avatar_webp_response(AVATAR_HEPHAESTUS_WEBP)
+}
+
+async fn avatar_mimir_handler() -> Response {
+    avatar_webp_response(AVATAR_MIMIR_WEBP)
 }
 
 fn css_no_store(css: String) -> Response {
@@ -5684,4 +5723,84 @@ mod phase3_bugfix_tests {
         assert_eq!(*rx.borrow(), "UI restart request");
     }
 
+}
+
+#[cfg(test)]
+mod about_avatar_tests {
+    use super::*;
+    use crate::adapters::seed_offline_catalog;
+    use axum::body::Body;
+    use axum::http::Request;
+    use tower::ServiceExt;
+
+    fn app() -> Router {
+        let db = Database::open_in_memory().unwrap();
+        seed_offline_catalog(&db).unwrap();
+        let (tx, _) = broadcast::channel(16);
+        build_router(AppState::new(OmogConfig::default(), db, tx))
+    }
+
+    async fn text(app: Router, uri: &str) -> String {
+        let resp = app
+            .oneshot(Request::builder().uri(uri).body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        String::from_utf8(
+            axum::body::to_bytes(resp.into_body(), 1 << 22)
+                .await
+                .unwrap()
+                .to_vec(),
+        )
+        .unwrap()
+    }
+
+    #[tokio::test]
+    async fn about_avatars_are_served_as_embedded_webp() {
+        let app = app();
+        for name in ["gigi", "daedalus", "davinci", "hephaestus", "mimir"] {
+            let uri = format!("/assets/avatars/{name}.webp");
+            let resp = app
+                .clone()
+                .oneshot(Request::builder().uri(&uri).body(Body::empty()).unwrap())
+                .await
+                .unwrap();
+            assert_eq!(resp.status(), StatusCode::OK, "{uri}");
+            assert_eq!(resp.headers()[header::CONTENT_TYPE], "image/webp", "{uri}");
+            assert_eq!(
+                resp.headers()[header::CACHE_CONTROL],
+                "public, max-age=86400",
+                "{uri}"
+            );
+            let bytes = axum::body::to_bytes(resp.into_body(), 1 << 20).await.unwrap();
+            assert!(bytes.len() > 12, "{uri} empty");
+            assert_eq!(&bytes[0..4], b"RIFF", "{uri} not RIFF");
+            assert_eq!(&bytes[8..12], b"WEBP", "{uri} not WEBP");
+        }
+    }
+
+    #[tokio::test]
+    async fn about_modal_shows_final_beta_copy() {
+        let html = text(app(), "/").await;
+        assert!(html.contains(">Omog v0.1.0-beta</p>"));
+        assert!(!html.contains("clean-room Rust</p>"));
+        assert!(!html.contains("Omarchy Live Theme"));
+        assert!(html.contains("A one-stop-shop for the sovereign AI movement."));
+        assert!(html.contains("License: MITNC-1.1 (MIT + No Capture)"));
+        for url in [
+            "https://github.com/JMDCO/omog\"",
+            "https://github.com/JMDCO/omog/blob/main/README.md",
+            "https://github.com/JMDCO/omog/blob/main/LICENSE",
+            "https://github.com/JMDCO/omog/blob/main/ROADMAP.md",
+            "https://github.com/JMDCO/omog/blob/main/CONTRIBUTING.md",
+            "https://github.com/JMDCO/omog/blob/main/CLA.md",
+        ] {
+            assert!(html.contains(url), "missing {url}");
+        }
+        assert!(html.contains("about-monogram"));
+        for name in ["gigi", "daedalus", "davinci", "hephaestus", "mimir"] {
+            assert!(html.contains(&format!("/assets/avatars/{name}.webp")));
+        }
+        let js = text(app(), "/assets/app.js").await;
+        assert!(!js.contains("clean-room Rust"));
+    }
 }

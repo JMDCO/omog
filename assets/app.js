@@ -352,9 +352,8 @@
   }
 
   function openAbout(trigger) {
-    if (state.health && state.health.version) {
-      $("#about-version").textContent = "Omog v" + state.health.version + " · MITNC-1.1 (MIT + No Capture) · clean-room Rust";
-    }
+    /* The About version line is fixed beta copy ("Omog v0.1.0-beta"); do not
+       overwrite it with the daemon's crate version. */
     openBackdrop("about-backdrop", trigger, ".modal-x");
   }
 

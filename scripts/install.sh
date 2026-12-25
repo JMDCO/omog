@@ -8,7 +8,7 @@
 # Optionally offers a single interactive prompt to allow BitTorrent port 6881 in ufw.
 set -euo pipefail
 
-OMOG_REPO="${OMOG_REPO:-omog-project/omog}"
+OMOG_REPO="${OMOG_REPO:-JMDCO/omog}"
 OMOG_REF="${OMOG_REF:-main}"
 BIN_DIR="${HOME}/.local/bin"
 SYSTEMD_USER_DIR="${XDG_CONFIG_HOME:-${HOME}/.config}/systemd/user"

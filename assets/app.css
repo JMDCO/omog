@@ -3695,3 +3695,158 @@ body.first-run-wizard #screen-onboarding {
   .footer .grp.status { flex-wrap: wrap; }
   .footer .foot-widget { padding: 2px 7px 3px; }
 }
+
+/* ==========================================================================
+   About modal · pre-beta copy, Built with, project links, contributors
+   ========================================================================== */
+.about-modal { width: min(92vw, 720px); }
+.about-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  overscroll-behavior: contain;
+}
+.about-modal > .modal-head,
+.about-modal > .modal-foot { flex: 0 0 auto; }
+.about-built {
+  margin: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 8px;
+  font-family: var(--font-mono);
+  font-size: var(--omog-fs-sm);
+  color: var(--omog-text);
+}
+.about-built-label { color: var(--omog-text-muted); }
+.about-built a { color: var(--omog-accent); text-decoration: underline; text-underline-offset: 3px; }
+.about-built a:hover { color: var(--omog-text-strong); }
+.about-built .sep { color: var(--omog-text-faint); }
+.about-doc-links { display: flex; flex-wrap: wrap; gap: 8px; }
+.about-doc-links .btn {
+  text-decoration: none;
+  font-family: var(--font-mono);
+  font-size: var(--omog-fs-sm);
+  padding: 4px 12px;
+  border-radius: 999px;
+}
+.about-credits {
+  border-top: var(--omog-border-w) solid var(--omog-border);
+  padding-top: 14px;
+}
+.about-credits h3 {
+  margin: 0 0 12px;
+  font-family: var(--font-mono);
+  font-size: var(--omog-fs-sm);
+  font-weight: 600;
+  letter-spacing: var(--omog-track-label);
+  text-transform: uppercase;
+  color: var(--omog-text-strong);
+}
+.about-people {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px 16px;
+}
+.about-people li { display: flex; align-items: center; gap: 12px; min-width: 0; }
+.about-avatar {
+  width: 48px;
+  height: 48px;
+  flex: 0 0 48px;
+  border-radius: 50%;
+  object-fit: cover;
+  display: block;
+  border: 2px solid var(--omog-border-strong);
+  background: var(--omog-bg-sunken);
+}
+.about-monogram {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-family: var(--font-mono);
+  font-weight: 700;
+  font-size: 1rem;
+  letter-spacing: 0.04em;
+  color: var(--omog-text-strong);
+  background: var(--omog-surface-2);
+}
+.about-person { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.about-person strong { color: var(--omog-text-strong); font-weight: 600; }
+.about-person span {
+  color: var(--omog-text-muted);
+  font-size: var(--omog-fs-sm);
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+.about-built a:focus-visible,
+.about-doc-links a:focus-visible {
+  outline: 3px solid var(--omog-focus);
+  outline-offset: 2px;
+}
+@media (max-width: 720px) {
+  .about-people { grid-template-columns: minmax(0, 1fr); }
+  .about-brand svg { height: 48px; }
+  .about-body { padding: 14px 16px 16px; }
+}
+[data-theme="high-contrast"] .about-avatar {
+  border-width: 3px;
+  border-color: var(--omog-text-strong);
+}
+[data-theme="high-contrast"] .about-credits { border-top-width: 2px; }
+
+/* ==========================================================================
+   Vitals widgets · wrap long labels, values, and paths instead of overflowing
+   the right edge of a widget. Desktop side-by-side columns are unchanged;
+   text only wraps when it would not fit.
+   ========================================================================== */
+.vital-boxes .vbox { min-width: 0; max-width: 100%; }
+.vital-boxes .vbox .lbl,
+.vital-boxes .vbox .val,
+.vital-boxes .vbox .sub,
+.vital-boxes[data-count] .vbox .lbl,
+.vital-boxes[data-count] .vbox .val,
+.vital-boxes[data-count] .vbox .sub {
+  min-width: 0;
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+.vital-boxes .vbox.throughput .val,
+.vital-boxes[data-count] .vbox.throughput .val {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+.vital-boxes .vbox .val small,
+.vital-boxes .vbox .val span { overflow-wrap: anywhere; }
+
+.footer .grp.status { min-width: 0; max-width: 100%; }
+.footer .foot-widget {
+  min-width: 0;
+  max-width: 100%;
+  white-space: normal;
+}
+.footer .foot-widget .fw-lbl,
+.footer .foot-widget .fw-val {
+  min-width: 0;
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+.footer .foot-widget .fw-val { flex-wrap: wrap; }
+
+/* About modal · narrow + High-Contrast (larger type): let the license pill and
+   grid children shrink and wrap instead of widening the body past its edge. */
+.about-body > * { min-width: 0; max-width: 100%; }
+.about-links .pill {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  max-width: 100%;
+}
+.about-links, .about-built, .about-doc-links { min-width: 0; max-width: 100%; }

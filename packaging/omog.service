@@ -1,6 +1,6 @@
 [Unit]
 Description=Omog P2P AI Hub Daemon
-Documentation=https://github.com/omog-project/omog
+Documentation=https://github.com/JMDCO/omog
 After=network-online.target
 Wants=network-online.target
 

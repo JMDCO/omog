@@ -51,7 +51,7 @@ Installs `~/.local/bin/omog`, enables the `systemd --user` daemon (`Restart=alwa
 ./scripts/install.sh
 
 # Or directly as a one-liner from GitHub:
-curl -fsSL https://raw.githubusercontent.com/omog-project/omog/main/scripts/install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/JMDCO/omog/main/scripts/install.sh | bash
 ```
 
 ### 2. Arch / Omarchy native package (`PKGBUILD`)
