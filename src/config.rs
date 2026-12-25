@@ -48,6 +48,9 @@ pub fn normalize_dashboard_vitals(list: &[String]) -> Result<Vec<String>> {
 /// Default public BitTorrent announce trackers included when creating new .torrent files.
 pub fn default_public_trackers() -> Vec<String> {
     [
+        "udp://tracker.openface.co:6969/announce",
+        "udp://tracker.nostrface.co:6969/announce",
+        "udp://tracker.pirateface.co:6969/announce",
         "udp://tracker.opentrackr.org:1337/announce",
         "udp://open.stealth.si:80/announce",
         "udp://tracker.torrent.eu.org:451/announce",
@@ -146,6 +149,9 @@ pub fn tracker_scheme(url: &str) -> &'static str {
 
 pub fn default_tracker_entries() -> Vec<TrackerEntry> {
     [
+        ("udp://tracker.openface.co:6969/announce", "OpenFace"),
+        ("udp://tracker.nostrface.co:6969/announce", "NostrFace"),
+        ("udp://tracker.pirateface.co:6969/announce", "PirateFace"),
         ("udp://tracker.opentrackr.org:1337/announce", "OpenTrackr"),
         ("udp://open.stealth.si:80/announce", "Open Stealth"),
         ("udp://tracker.torrent.eu.org:451/announce", "Torrent.eu.org"),
@@ -1629,5 +1635,61 @@ NVIDIA GeForce RTX 3090, 24576
         let cpu_unknown = compute_cpu_fallback(0.0);
         assert_eq!(cpu_unknown.recommended_vram_gb, 16.0);
         assert_ne!(cpu_unknown.recommended_vram_gb, 110.0);
+    }
+
+    #[test]
+    fn default_trackers_list_ai_hub_trackers_first_then_generic_public() {
+        let expected = vec![
+            "udp://tracker.openface.co:6969/announce",
+            "udp://tracker.nostrface.co:6969/announce",
+            "udp://tracker.pirateface.co:6969/announce",
+            "udp://tracker.opentrackr.org:1337/announce",
+            "udp://open.stealth.si:80/announce",
+            "udp://tracker.torrent.eu.org:451/announce",
+            "udp://open.demonii.com:1337/announce",
+            "udp://exodus.desync.com:6969/announce",
+            "https://tracker.tamersunion.org:443/announce",
+        ];
+        assert_eq!(default_public_trackers(), expected);
+
+        let entries = default_tracker_entries();
+        let entry_urls: Vec<String> = entries.iter().map(|t| t.url.clone()).collect();
+        assert_eq!(entry_urls, expected);
+        assert!(entries.iter().all(|t| t.builtin && t.enabled));
+        let names: Vec<&str> = entries.iter().take(3).map(|t| t.name.as_deref().unwrap_or("")).collect();
+        assert_eq!(names, vec!["OpenFace", "NostrFace", "PirateFace"]);
+
+        // Fresh config: all 9 defaults active, in order, and shown in Settings -> 07.
+        let cfg = OmogConfig::default();
+        assert_eq!(cfg.default_trackers, expected);
+        assert_eq!(cfg.active_trackers(), expected);
+        let resolved_urls: Vec<String> = cfg.resolved_trackers().into_iter().map(|t| t.url).collect();
+        assert_eq!(resolved_urls, expected);
+
+        // Legacy config.toml that persists the previous 6 generic defaults (no structured
+        // trackers): the 3 AI-hub trackers are listed first but stay disabled until the
+        // persisted default_trackers list is updated.
+        let legacy: OmogConfig = toml::from_str(
+            r#"default_trackers = [
+                "udp://tracker.opentrackr.org:1337/announce",
+                "udp://open.stealth.si:80/announce",
+                "udp://tracker.torrent.eu.org:451/announce",
+                "udp://open.demonii.com:1337/announce",
+                "udp://exodus.desync.com:6969/announce",
+                "https://tracker.tamersunion.org:443/announce",
+            ]"#,
+        )
+        .unwrap();
+        let resolved = legacy.resolved_trackers();
+        let legacy_urls: Vec<String> = resolved.iter().map(|t| t.url.clone()).collect();
+        assert_eq!(legacy_urls, expected);
+        assert!(resolved[..3].iter().all(|t| !t.enabled && t.builtin));
+        assert!(resolved[3..].iter().all(|t| t.enabled && t.builtin));
+
+        // Same legacy file once default_trackers is updated to include the 3 AI-hub trackers.
+        let mut updated = legacy.clone();
+        updated.default_trackers = expected.iter().map(|s| s.to_string()).collect();
+        assert_eq!(updated.active_trackers(), expected);
+        assert!(updated.resolved_trackers().iter().all(|t| t.enabled && t.builtin));
     }
 }

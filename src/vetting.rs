@@ -509,3 +509,44 @@ pub async fn stop_seeding_library_item(
         vetting_status: entry.vetting_status,
     })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn generated_torrent_and_magnet_embed_all_nine_default_trackers_in_order() {
+        let tmp = tempfile::tempdir().unwrap();
+        let file = tmp.path().join("model.gguf");
+        std::fs::write(&file, vec![7u8; 64 * 1024]).unwrap();
+
+        let trackers = crate::config::OmogConfig::default().active_trackers();
+        assert_eq!(trackers.len(), 9);
+        let (bytes, magnet) = generate_torrent(&file, &trackers).await.unwrap();
+        let text = String::from_utf8_lossy(&bytes);
+
+        let mut last_torrent = 0usize;
+        let mut last_magnet = 0usize;
+        for (i, tr) in trackers.iter().enumerate() {
+            let pos = text.find(tr.as_str()).unwrap_or_else(|| panic!(".torrent missing {tr}"));
+            if i > 0 {
+                assert!(pos > last_torrent, ".torrent tracker order wrong at {tr}");
+            }
+            last_torrent = pos;
+
+            let enc = format!("tr={}", percent_encode_uri_component(tr));
+            let mpos = magnet.find(&enc).unwrap_or_else(|| panic!("magnet missing {tr}"));
+            if i > 0 {
+                assert!(mpos > last_magnet, "magnet tracker order wrong at {tr}");
+            }
+            last_magnet = mpos;
+        }
+        for hub in [
+            "udp://tracker.openface.co:6969/announce",
+            "udp://tracker.nostrface.co:6969/announce",
+            "udp://tracker.pirateface.co:6969/announce",
+        ] {
+            assert!(trackers[..3].contains(&hub.to_string()));
+        }
+    }
+}
