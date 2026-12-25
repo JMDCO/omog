@@ -4,7 +4,7 @@ use crate::db::{Database, SeedRule};
 use crate::error::{OmogError, Result};
 use crate::mcp::{JsonRpcRequest, handle_rpc};
 use crate::theme::{ThemePalette, spawn_theme_watcher};
-use crate::web::{APP_CSS, APP_JS, AVATAR_DAEDALUS_WEBP, AVATAR_DAVINCI_WEBP, AVATAR_GIGI_WEBP, AVATAR_HEPHAESTUS_WEBP, AVATAR_MIMIR_WEBP, ICON_SVG, INDEX_HTML, TOKENS_CSS, WORDMARK_SVG};
+use crate::web::{APP_CSS, APP_JS, AVATAR_DAEDALUS_WEBP, AVATAR_DAVINCI_WEBP, AVATAR_GIGI_WEBP, AVATAR_HEPHAESTUS_WEBP, AVATAR_MICK_WEBP, AVATAR_MIMIR_WEBP, ICON_SVG, INDEX_HTML, TOKENS_CSS, WORDMARK_SVG};
 use axum::extract::{Path as AxumPath, Query, State};
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::sse::{Event, KeepAlive, Sse};
@@ -178,6 +178,7 @@ pub fn build_router(state: AppState) -> Router {
         .route("/assets/avatars/davinci.webp", get(avatar_davinci_handler))
         .route("/assets/avatars/hephaestus.webp", get(avatar_hephaestus_handler))
         .route("/assets/avatars/mimir.webp", get(avatar_mimir_handler))
+        .route("/assets/avatars/mick.webp", get(avatar_mick_handler))
         .route("/v1/theme.css", get(theme_css_handler))
         .route("/theme/omarchy-live.css", get(theme_live_css_handler))
         .route("/v1/health", get(health_handler))
@@ -315,6 +316,10 @@ async fn avatar_hephaestus_handler() -> Response {
 
 async fn avatar_mimir_handler() -> Response {
     avatar_webp_response(AVATAR_MIMIR_WEBP)
+}
+
+async fn avatar_mick_handler() -> Response {
+    avatar_webp_response(AVATAR_MICK_WEBP)
 }
 
 fn css_no_store(css: String) -> Response {
@@ -5776,7 +5781,7 @@ mod about_avatar_tests {
     #[tokio::test]
     async fn about_avatars_are_served_as_embedded_webp() {
         let app = app();
-        for name in ["gigi", "daedalus", "davinci", "hephaestus", "mimir"] {
+        for name in ["gigi", "daedalus", "davinci", "hephaestus", "mimir", "mick"] {
             let uri = format!("/assets/avatars/{name}.webp");
             let resp = app
                 .clone()
@@ -5800,23 +5805,25 @@ mod about_avatar_tests {
     #[tokio::test]
     async fn about_modal_shows_final_beta_copy() {
         let html = text(app(), "/").await;
-        assert!(html.contains(">Omog v0.1.0-beta</p>"));
+        assert!(html.contains(">Omog v0.1.0-beta · by <a href=\"https://jmdco.design/\" target=\"_blank\" rel=\"noopener\">JMDCO</a></p>"));
         assert!(!html.contains("clean-room Rust</p>"));
         assert!(!html.contains("Omarchy Live Theme"));
         assert!(html.contains("A one-stop-shop for the sovereign AI movement."));
-        assert!(html.contains("License: MITNC-1.1 (MIT + No Capture)"));
+        assert!(html.contains("License: <a href=\"https://github.com/the-shop/mitnc\" target=\"_blank\" rel=\"noopener\">MITNC-1.1 (MIT + No Capture)</a>"));
+        assert!(html.contains("<a class=\"btn\" href=\"https://github.com/the-shop/mitnc\" target=\"_blank\" rel=\"noopener\">License</a>"));
+        assert!(html.contains("© 2026 JMDCO"));
         for url in [
             "https://github.com/JMDCO/omog\"",
             "https://github.com/JMDCO/omog/blob/main/README.md",
-            "https://github.com/JMDCO/omog/blob/main/LICENSE",
             "https://github.com/JMDCO/omog/blob/main/ROADMAP.md",
             "https://github.com/JMDCO/omog/blob/main/CONTRIBUTING.md",
             "https://github.com/JMDCO/omog/blob/main/CLA.md",
         ] {
             assert!(html.contains(url), "missing {url}");
         }
-        assert!(html.contains("about-monogram"));
-        for name in ["gigi", "daedalus", "davinci", "hephaestus", "mimir"] {
+        assert!(!html.contains("about-monogram"));
+        assert!(html.contains("src=\"/assets/avatars/mick.webp\" width=\"48\" height=\"48\" alt=\"Mick Jay\""));
+        for name in ["gigi", "daedalus", "davinci", "hephaestus", "mimir", "mick"] {
             assert!(html.contains(&format!("/assets/avatars/{name}.webp")));
         }
         let js = text(app(), "/assets/app.js").await;

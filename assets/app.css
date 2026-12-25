@@ -3783,17 +3783,6 @@ body.wizard-active #screen-onboarding {
   border: 2px solid var(--omog-border-strong);
   background: var(--omog-bg-sunken);
 }
-.about-monogram {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  font-family: var(--font-mono);
-  font-weight: 700;
-  font-size: 1rem;
-  letter-spacing: 0.04em;
-  color: var(--omog-text-strong);
-  background: var(--omog-surface-2);
-}
 .about-person { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 .about-person strong { color: var(--omog-text-strong); font-weight: 600; }
 .about-person span {
@@ -3966,4 +3955,33 @@ body.wizard-active #screen-onboarding {
    so the chips don't rewrap when the body's scrollbar appears). */
 #screen-onboarding > .wizard-panel > .wizard-steps-bar {
   padding: 18px 20px 0;
+}
+
+/* About modal · JMDCO credit, MITNC license link, footer copyright */
+.about-version a,
+.about-links .pill a {
+  color: inherit;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.about-version a:hover { color: var(--omog-text-strong); }
+.about-links .pill a:hover { color: inherit; text-decoration-thickness: 2px; }
+.about-version a:focus-visible,
+.about-links .pill a:focus-visible {
+  outline: 3px solid var(--omog-focus);
+  outline-offset: 2px;
+}
+.about-modal > .modal-foot.about-foot {
+  flex-wrap: wrap;
+  justify-content: space-between;
+  row-gap: 6px;
+}
+.about-foot .about-copyright { letter-spacing: 0.02em; }
+[data-theme="high-contrast"] .about-version a {
+  color: var(--omog-text-strong);
+  text-decoration-thickness: 2px;
+}
+[data-theme="high-contrast"] .about-links .pill a {
+  color: inherit;
+  text-decoration-thickness: 2px;
 }

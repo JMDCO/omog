@@ -12,3 +12,4 @@ pub const AVATAR_DAEDALUS_WEBP: &[u8] = include_bytes!("../assets/avatars/daedal
 pub const AVATAR_DAVINCI_WEBP: &[u8] = include_bytes!("../assets/avatars/davinci.webp");
 pub const AVATAR_HEPHAESTUS_WEBP: &[u8] = include_bytes!("../assets/avatars/hephaestus.webp");
 pub const AVATAR_MIMIR_WEBP: &[u8] = include_bytes!("../assets/avatars/mimir.webp");
+pub const AVATAR_MICK_WEBP: &[u8] = include_bytes!("../assets/avatars/mick.webp");
