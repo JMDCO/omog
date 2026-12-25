@@ -382,6 +382,7 @@ pub struct TuiState {
     pub quarantine_count: usize,
     pub live_search_enabled: bool,
     pub search_loading: bool,
+    pub search_live_ready: bool,
     search_seq: u64,
     search_spinner: usize,
     search_debounce: Option<Instant>,
@@ -469,6 +470,7 @@ impl TuiState {
             quarantine_count: 0,
             live_search_enabled: false,
             search_loading: false,
+            search_live_ready: false,
             search_seq: 0,
             search_spinner: 0,
             search_debounce: None,
@@ -497,7 +499,8 @@ impl TuiState {
         self.drops_total = db
             .list_catalog_filtered(Some(&self.scope_filter), None, Some(&self.search_vetting))?
             .len();
-        if q.is_some() {
+        let show_results = q.is_some() && (!self.live_search_enabled || self.search_live_ready);
+        if show_results {
             // Same shared search + relevance ranking as the Web UI /v1/drops endpoint.
             let hits = db.search_catalog_filtered(Some(&self.scope_filter), q, Some(&self.search_vetting))?;
             self.drop_match_reasons = hits.iter().map(|h| h.match_reason.clone()).collect();
@@ -1041,6 +1044,7 @@ impl TuiState {
     pub fn cancel_live_search(&mut self) {
         self.search_seq = self.search_seq.wrapping_add(1);
         self.search_loading = false;
+        self.search_live_ready = false;
         self.search_debounce = None;
         self.live_search_rx = None;
     }
@@ -1051,6 +1055,15 @@ impl TuiState {
             return;
         }
         if self.live_search_enabled {
+            // Match Web UI: do not prematurely dump cached SQLite rows on keystroke 1;
+            // wait for the live /v1/drops?live=1 search response.
+            self.search_seq = self.search_seq.wrapping_add(1);
+            self.search_live_ready = false;
+            self.search_loading = true;
+            self.live_search_rx = None;
+            self.drops.clear();
+            self.drop_match_reasons.clear();
+            self.inspected = None;
             self.search_debounce = Some(Instant::now() + Duration::from_millis(350));
         }
     }
@@ -1071,8 +1084,12 @@ impl TuiState {
         let db_path = self.cfg.db_path();
         self.search_seq = self.search_seq.wrapping_add(1);
         let seq = self.search_seq;
+        self.search_live_ready = false;
         self.search_loading = true;
         self.search_debounce = None;
+        self.drops.clear();
+        self.drop_match_reasons.clear();
+        self.inspected = None;
 
         let (tx, rx) = std::sync::mpsc::channel();
         self.live_search_rx = Some(rx);
@@ -1136,6 +1153,7 @@ impl TuiState {
             && done.seq == self.search_seq
         {
             self.search_loading = false;
+            self.search_live_ready = true;
             self.live_search_rx = None;
             self.refresh(db)?;
             if done.ok {
@@ -2488,7 +2506,7 @@ fn render_results(f: &mut Frame, area: Rect, st: &mut TuiState, pal: &Pal) {
         );
         return;
     }
-    if st.search_loading && st.drops.is_empty() {
+    if (st.search_loading || (st.live_search_enabled && !st.search_live_ready)) && st.drops.is_empty() {
         let inner = b.inner(area);
         f.render_widget(b, area);
         st.drops_state.select(None);
@@ -3912,6 +3930,31 @@ mod tests {
         let screen = draw_sized(&mut t, &mut st);
         assert!(!screen.contains("★ filter:"), "{screen}");
         assert!(screen.contains("Search models, tools, datasets... ( / )"), "{screen}");
+    }
+
+    #[test]
+    fn live_search_does_not_prematurely_dump_cached_sqlite_rows_while_typing() {
+        let db = search_db();
+        let mut st = loaded(&db);
+        st.live_search_enabled = true;
+        st.switch_tab(Tab::Search);
+        let mut t = term(160, 40);
+
+        press(&mut st, &db, KeyCode::Char('/'));
+        type_text(&mut st, &db, "unsloth");
+        // Before live /v1/drops?live=1 completes, cached local rows must NOT appear instantaneously.
+        assert!(st.search_loading, "live search should be pending/loading while typing");
+        assert!(!st.search_live_ready);
+        assert!(st.drops.is_empty(), "must not prematurely dump cached SQLite rows before live response");
+        let screen = draw_sized(&mut t, &mut st);
+        assert!(screen.contains("Searching live hubs for \"unsloth\""), "{screen}");
+        assert!(!screen.contains("unsloth/Qwen3-32B-GGUF"), "{screen}");
+
+        // Esc cancels and returns cleanly to idle.
+        press(&mut st, &db, KeyCode::Esc);
+        assert!(!st.search_loading);
+        assert!(!st.search_live_ready);
+        assert!(st.drops.is_empty());
     }
 
     #[test]
