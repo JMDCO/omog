@@ -1,3 +1,11 @@
+<p>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/wordmark-dark.svg">
+    <source media="(prefers-color-scheme: light)" srcset="assets/wordmark-light.svg">
+    <img alt="Omog" src="assets/wordmark-light.svg" width="220">
+  </picture>
+</p>
+
 # Omog (`omog`)
 
 **A one-stop-shop for the sovereign AI movement.** Omog is a single-binary peer-to-peer client and hub for open AI **Models**, **Tools**, and **Datasets**. You do the discovery across peer-to-peer and web hubs; Omog does the vetting. Every download and seed is checked for integrity and safety before it is promoted, everything stays on your own drives, and a permission queue lets your agents request pulls as well.
