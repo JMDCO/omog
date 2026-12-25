@@ -287,6 +287,12 @@ fn truncate(s: &str, max: usize) -> String {
 // State
 // ---------------------------------------------------------------------------
 
+struct LiveSearchDone {
+    seq: u64,
+    ok: bool,
+    err: Option<String>,
+}
+
 pub struct TuiState {
     pub tab: Tab,
     pub scope_filter: String,   // "all" | "model" | "tool" | "dataset"
@@ -374,6 +380,12 @@ pub struct TuiState {
     pub vitals_disks: (DiskUsage, DiskUsage),
     pub last_refresh: Instant,
     pub quarantine_count: usize,
+    pub live_search_enabled: bool,
+    pub search_loading: bool,
+    search_seq: u64,
+    search_spinner: usize,
+    search_debounce: Option<Instant>,
+    live_search_rx: Option<std::sync::mpsc::Receiver<LiveSearchDone>>,
 }
 
 impl TuiState {
@@ -455,6 +467,12 @@ impl TuiState {
             vitals_disks: (None, None),
             last_refresh: Instant::now(),
             quarantine_count: 0,
+            live_search_enabled: false,
+            search_loading: false,
+            search_seq: 0,
+            search_spinner: 0,
+            search_debounce: None,
+            live_search_rx: None,
         };
         st.refresh(db)?;
         st.refresh_disks();
@@ -476,16 +494,22 @@ impl TuiState {
             Some(self.search_query.as_str())
         };
         let prev_drop_id = self.drops.get(self.selected_drop).map(|d| d.id.clone());
-        // Same shared search + relevance ranking as the Web UI /v1/drops endpoint.
-        let hits = db.search_catalog_filtered(Some(&self.scope_filter), q, Some(&self.search_vetting))?;
-        self.drop_match_reasons = hits.iter().map(|h| h.match_reason.clone()).collect();
-        self.drops = hits.into_iter().map(|h| h.item).collect();
-        self.drops_total = if q.is_some() {
-            db.list_catalog_filtered(Some(&self.scope_filter), None, Some(&self.search_vetting))?
-                .len()
+        self.drops_total = db
+            .list_catalog_filtered(Some(&self.scope_filter), None, Some(&self.search_vetting))?
+            .len();
+        if q.is_some() {
+            // Same shared search + relevance ranking as the Web UI /v1/drops endpoint.
+            let hits = db.search_catalog_filtered(Some(&self.scope_filter), q, Some(&self.search_vetting))?;
+            self.drop_match_reasons = hits.iter().map(|h| h.match_reason.clone()).collect();
+            self.drops = hits.into_iter().map(|h| h.item).collect();
         } else {
-            self.drops.len()
-        };
+            // Search tab starts cleanly idle/empty until the user searches.
+            self.drops.clear();
+            self.drop_match_reasons.clear();
+            self.selected_drop = 0;
+            self.drops_state.select(None);
+            *self.drops_state.offset_mut() = 0;
+        }
         if self.selected_drop >= self.drops.len() {
             self.selected_drop = self.drops.len().saturating_sub(1);
         }
@@ -673,6 +697,9 @@ impl TuiState {
 
     /// Called on every event-loop tick: rotates the ticker and expires status flashes.
     pub fn on_tick(&mut self) {
+        if self.search_loading {
+            self.search_spinner = self.search_spinner.wrapping_add(1);
+        }
         if !self.ticker_paused
             && self.ticker.len() > 1
             && self.ticker_last.elapsed() >= Duration::from_secs(TICKER_STEP_SECS)
@@ -873,7 +900,7 @@ impl TuiState {
         let cur = self.pane_selected(pane).min(len - 1);
         let new = target(cur, len).min(len - 1);
         *self.pane_selected_mut(pane) = new;
-        if pane == Pane::Drops {
+        if matches!(pane, Pane::Drops | Pane::Inspect) {
             self.refresh(db)?;
         } else {
             self.clamp_selections();
@@ -977,15 +1004,18 @@ impl TuiState {
     }
 
     pub fn search_strip_visible(&self) -> bool {
-        self.tab == Tab::Search && (self.search_mode || self.search_filter_active())
+        self.tab == Tab::Search
     }
 
     pub fn search_match_label(&self) -> String {
         format!("{} / {} matches", self.drops.len(), self.drops_total)
     }
 
-    /// /: open the right search input for the active tab; elsewhere jump to 2 SEARCH.
+    /// /: strictly tab/context-sensitive on Search, Library, and News;
+    /// on tabs without a search bar (Dashboard, Traffic, Settings), jump to 2 SEARCH.
     pub fn begin_search(&mut self) {
+        self.library_search_mode = false;
+        self.news_search_mode = false;
         match self.tab {
             Tab::Library => {
                 self.library_search_mode = true;
@@ -997,7 +1027,7 @@ impl TuiState {
                 self.search_mode = true;
                 self.input_target = InputTarget::News;
             }
-            _ => {
+            Tab::Search | Tab::Dashboard | Tab::Traffic | Tab::Settings => {
                 self.tab = Tab::Search;
                 self.search_mode = true;
                 self.input_target = InputTarget::Search;
@@ -1006,6 +1036,115 @@ impl TuiState {
                 self.focused_pane = Pane::Drops;
             }
         }
+    }
+
+    pub fn cancel_live_search(&mut self) {
+        self.search_seq = self.search_seq.wrapping_add(1);
+        self.search_loading = false;
+        self.search_debounce = None;
+        self.live_search_rx = None;
+    }
+
+    pub fn schedule_live_search(&mut self) {
+        if !self.search_filter_active() {
+            self.cancel_live_search();
+            return;
+        }
+        if self.live_search_enabled {
+            self.search_debounce = Some(Instant::now() + Duration::from_millis(350));
+        }
+    }
+
+    pub fn start_live_search(&mut self) {
+        if !self.live_search_enabled || !self.search_filter_active() {
+            return;
+        }
+        let query = self.search_query.trim().to_string();
+        let scope = self.scope_filter.clone();
+        let vetting = self.search_vetting.clone();
+        let daemon_addr = self
+            .cfg
+            .bind_addrs
+            .first()
+            .cloned()
+            .unwrap_or_else(|| "127.0.0.1:7879".to_string());
+        let db_path = self.cfg.db_path();
+        self.search_seq = self.search_seq.wrapping_add(1);
+        let seq = self.search_seq;
+        self.search_loading = true;
+        self.search_debounce = None;
+
+        let (tx, rx) = std::sync::mpsc::channel();
+        self.live_search_rx = Some(rx);
+
+        std::thread::spawn(move || {
+            let outcome = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .map_err(|e| e.to_string())
+                .and_then(|rt| {
+                    rt.block_on(async move {
+                        let url = format!("http://{daemon_addr}/v1/drops");
+                        let client = reqwest::Client::builder()
+                            .timeout(Duration::from_secs(12))
+                            .build()
+                            .map_err(|e| e.to_string())?;
+                        let http_ok = match client
+                            .get(&url)
+                            .query(&[
+                                ("live", "1"),
+                                ("item_type", scope.as_str()),
+                                ("vetting", vetting.as_str()),
+                                ("q", query.as_str()),
+                            ])
+                            .send()
+                            .await
+                        {
+                            Ok(resp) => resp.status().is_success(),
+                            Err(_) => false,
+                        };
+                        if http_ok {
+                            return Ok(());
+                        }
+                        // Fallback if daemon isn't running locally: run live adapters directly into SQLite.
+                        let bg_db = Database::open(&db_path).map_err(|e| e.to_string())?;
+                        let _ = crate::adapters::live_search_adapters(&bg_db, &query, Some(scope.as_str())).await;
+                        Ok(())
+                    })
+                });
+            let _ = tx.send(LiveSearchDone {
+                seq,
+                ok: outcome.is_ok(),
+                err: outcome.err(),
+            });
+        });
+    }
+
+    pub fn poll_live_search(&mut self, db: &Database) -> Result<()> {
+        if let Some(deadline) = self.search_debounce
+            && Instant::now() >= deadline
+        {
+            self.start_live_search();
+        }
+        let mut completed = None;
+        if let Some(rx) = &self.live_search_rx {
+            while let Ok(msg) = rx.try_recv() {
+                completed = Some(msg);
+            }
+        }
+        if let Some(done) = completed
+            && done.seq == self.search_seq
+        {
+            self.search_loading = false;
+            self.live_search_rx = None;
+            self.refresh(db)?;
+            if done.ok {
+                self.set_flash(format!("Live search · {} matches", self.drops.len()));
+            } else if let Some(err) = done.err {
+                self.set_flash(format!("Live search error: {err}"));
+            }
+        }
+        Ok(())
     }
 
     fn active_input_mut(&mut self) -> &mut String {
@@ -1021,6 +1160,7 @@ impl TuiState {
             InputTarget::Search => {
                 self.reset_pane(Pane::Drops);
                 self.reset_pane(Pane::Inspect);
+                self.schedule_live_search();
                 self.refresh(db)
             }
             InputTarget::Library => {
@@ -1053,6 +1193,7 @@ impl TuiState {
             InputTarget::Search => {
                 let had = !self.search_query.is_empty();
                 self.search_query.clear();
+                self.cancel_live_search();
                 if had {
                     self.reset_pane(Pane::Drops);
                     self.reset_pane(Pane::Inspect);
@@ -1071,6 +1212,7 @@ impl TuiState {
     }
 
     pub fn switch_tab(&mut self, tab: Tab) {
+        self.leave_input();
         self.tab = tab;
         self.inspect_open = false;
         if tab == Tab::Search {
@@ -1306,7 +1448,12 @@ impl TuiState {
             Tab::Search => {
                 let tools = self.refresh_tools(db);
                 self.refresh(db)?;
-                format!("Refreshed Search · catalog & Agent Queue · {tools}")
+                if self.search_filter_active() {
+                    self.start_live_search();
+                    format!("Refreshing Search live across hubs · {tools}")
+                } else {
+                    format!("Refreshed Search · catalog & Agent Queue · {tools}")
+                }
             }
             Tab::Traffic => {
                 self.refresh(db)?;
@@ -1531,7 +1678,13 @@ pub fn handle_key(
     if st.search_mode {
         match code {
             KeyCode::Esc => st.clear_search(db)?,
-            KeyCode::Enter => st.leave_input(),
+            KeyCode::Enter => {
+                let was_search = st.input_target == InputTarget::Search;
+                st.leave_input();
+                if was_search && st.search_filter_active() {
+                    st.start_live_search();
+                }
+            }
             KeyCode::Backspace => {
                 st.active_input_mut().pop();
                 st.search_query_changed(db)?;
@@ -1597,6 +1750,9 @@ pub fn handle_key(
             st.cycle_scope();
             st.reset_filtered_panes();
             st.refresh(db)?;
+            if st.search_filter_active() {
+                st.start_live_search();
+            }
         }
         KeyCode::Char('v') if st.tab == Tab::Search => {
             st.search_vetting = match st.search_vetting.as_str() {
@@ -1610,6 +1766,9 @@ pub fn handle_key(
             }
             st.reset_filtered_panes();
             st.refresh(db)?;
+            if st.search_filter_active() {
+                st.start_live_search();
+            }
         }
         KeyCode::Char('v') if matches!(st.tab, Tab::Traffic | Tab::Library | Tab::Dashboard) => {
             st.cycle_vetting_filter();
@@ -1825,37 +1984,77 @@ fn render_footer(f: &mut Frame, area: Rect, st: &TuiState, pal: &Pal) {
     );
 }
 
-/// Prominent inverted search strip (Search tab): live bar while typing, kept-filter pill after Enter.
+/// Always-visible Search bar on 2 SEARCH: idle prompt, live typing, loading spinner, or kept filter.
 fn render_search_strip(f: &mut Frame, area: Rect, st: &TuiState, pal: &Pal) {
     let inverted = Style::default().fg(pal.bg).bg(pal.accent).add_modifier(Modifier::BOLD);
-    let count_style = if st.search_filter_active() && st.drops.is_empty() {
+    let spinner_frames = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
+    let spin = spinner_frames[st.search_spinner % spinner_frames.len()];
+    let count_style = if st.search_filter_active() && st.drops.is_empty() && !st.search_loading {
         Style::default().fg(pal.bg).bg(pal.warn).add_modifier(Modifier::BOLD)
     } else {
         inverted
     };
     let q = st.search_query.trim();
-    let line = if st.search_mode {
-        Line::from(vec![
+    if st.search_mode && st.input_target == InputTarget::Search {
+        let status = if st.search_loading {
+            format!("  [ {spin} searching live… ]  ")
+        } else if st.search_filter_active() {
+            format!("  [ {} ]  ", st.search_match_label())
+        } else {
+            "  [ live hubs ]  ".to_string()
+        };
+        let line = Line::from(vec![
             Span::styled(format!(" / Search: {}█ ", st.search_query), inverted),
-            Span::styled(format!("  [ {} ]  ", st.search_match_label()), count_style),
-            Span::styled("  Enter: keep · Esc: clear · Ctrl+U: clear text ", inverted),
-        ])
-    } else {
-        Line::from(vec![
+            Span::styled(status, count_style),
+            Span::styled("  Enter: search · Esc: clear · Ctrl+U: clear text ", inverted),
+        ]);
+        let para = Paragraph::new(line).style(inverted).block(
+            Block::default()
+                .title(Span::styled(" SEARCH ", Style::default().fg(pal.accent).add_modifier(Modifier::BOLD)))
+                .borders(Borders::ALL)
+                .border_type(BorderType::Thick)
+                .border_style(Style::default().fg(pal.accent).add_modifier(Modifier::BOLD)),
+        );
+        f.render_widget(para, area);
+    } else if st.search_loading {
+        let line = Line::from(vec![
+            Span::styled(format!(" {spin} Searching live hubs for \"{q}\"… "), inverted),
+            Span::styled("  Esc: cancel ", inverted),
+        ]);
+        let para = Paragraph::new(line).style(inverted).block(
+            Block::default()
+                .title(Span::styled(" SEARCHING LIVE ", Style::default().fg(pal.accent).add_modifier(Modifier::BOLD)))
+                .borders(Borders::ALL)
+                .border_type(BorderType::Thick)
+                .border_style(Style::default().fg(pal.accent).add_modifier(Modifier::BOLD)),
+        );
+        f.render_widget(para, area);
+    } else if st.search_filter_active() {
+        let line = Line::from(vec![
             Span::styled(format!(" ★ filter: \"{q}\" "), inverted),
             Span::styled(format!("  · {} · ", st.search_match_label()), count_style),
             Span::styled("  Esc: clear filter · /: edit search ", inverted),
-        ])
-    };
-    let title = if st.search_mode { " SEARCH " } else { " FILTER ACTIVE " };
-    let para = Paragraph::new(line).style(inverted).block(
-        Block::default()
-            .title(Span::styled(title, Style::default().fg(pal.accent).add_modifier(Modifier::BOLD)))
-            .borders(Borders::ALL)
-            .border_type(BorderType::Thick)
-            .border_style(Style::default().fg(pal.accent).add_modifier(Modifier::BOLD)),
-    );
-    f.render_widget(para, area);
+        ]);
+        let para = Paragraph::new(line).style(inverted).block(
+            Block::default()
+                .title(Span::styled(" FILTER ACTIVE ", Style::default().fg(pal.accent).add_modifier(Modifier::BOLD)))
+                .borders(Borders::ALL)
+                .border_type(BorderType::Thick)
+                .border_style(Style::default().fg(pal.accent).add_modifier(Modifier::BOLD)),
+        );
+        f.render_widget(para, area);
+    } else {
+        let line = Line::from(Span::styled(
+            " Search models, tools, datasets... ( / )  · live across OpenFace · Bit Face · NostrFace · Swarm Finder · HF · GitHub ",
+            Style::default().fg(pal.strong),
+        ));
+        let para = Paragraph::new(line).block(
+            Block::default()
+                .borders(Borders::ALL)
+                .border_style(Style::default().fg(pal.border)),
+        );
+        f.render_widget(para, area);
+    }
 }
 
 fn avnv_spans(st: &TuiState, pal: &Pal) -> Vec<Span<'static>> {
@@ -2264,6 +2463,52 @@ fn render_results(f: &mut Frame, area: Rect, st: &mut TuiState, pal: &Pal) {
         format!("Results ({})", st.drops.len())
     };
     let b = block(title, active, pal);
+    if !filtering {
+        let inner = b.inner(area);
+        f.render_widget(b, area);
+        st.drops_state.select(None);
+        *st.drops_state.offset_mut() = 0;
+        centered_message(
+            f,
+            inner,
+            vec![
+                Line::from(Span::styled(
+                    "Press / to search open AI models, tools, and datasets",
+                    Style::default().fg(pal.strong).add_modifier(Modifier::BOLD),
+                )),
+                Line::from(Span::styled(
+                    "Live across OpenFace · Bit Face · NostrFace · Swarm Finder · HF · GitHub",
+                    Style::default().fg(pal.fg),
+                )),
+                Line::from(Span::styled(
+                    "f category · v A/V/NV · a Agent Queue",
+                    Style::default().fg(pal.fg),
+                )),
+            ],
+        );
+        return;
+    }
+    if st.search_loading && st.drops.is_empty() {
+        let inner = b.inner(area);
+        f.render_widget(b, area);
+        st.drops_state.select(None);
+        *st.drops_state.offset_mut() = 0;
+        centered_message(
+            f,
+            inner,
+            vec![
+                Line::from(Span::styled(
+                    format!("Searching live hubs for \"{}\"…", st.search_query.trim()),
+                    Style::default().fg(pal.accent).add_modifier(Modifier::BOLD),
+                )),
+                Line::from(Span::styled(
+                    "OpenFace · Bit Face · NostrFace · Swarm Finder · HF · GitHub",
+                    Style::default().fg(pal.fg),
+                )),
+            ],
+        );
+        return;
+    }
     if filtering && st.drops.is_empty() {
         let inner = b.inner(area);
         f.render_widget(b, area);
@@ -2920,6 +3165,7 @@ pub fn run_tui_with_config_path(cfg: &OmogConfig, db: &Database, config_path: Op
     let mut st = TuiState::load(cfg, db)?;
     st.config_path = Some(config_path.map(Path::to_path_buf).unwrap_or_else(OmogConfig::default_config_path));
     st.news_network = true;
+    st.live_search_enabled = true;
     enable_raw_mode()?;
     let mut stdout = io::stdout();
     execute!(stdout, EnterAlternateScreen)?;
@@ -2929,8 +3175,9 @@ pub fn run_tui_with_config_path(cfg: &OmogConfig, db: &Database, config_path: Op
     let res = (|| -> Result<()> {
         loop {
             st.on_tick();
+            st.poll_live_search(db)?;
             terminal.draw(|f| draw_dashboard(f, &mut st))?;
-            if event::poll(Duration::from_millis(250))?
+            if event::poll(Duration::from_millis(100))?
                 && let Event::Key(key) = event::read()?
                 && key.kind == KeyEventKind::Press
                 && !handle_key(&mut st, db, key.code, key.modifiers)?
@@ -3350,12 +3597,17 @@ mod tests {
     #[test]
     fn seeded_lists_have_expected_lengths_and_order() {
         let db = seeded_db(N);
-        let st = loaded(&db);
+        let mut st = loaded(&db);
+        // Search starts cleanly idle/empty until the user searches.
+        assert!(st.drops.is_empty(), "Search must start idle/empty on initial load");
+        assert_eq!(st.drops_total, N);
+        assert_eq!(st.tab, Tab::Dashboard);
+        st.search_query = "model".into();
+        st.refresh(&db).unwrap();
         for pane in Pane::ALL {
             assert_eq!(st.pane_len(pane), N, "{pane:?}");
         }
         assert_eq!(st.drops[0].name, "model-00");
-        assert_eq!(st.tab, Tab::Dashboard);
     }
 
     #[test]
@@ -3363,6 +3615,10 @@ mod tests {
         let db = seeded_db(N);
         for pane in Pane::ALL {
             let mut st = loaded(&db);
+            if matches!(pane, Pane::Drops | Pane::Inspect) {
+                st.search_query = "model".into();
+                st.refresh(&db).unwrap();
+            }
             focus(&mut st, pane);
             let mut t = term(160, 30);
             let first = needle(&st, pane, 0);
@@ -3402,6 +3658,10 @@ mod tests {
         let db = seeded_db(N);
         for pane in Pane::ALL {
             let mut st = loaded(&db);
+            if matches!(pane, Pane::Drops | Pane::Inspect) {
+                st.search_query = "model".into();
+                st.refresh(&db).unwrap();
+            }
             focus(&mut st, pane);
             let mut t = term(160, 30);
             draw_sized(&mut t, &mut st);
@@ -3424,6 +3684,8 @@ mod tests {
         let db = seeded_db(N);
         let mut st = loaded(&db);
         st.tab = Tab::Search;
+        st.search_query = "model".into();
+        st.refresh(&db).unwrap();
         let mut t = term(120, 30);
         st.page_down(&db).unwrap();
         assert_eq!(st.selected_drop, PAGE_STEP);
@@ -3476,6 +3738,7 @@ mod tests {
         let db = seeded_db(N);
         let mut st = loaded(&db);
         st.tab = Tab::Search;
+        st.search_query = "model".into();
         st.vetting_filter = "all".into();
         st.refresh(&db).unwrap();
         let mut t = term(120, 24);
@@ -3539,17 +3802,22 @@ mod tests {
         let db = search_db();
         let mut st = loaded(&db);
         let mut t = term(160, 40);
-        assert_eq!(st.drops.len(), TOTAL);
-        let screen = draw_sized(&mut t, &mut st);
-        assert!(!screen.contains("/ Search:"), "no search bar before /\n{screen}");
+        // Starts cleanly idle/empty (no pre-fetched Unsloth results).
+        assert!(st.drops.is_empty());
+        assert_eq!(st.drops_total, TOTAL);
+        st.switch_tab(Tab::Search);
+        assert!(st.search_strip_visible(), "Search bar always visible on 2 SEARCH");
+        let idle_screen = draw_sized(&mut t, &mut st);
+        assert!(idle_screen.contains("Search models, tools, datasets... ( / )"), "{idle_screen}");
+        assert!(!idle_screen.contains("unsloth/Qwen3-32B-GGUF"), "idle Search must not show pre-fetched Unsloth\n{idle_screen}");
 
         press(&mut st, &db, KeyCode::Char('/'));
         assert!(st.search_mode);
-        assert_eq!(st.tab, Tab::Search, "/ from Dashboard jumps to 2 SEARCH");
+        assert_eq!(st.tab, Tab::Search, "/ on 2 SEARCH stays on 2 SEARCH");
         let screen = draw_sized(&mut t, &mut st);
         assert!(screen.contains("/ Search:"), "{screen}");
-        assert!(screen.contains(&format!("[ {TOTAL} / {TOTAL} matches ]")), "{screen}");
-        assert!(screen.contains("Enter: keep · Esc: clear"), "{screen}");
+        assert!(screen.contains("[ live hubs ]"), "{screen}");
+        assert!(screen.contains("Enter: search · Esc: clear"), "{screen}");
 
         type_text(&mut st, &db, "unsloth");
         assert_eq!(st.drops.len(), 1);
@@ -3569,7 +3837,7 @@ mod tests {
         assert!(st.drops.is_empty());
         handle_key(&mut st, &db, KeyCode::Char('u'), KeyModifiers::CONTROL).unwrap();
         assert_eq!(st.search_query, "");
-        assert_eq!(st.drops.len(), TOTAL);
+        assert!(st.drops.is_empty(), "clearing query returns to idle/empty");
         type_text(&mut st, &db, "UNSLOTH-QWEN3");
         assert_eq!(st.drops.len(), 1, "slug/id match, case-insensitive");
     }
@@ -3589,10 +3857,10 @@ mod tests {
 
         press(&mut st, &db, KeyCode::Esc);
         assert!(!st.search_mode);
-        assert_eq!(st.drops.len(), TOTAL);
+        assert!(st.drops.is_empty(), "Esc clears back to idle/empty");
         let screen = draw_sized(&mut t, &mut st);
         assert!(!screen.contains("No matches"), "{screen}");
-        assert!(screen.contains("org/model-00"), "{screen}");
+        assert!(screen.contains("Search models, tools, datasets... ( / )"), "{screen}");
     }
 
     #[test]
@@ -3638,12 +3906,12 @@ mod tests {
 
         press(&mut st, &db, KeyCode::Esc);
         assert!(st.search_query.is_empty());
-        assert_eq!(st.drops.len(), total);
+        assert!(st.drops.is_empty(), "Esc clears back to idle/empty");
         assert_eq!(st.selected_drop, 0);
         assert_eq!(st.drops_state.offset(), 0);
         let screen = draw_sized(&mut t, &mut st);
         assert!(!screen.contains("★ filter:"), "{screen}");
-        assert!(screen.contains("org/model-00"), "{screen}");
+        assert!(screen.contains("Search models, tools, datasets... ( / )"), "{screen}");
     }
 
     #[test]
