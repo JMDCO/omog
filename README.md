@@ -52,14 +52,16 @@ Pick whichever install lane fits your setup:
 
 ### 1. Seamless zero-CLI install (recommended for Linux / Omarchy desktop)
 
+On **Linux `x86_64`**, the one-liner downloads and SHA-256 verifies the prebuilt release binary from [GitHub Releases](https://github.com/JMDCO/omog/releases) — **no Rust toolchain, `cargo`, or `git` required**. On macOS or other architectures (or with `--from-source` / `OMOG_BUILD_FROM_SOURCE=1`), it falls back to building from source (requires **Rust 1.95+** and `git`).
+
 Installs `~/.local/bin/omog`, enables the `systemd --user` daemon (`Restart=always`, so in-UI restarts and reboots work automatically), adds the Omog app launcher icon, appends Omog's Omarchy v4 launch keybinds to `~/.config/hypr/bindings.lua` (`Super + Shift + L` for Web UI, `Super + Shift + Alt + L` for TUI) without clobbering existing user bindings, and optionally offers a single `ufw` prompt for BitTorrent port `6881`:
 
 ```bash
-# From a local checkout:
-./scripts/install.sh
-
-# Or directly as a one-liner from GitHub:
+# One-liner from GitHub (prebuilt Linux x86_64 binary by default; no Rust needed):
 curl -fsSL https://raw.githubusercontent.com/JMDCO/omog/main/scripts/install.sh | bash
+
+# Or from a local checkout:
+./scripts/install.sh
 ```
 
 ### 2. Arch / Omarchy native package (`PKGBUILD`)
@@ -74,6 +76,8 @@ cat /usr/share/omog/omarchy-bindings.lua >> ~/.config/hypr/bindings.lua
 ```
 
 ### 3. Build from source
+
+Requires **Rust 1.95+** (`rust-version = "1.95"` in `Cargo.toml`) and `git`. Prebuilt Linux `x86_64` binaries are also available directly on [GitHub Releases](https://github.com/JMDCO/omog/releases).
 
 ```bash
 ./scripts/build-release.sh          # release binary with remapped source paths
