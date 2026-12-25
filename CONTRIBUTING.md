@@ -1,6 +1,6 @@
 # Contributing to Omog
 
-Thanks for your interest in Omog! Omog is a clean-room, single-binary Rust peer-to-peer client and hub for open-source AI models, datasets, and curated AI tools, with a Web UI, a keyboard-first TUI, a CLI, and an MCP server.
+Thanks for your interest in Omog! Omog is a clean-room, single-binary Rust peer-to-peer client and hub for open AI models, tools, and datasets, with a Web UI, a keyboard-first TUI, a CLI, and an MCP server.
 
 This guide explains how to propose changes and how to sign off on the Contributor License Agreement.
 

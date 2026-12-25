@@ -1,6 +1,7 @@
 # Maintainer: Omog Contributors
 pkgname=omog
-pkgver=0.2.0
+pkgver=0.1.0beta
+_tag=v0.1.0-beta
 pkgrel=1
 pkgdesc="Clean-room single-binary Rust P2P client and hub for open-source AI weights, datasets, and curated AI tools"
 arch=('x86_64' 'aarch64')
@@ -12,24 +13,24 @@ optdepends=(
   'chromium: launch Omog as a dedicated Omarchy/Chromium app window'
   'ufw: optional firewall rule for BitTorrent listen port 6881'
 )
-source=("${pkgname}-${pkgver}.tar.gz::${url}/archive/refs/tags/v${pkgver}.tar.gz")
+source=("${pkgname}-${_tag#v}.tar.gz::${url}/archive/refs/tags/${_tag}.tar.gz")
 sha256sums=('SKIP')
 
 prepare() {
-  cd "${srcdir}/${pkgname}-${pkgver}"
+  cd "${srcdir}/${pkgname}-${_tag#v}"
   export RUSTUP_TOOLCHAIN=stable
   cargo fetch --locked --target "$(rustc -vV | sed -n 's/host: //p')"
 }
 
 build() {
-  cd "${srcdir}/${pkgname}-${pkgver}"
+  cd "${srcdir}/${pkgname}-${_tag#v}"
   export RUSTUP_TOOLCHAIN=stable
   export CARGO_TARGET_DIR=target
   ./scripts/build-release.sh --frozen
 }
 
 package() {
-  cd "${srcdir}/${pkgname}-${pkgver}"
+  cd "${srcdir}/${pkgname}-${_tag#v}"
   install -Dm755 "target/release/omog" "${pkgdir}/usr/bin/omog"
   install -Dm644 "packaging/omog.service" "${pkgdir}/usr/lib/systemd/user/omog.service"
   sed -i 's|%h/.local/bin/omog|/usr/bin/omog|g' "${pkgdir}/usr/lib/systemd/user/omog.service"

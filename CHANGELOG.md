@@ -4,7 +4,7 @@ All notable changes to Omog are recorded here.
 
 ## Omog v0.1.0-beta - Christmas Beta (2026-12-25)
 
-The public beta, by [JMDCO](https://jmdco.design/). Source: [github.com/JMDCO/omog](https://github.com/JMDCO/omog). The binary's internal package version stays `0.2.0` (`omog --version` prints `omog 0.2.0`).
+The public beta, by [JMDCO](https://jmdco.design/). Source: [github.com/JMDCO/omog](https://github.com/JMDCO/omog).
 
 ### Added
 - Live programmatic **GitHub AI Tools** feed for Search → Tools (GitHub repository search across AI tool topics), with the starter tools kept only as an offline fallback. The Tools vetting filter defaults to `A` because newly discovered repos start as not vetted; downloads and seeds still pass through the vetting gate.
