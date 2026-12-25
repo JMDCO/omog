@@ -1,6 +1,6 @@
 # Omog Post-Beta Roadmap
 
-This roadmap tracks the major features and polish items planned after the v2.0 Beta (`0.2.0`). Items are listed by theme rather than strict release order; feedback from beta testers helps prioritize what ships first.
+This roadmap tracks the major features and polish items planned after **Omog v0.1.0-beta**. Items are listed by theme rather than strict release order; feedback from beta testers helps prioritize what ships first.
 
 ## Security & Vetting
 
