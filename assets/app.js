@@ -23,7 +23,7 @@
     { keys: ["r"], action: "Context-aware refresh for the active tab" },
     { keys: ["Shift+R"], action: "Global refresh across all tabs (honors cooldowns & single-flight locks)" },
     { keys: ["/"], action: "Focus search input on active tab (or jump to Search)" },
-    { keys: ["↑", "↓"], action: "Move between spatial hierarchy levels" },
+    { keys: ["↑", "↓"], action: "Move between spatial hierarchy levels and content navigation" },
     { keys: ["←", "→"], action: "Move across controls, tabs, or cards in the current strip" },
     { keys: ["Enter"], action: "Inspect focused item or open focused News article" },
     { keys: ["Esc"], action: "Close open modal, or clear/blur active search input" },

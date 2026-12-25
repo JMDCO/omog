@@ -50,7 +50,7 @@ pub const KEYBINDS: &[Keybind] = &[
     Keybind { group: "Navigation", keys: "1 2 3 4 5", action: "Switch main tabs (Dashboard, Search, Traffic, Library, News)" },
     Keybind { group: "Navigation", keys: "6 / S", action: "Open Settings" },
     Keybind { group: "Navigation", keys: "[ ] / Tab", action: "Previous / next sub-tab or section (Traffic, Library, Search, Settings)" },
-    Keybind { group: "Navigation", keys: "↑ ↓ / j k", action: "Move selection in the active list (or settings rows)" },
+    Keybind { group: "Navigation", keys: "↑ ↓ / j k", action: "Move selection in the active list (or settings rows) and content navigation" },
     Keybind { group: "Navigation", keys: "← → / h l", action: "Switch sub-tabs / settings sections" },
     Keybind { group: "Navigation", keys: "PgUp PgDn", action: "Jump 10 rows" },
     Keybind { group: "Navigation", keys: "Home End", action: "Jump to first / last row" },
