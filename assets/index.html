@@ -669,7 +669,7 @@
         <header class="panel-head">
           <span class="eyebrow">Omog Setup Wizard</span>
           <span class="count" id="wiz-step-label">Step 1 of 4</span>
-          <button class="btn sm" type="button" id="wiz-exit" style="margin-left:auto">Back to Dashboard</button>
+          <button class="btn sm" type="button" id="wiz-exit" style="margin-left:auto">Skip Setup</button>
         </header>
         <div class="wizard-body">
           <div class="wizard-steps" role="list" aria-label="Setup steps">
@@ -683,7 +683,7 @@
             <div class="wizard-main">
               <!-- Step 1: Storage Layout & Folders -->
               <div data-wiz-step="1" class="wizard-step-pane">
-                <div class="wiz-drives-strip" id="wiz-drives-strip" hidden></div>
+                <div class="wiz-drives-strip" id="wiz-drives-strip" data-wiz-topic="drives" hidden></div>
 
                 <div class="wizard-grid">
                   <div class="wizard-field wizard-field-full" data-wiz-topic="layout">
@@ -733,7 +733,7 @@
 
               <!-- Step 2: Hardware & Quotas -->
               <div data-wiz-step="2" class="wizard-step-pane" hidden>
-                <div class="wiz-detected-card" id="wiz-detected-card">
+                <div class="wiz-detected-card" id="wiz-detected-card" data-wiz-topic="detected">
                   <div class="wiz-detected-head">
                     <div>
                       <span class="eyebrow">Detected on this machine</span>
@@ -794,7 +794,7 @@
 
               <!-- Step 4: Review & Save -->
               <div data-wiz-step="4" class="wizard-step-pane" hidden>
-                <div class="kv" id="wiz-review-kv"></div>
+                <div class="kv" id="wiz-review-kv" data-wiz-topic="step4"></div>
                 <div class="wiz-restart-banner" id="wiz-restart-banner" hidden>
                   <div class="wiz-restart-text">
                     <strong>Setup saved — restart required to apply startup changes.</strong>

@@ -303,6 +303,7 @@
       a.setAttribute("aria-current", active ? "page" : "false");
     });
     updateRefreshTooltip();
+    setWizardChrome(t === "onboarding");
     if (t === "onboarding") {
       loadSetupWizard();
     }
@@ -2532,17 +2533,37 @@
   }
 
   /* ---------- Setup Wizard (#view=onboarding) ---------- */
+  /* While the Setup Wizard is open (first run OR re-run from Settings), the top bar keeps
+     only the Omog wordmark; nav tabs, header buttons and the footer stay hidden until
+     Finish (save) or a confirmed Skip. */
+  function setWizardChrome(on) {
+    state.wizardActive = !!on;
+    document.body.classList.toggle("wizard-active", state.wizardActive);
+    const brand = $("#brand-about");
+    if (brand) {
+      if (state.wizardActive) {
+        brand.setAttribute("aria-disabled", "true");
+        brand.setAttribute("tabindex", "-1");
+        brand.removeAttribute("data-tooltip");
+        brand.setAttribute("aria-label", "Omog");
+      } else {
+        brand.removeAttribute("aria-disabled");
+        brand.removeAttribute("tabindex");
+        brand.setAttribute("data-tooltip", "About Omog");
+        brand.setAttribute("aria-label", "About Omog");
+      }
+    }
+  }
+
+  function wizardIsOpen() {
+    return state.tab === "onboarding" || document.body.classList.contains("wizard-active");
+  }
+
   function setFirstRunMode(on) {
     state.firstRunMode = !!on;
     document.body.classList.toggle("first-run-wizard", state.firstRunMode);
     const exitBtn = $("#wiz-exit");
-    if (exitBtn) {
-      if (state.firstRunMode) {
-        exitBtn.textContent = "Skip Setup";
-      } else {
-        exitBtn.textContent = state.wizardReturnTab === "settings" ? "Back to Settings" : "Back to Dashboard";
-      }
-    }
+    if (exitBtn) exitBtn.textContent = "Skip Setup";
   }
 
   function openWizSkipModal(trigger) {
@@ -2696,6 +2717,15 @@
       k = "Step 1 · Datasets Archive";
       h = "Separate Folder for Datasets";
       b = "Stores Parquet, Arrow, JSONL, and CSV training datasets in their own Archive / Library folder so they do not clutter your models list.";
+    } else if (t === "drives") {
+      k = "Step 1 · Detected Drives";
+      h = "Drives Found on This Machine";
+      b = "These are the mounted drives Omog found, with free and total space. Use them to decide where Staging and your Archive / Library folders should live.";
+    } else if (t === "detected") {
+      k = "Step 2 · Detected Hardware";
+      h = "What Omog Found on This Machine";
+      b = "Omog checks your CPU, system RAM, GPU / accelerator, and drives, then suggests sensible defaults. Use Detected Defaults fills in the memory budget and quotas below from this scan.";
+      if (det.vram_rationale) d = "Why this default: " + det.vram_rationale;
     } else if (t === "step2" || t === "vram") {
       k = "Step 2 · Hardware Budget";
       h = "Rig VRAM / Unified Memory Budget";
@@ -4382,7 +4412,10 @@
       go(a.dataset.go);
     }));
 
-    $("#brand-about").addEventListener("click", (e) => openAbout(e.currentTarget));
+    $("#brand-about").addEventListener("click", (e) => {
+      if (wizardIsOpen()) { e.preventDefault(); e.stopPropagation(); return; }
+      openAbout(e.currentTarget);
+    });
 
     $("#btn-refresh").addEventListener("click", (e) => {
       if (e.shiftKey) refreshGlobal();
@@ -4937,11 +4970,8 @@
 
     /* Setup Wizard controls */
     $("#wiz-exit").addEventListener("click", (e) => {
-      if (state.firstRunMode) {
-        openWizSkipModal(e.currentTarget);
-      } else {
-        go(state.wizardReturnTab || "dashboard");
-      }
+      /* Leaving the wizard always goes through the Skip warning, first run or re-run. */
+      openWizSkipModal(e.currentTarget);
     });
     $("#wiz-prev").addEventListener("click", () => setWizardStep(state.wizardStep - 1));
     $("#wiz-next").addEventListener("click", () => setWizardStep(state.wizardStep + 1));
@@ -4961,6 +4991,12 @@
     }
     const wizScreen = $("#screen-onboarding");
     if (wizScreen) {
+      /* Hover: mouseover bubbles, so hovering any child (label text, checkbox, switch,
+         Browse button) inside a [data-wiz-topic] row/card updates the Info Pane. */
+      wizScreen.addEventListener("mouseover", (e) => {
+        const el = e.target && e.target.closest ? e.target.closest("[data-wiz-topic]") : null;
+        if (el && el.dataset.wizTopic && el.dataset.wizTopic !== state.wizardFocusTopic) updateWizardInfo(el.dataset.wizTopic);
+      });
       wizScreen.addEventListener("focusin", (e) => {
         const el = e.target && e.target.closest ? e.target.closest("[data-wiz-topic]") : null;
         if (el && el.dataset.wizTopic) updateWizardInfo(el.dataset.wizTopic);
@@ -4980,11 +5016,12 @@
     if ($("#btn-wiz-skip-continue")) $("#btn-wiz-skip-continue").addEventListener("click", closeAnyModal);
     if ($("#btn-wiz-skip-anyway")) {
       $("#btn-wiz-skip-anyway").addEventListener("click", () => {
-        state.firstRunSkipped = true;
+        const wasFirstRun = state.firstRunMode;
+        if (wasFirstRun) state.firstRunSkipped = true;
         setFirstRunMode(false);
         closeAnyModal();
         toast("Setup skipped — configure folders and hardware anytime in Settings");
-        go("dashboard");
+        go(wasFirstRun ? "dashboard" : (state.wizardReturnTab || "dashboard"));
       });
     }
 
@@ -5207,6 +5244,17 @@
         e.preventDefault();
         active.click();
         return;
+      }
+
+      /* Setup Wizard open: swallow global shortcuts that switch tabs, refresh, search,
+         or open other modals. Esc (handled above), Tab, Enter, arrows and typing pass through. */
+      if (wizardIsOpen() && !e.ctrlKey && !e.metaKey && !e.altKey) {
+        const k = e.key;
+        if (k === "?" || k === "/" || /^[1-6]$/.test(k) || k === "s" || k === "S" || k === "l" || k === "L" || k === "r" || k === "R") {
+          if (isText) return; /* typing in a wizard field: keep the character, skip the shortcut */
+          e.preventDefault();
+          return;
+        }
       }
 
       if (e.key === "?" && !e.ctrlKey && !e.metaKey && !e.altKey) {

@@ -3388,18 +3388,32 @@ main { overflow: hidden; }
 .restart-modal-actions { display: flex; gap: 10px; flex-wrap: wrap; }
 
 /* ---------- Setup Wizard Upgrade: Full-Viewport First-Run + Info Pane ---------- */
-body.first-run-wizard .topbar,
-body.first-run-wizard .tabbar,
-body.first-run-wizard .footer,
-body.first-run-wizard .screen:not(#screen-onboarding) {
+/* Wizard open (first run or re-run from Settings): keep the top bar with ONLY the wordmark. */
+body.wizard-active .topbar,
+body.wizard-active .footer,
+body.wizard-active .tabbar .tabs,
+body.wizard-active .tabbar .spacer,
+body.wizard-active .tabbar .util,
+body.wizard-active .screen:not(#screen-onboarding) {
   display: none !important;
 }
-body.first-run-wizard .app {
+body.wizard-active .tabbar {
+  align-items: center;
+}
+body.wizard-active .brand,
+body.wizard-active .brand:hover,
+body.wizard-active .brand:focus {
+  cursor: default;
+}
+body.wizard-active .brand:focus-visible {
+  outline: none;
+}
+body.wizard-active .app {
   min-height: 100vh;
   display: flex;
   flex-direction: column;
 }
-body.first-run-wizard main {
+body.wizard-active main {
   flex: 1 1 auto;
   display: flex;
   flex-direction: column;
@@ -3409,7 +3423,7 @@ body.first-run-wizard main {
   width: 100%;
   margin: 0 auto;
 }
-body.first-run-wizard #screen-onboarding {
+body.wizard-active #screen-onboarding {
   width: 100%;
 }
 .wizard-split {
@@ -3587,7 +3601,7 @@ body.first-run-wizard #screen-onboarding {
   .wiz-det-grid {
     grid-template-columns: minmax(0, 1fr);
   }
-  body.first-run-wizard main {
+  body.wizard-active main {
     justify-content: flex-start;
     padding: 12px;
   }
