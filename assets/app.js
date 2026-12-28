@@ -3353,8 +3353,7 @@
   function moveVertical(cur, dir, items) {
     /* Settings 01 scrollable Omarchy themes list: step item-by-item, escaping cleanly at edges. */
     if (cur.classList.contains("titem") && cur.closest("#theme-scroll")) {
-      const list = cur.closest("#theme-scroll");
-      const titems = Array.from(list.querySelectorAll(".titem"));
+      const titems = themeListItems();
       const ti = titems.indexOf(cur);
       if (ti >= 0) {
         const nextIdx = ti + dir;
@@ -3368,7 +3367,7 @@
         }
         const out = dir > 0
           ? $(".fallbacks .theme-opt")
-          : $(".theme-opt.follow");
+          : ($('#theme-filter-row .theme-filter-pill[data-theme-filter="' + themeTypeFilter + '"]') || $(".theme-opt.follow"));
         if (out) {
           out.focus({ preventScroll: true });
           out.scrollIntoView({ block: "nearest" });
