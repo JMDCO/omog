@@ -63,6 +63,8 @@ pub struct AppState {
     pub shutdown_rx: tokio::sync::watch::Receiver<bool>,
     /// Optional sender to request a graceful daemon shutdown/restart (e.g. POST /v1/daemon/restart).
     pub shutdown_trigger: Option<Arc<tokio::sync::watch::Sender<&'static str>>>,
+    /// Release watcher and user-triggered updater.
+    pub updater: Arc<crate::updater::Updater>,
 }
 
 impl AppState {
@@ -88,6 +90,7 @@ impl AppState {
             pending_magnets: Arc::new(tokio::sync::Mutex::new(std::collections::HashMap::new())),
             shutdown_rx: tokio::sync::watch::channel(false).1,
             shutdown_trigger: None,
+            updater: Arc::new(crate::updater::Updater::new()),
         }
     }
 }
@@ -183,6 +186,9 @@ pub fn build_router(state: AppState) -> Router {
         .route("/theme/omarchy-live.css", get(theme_live_css_handler))
         .route("/v1/health", get(health_handler))
         .route("/v1/daemon/restart", post(daemon_restart_handler))
+        .route("/api/update/status", get(crate::updater::status_handler))
+        .route("/api/update/check", post(crate::updater::check_handler))
+        .route("/api/update/apply", post(crate::updater::apply_handler))
         .route("/v1/drops", get(drops_handler))
         .route("/v1/catalog", get(drops_handler))
         .route("/v1/inspect/{*id}", get(inspect_handler))
@@ -1516,6 +1522,13 @@ pub async fn serve_daemon(
         Some(tokio::spawn(news_auto_refresh_loop(state.clone(), shutdown.subscribe())))
     };
 
+    // Isolated mock daemons stay offline unless a test explicitly supplies an update server.
+    let update_task = if !use_mock_engine || state.updater.has_custom_source() {
+        Some(tokio::spawn(crate::updater::background_loop(state.clone(), shutdown.subscribe())))
+    } else {
+        None
+    };
+
     let watcher_state = state.clone();
     let watcher_task = tokio::spawn(async move {
         let mut interval = tokio::time::interval(std::time::Duration::from_secs(2));
@@ -1570,6 +1583,9 @@ pub async fn serve_daemon(
         }
     }
     watcher_task.abort();
+    if let Some(task) = update_task {
+        task.abort();
+    }
     if let Some(task) = news_task {
         task.abort();
     }
@@ -1744,6 +1760,7 @@ fn settings_json(cfg: &OmogConfig) -> serde_json::Value {
         "web_theme": cfg.web_theme,
         "news_policy_enabled": cfg.news_policy_enabled,
         "show_news_ticker": cfg.show_news_ticker,
+        "check_updates": cfg.check_updates,
         "dashboard_vitals": cfg.dashboard_vitals,
         "available_vitals": crate::config::VITALS_WIDGETS,
         "vetting_enabled": cfg.vetting_enabled,
@@ -1768,6 +1785,8 @@ struct SettingsBody {
     news_policy_enabled: Option<bool>,
     #[serde(default)]
     show_news_ticker: Option<bool>,
+    #[serde(default)]
+    check_updates: Option<bool>,
     #[serde(default)]
     dashboard_vitals: Option<Vec<String>>,
     #[serde(default)]
@@ -2225,6 +2244,9 @@ async fn post_settings_handler(State(st): State<AppState>, Json(body): Json<Sett
         if let Some(s) = body.show_news_ticker {
             cfg.show_news_ticker = s;
         }
+        if let Some(v) = body.check_updates {
+            cfg.check_updates = v;
+        }
         if let Some(v) = vitals {
             cfg.dashboard_vitals = v;
         }
@@ -2268,6 +2290,9 @@ async fn post_settings_handler(State(st): State<AppState>, Json(body): Json<Sett
         // Roll back in-memory state so a failed save never leaves memory and disk disagreeing.
         *st.cfg.write().expect("cfg lock") = previous;
         return json_error(StatusCode::INTERNAL_SERVER_ERROR, format!("could not save config.toml: {e}"));
+    }
+    if body.check_updates.is_some() {
+        st.updater.changed.notify_one();
     }
     let cfg = st.cfg.read().expect("cfg lock").clone();
     let mut restart_required: Vec<serde_json::Value> = Vec::new();

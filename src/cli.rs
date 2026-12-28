@@ -587,6 +587,7 @@ pub async fn run_cli(cli: Cli) -> Result<i32> {
                 mock_engine,
             )
             .await?;
+            crate::updater::finish_restart().await?;
         }
         Commands::Tui => {
             crate::tui::run_tui_with_config_path(&cfg, &db, cli.config.as_deref())?;

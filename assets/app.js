@@ -3987,6 +3987,9 @@
     if (!el || el === document.body || el === document.documentElement) {
       return (tabHints[tab] || ["↑↓←→ nav"]).concat(["1-5/6 tabs", "r refresh"]);
     }
+    if (el.dataset && el.dataset.updateHint) return ["Enter " + el.dataset.updateHint.toLowerCase(), "↑↓←→ move"];
+    if (el.id === "update-notes" || el.id === "settings-update-notes") return ["Enter open release notes", "↑↓←→ move"];
+    if (el.id === "btn-check-updates") return ["Enter check for updates", "↑↓ fields", "← sections"];
     const tag = el.tagName;
     const type = tag === "INPUT" ? String(el.type || "text").toLowerCase() : "";
     const inSettingsPane = !!el.closest(".set-section");
@@ -5507,9 +5510,305 @@
     showTab(h.tab || "dashboard");
   }
 
+
+  /* ---------- Software updates ---------- */
+  const updateUi = {
+    status: null, applying: false, reconnecting: false, checking: false,
+    saving: false, failure: "", target: "", timer: null, sequence: 0,
+  };
+  const updatePanels = [
+    { prefix: "update", root: "update-banner", settings: false },
+    { prefix: "settings-update", root: "settings-update-banner", settings: true },
+  ];
+  const updateProgress = {
+    downloading: "Downloading…",
+    verifying: "Verifying SHA-256…",
+    installing: "Installing…",
+    restarting: "Restarting & reconnecting…",
+  };
+  const updateVersion = (v) => v ? "v" + String(v).replace(/^v/, "") : "—";
+  const updateKey = (v) => "omog.update.dismissed." + updateVersion(v);
+  function setUpdateText(el, text) {
+    if (el && el.textContent !== text) el.textContent = text;
+  }
+  function updateDismissed(v) {
+    try { return localStorage.getItem(updateKey(v)) === "1"; }
+    catch (_) { return updateUi.memoryDismissed === v; }
+  }
+  function safeUpdateUrl(raw) {
+    try {
+      const u = new URL(raw, location.href);
+      return u.protocol === "https:" || u.protocol === "http:" ? u.href : null;
+    } catch (_) { return null; }
+  }
+  function renderUpdates() {
+    const s = updateUi.status;
+    if (!s) return;
+    const busy = updateUi.applying || updateUi.reconnecting || Object.prototype.hasOwnProperty.call(updateProgress, s.state);
+    const failure = updateUi.failure || (s.state === "error" ? (s.error || "") : "");
+    updatePanels.forEach((panel) => {
+      const el = (name) => document.getElementById(panel.prefix + "-" + name);
+      const root = document.getElementById(panel.root);
+      const visible = !!s.update_available && (panel.settings || busy || !updateDismissed(s.latest_version));
+      root.hidden = !visible;
+      setUpdateText(el("versions"), updateVersion(s.current_version) + " → " + updateVersion(s.latest_version));
+      const url = safeUpdateUrl(s.release_url);
+      el("notes").hidden = !url;
+      if (url) el("notes").href = url;
+      const manual = s.install_mode === "manual";
+      const apply = el("apply");
+      apply.hidden = manual;
+      apply.disabled = busy;
+      setUpdateText(apply, s.install_mode === "pkexec_update" ? "Update now (OS auth)" : "Update now");
+      el("copy").hidden = !manual;
+      el("copy").disabled = busy;
+      const dismiss = el("dismiss");
+      if (dismiss) dismiss.disabled = busy;
+      el("auth").hidden = s.install_mode !== "pkexec_update";
+      let progress = "";
+      if (updateUi.reconnecting) progress = updateProgress.restarting;
+      else if (updateProgress[s.state]) progress = updateProgress[s.state];
+      else if (updateUi.applying) progress = updateProgress.downloading;
+      setUpdateText(el("progress"), progress);
+      el("progress").hidden = !progress;
+      // A failed background check is shown in Settings; installation failures appear in both places.
+      const showFailure = !!updateUi.failure || (s.state === "error" && !!s.error && !!s.update_available);
+      setUpdateText(el("error"), showFailure ? failure : "");
+      el("error").hidden = !showFailure;
+      const fallback = manual || s.install_mode === "pkexec_update" || showFailure;
+      el("fallback").hidden = !fallback;
+      setUpdateText(el("command"), s.update_command || "");
+      el("copy-fallback").hidden = manual || !fallback;
+    });
+
+    const sw = $("#sw-check-updates");
+    const enabled = !!s.enabled;
+    sw.setAttribute("aria-checked", String(enabled));
+    setUpdateText($(".st", sw), enabled ? "ON" : "OFF");
+    sw.disabled = updateUi.saving;
+    setUpdateText($("#updates-current"), updateVersion(s.current_version));
+    let last = "Never";
+    if (s.last_checked_at) {
+      const d = new Date(s.last_checked_at);
+      if (!Number.isNaN(d.getTime())) last = d.toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" }) + " " +
+        (new Intl.DateTimeFormat(undefined, { timeZoneName: "short" }).formatToParts(d).find((x) => x.type === "timeZoneName") || { value: "" }).value;
+    }
+    setUpdateText($("#updates-last-checked"), last.trim());
+    $("#btn-check-updates").disabled = busy || updateUi.checking || s.state === "checking";
+    let result = "";
+    if (updateUi.checking || s.state === "checking") result = "Checking for updates…";
+    else if (s.error) result = s.error;
+    else if (s.update_available) result = "Update available: " + updateVersion(s.latest_version);
+    else if (s.last_checked_at) result = "Up to date";
+    else result = enabled ? "Not checked yet" : "Automatic checks are off";
+    setUpdateText($("#updates-check-result"), result);
+  }
+
+  function scheduleUpdatePoll(delay) {
+    clearTimeout(updateUi.timer);
+    if (updateUi.reconnecting) return;
+    updateUi.timer = setTimeout(async () => {
+      await refreshUpdates();
+      const s = updateUi.status;
+      const busy = updateUi.applying || (s && (s.state === "checking" || updateProgress[s.state]));
+      const startup = Date.now() - updateUi.started < 5000;
+      scheduleUpdatePoll(busy ? 300 : startup ? 700 : 30000);
+    }, delay);
+  }
+
+  async function refreshUpdates() {
+    if (updateUi.reconnecting) return;
+    const seq = ++updateUi.sequence;
+    try {
+      const s = await api("/api/update/status", { cache: "no-store" });
+      if (seq !== updateUi.sequence || updateUi.reconnecting) return;
+      updateUi.status = s;
+      renderUpdates();
+    } catch (err) {
+      if (!updateUi.reconnecting) {
+        setUpdateText($("#updates-check-result"), "Could not load update status: " + err.message);
+      }
+    }
+  }
+
+  async function copyUpdateCommand(button) {
+    const text = updateUi.status && updateUi.status.update_command;
+    if (!text) return;
+    let copied = false;
+    try {
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        await navigator.clipboard.writeText(text);
+        copied = true;
+      }
+    } catch (_) { copied = false; }
+    if (!copied) {
+      const previous = document.activeElement;
+      const ta = document.createElement("textarea");
+      ta.value = text;
+      ta.setAttribute("readonly", "");
+      ta.className = "update-copy-buffer";
+      document.body.appendChild(ta);
+      ta.select();
+      try { copied = document.execCommand("copy"); } catch (_) { copied = false; }
+      ta.remove();
+      if (previous && previous.focus) previous.focus();
+    }
+    if (copied) {
+      clearTimeout(button._copyTimer);
+      button.textContent = "Copied!";
+      button._copyTimer = setTimeout(() => { button.textContent = "Copy update command"; }, 2000);
+    } else {
+      toast("Could not copy automatically. Select the update command and copy it.");
+      const code = button.closest(".update-controls").querySelector("code");
+      if (code) {
+        const range = document.createRange();
+        range.selectNodeContents(code);
+        const selection = window.getSelection();
+        selection.removeAllRanges();
+        selection.addRange(range);
+      }
+    }
+  }
+
+  async function reconnectAfterUpdate(target) {
+    updateUi.reconnecting = true;
+    updateUi.target = target;
+    clearTimeout(updateUi.timer);
+    renderUpdates();
+    const deadline = Date.now() + 90000;
+    while (Date.now() < deadline) {
+      await new Promise((resolve) => setTimeout(resolve, 700));
+      try {
+        const res = await fetch("/api/update/status", { cache: "no-store" });
+        if (!res.ok) continue;
+        const s = await res.json();
+        if (updateVersion(s.current_version) === updateVersion(target)) {
+          location.reload();
+          return;
+        }
+        if (s.state === "error") {
+          updateUi.status = s;
+          updateUi.failure = s.error || "The update could not be completed.";
+          break;
+        }
+      } catch (_) {
+        // The daemon is temporarily unavailable while it restarts.
+      }
+    }
+    updateUi.reconnecting = false;
+    updateUi.applying = false;
+    if (!updateUi.failure) updateUi.failure = "Omog has not reconnected yet. Reload this page or use the update command below.";
+    renderUpdates();
+    scheduleUpdatePoll(30000);
+  }
+
+  async function applyUpdate() {
+    if (updateUi.applying || !updateUi.status || !updateUi.status.update_available) return;
+    updateUi.applying = true;
+    updateUi.failure = "";
+    updateUi.status = Object.assign({}, updateUi.status, { state: "downloading", error: null });
+    renderUpdates();
+    scheduleUpdatePoll(150);
+    const target = updateUi.status.latest_version;
+    try {
+      const res = await fetch("/api/update/apply", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: "{}",
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw Object.assign(new Error(data.error || ("HTTP " + res.status)), { handled: true });
+      if (data.status !== "restarting") throw Object.assign(new Error("Unexpected update response"), { handled: true });
+      await reconnectAfterUpdate(data.target_version || target);
+    } catch (err) {
+      if (!err.handled) {
+        // If the connection closed as the daemon restarted, check whether the new version is up.
+        try {
+          const s = await api("/api/update/status", { cache: "no-store" });
+          if (s.state === "restarting" || updateVersion(s.current_version) === updateVersion(target)) {
+            await reconnectAfterUpdate(target);
+            return;
+          }
+        } catch (_) {
+          await reconnectAfterUpdate(target);
+          return;
+        }
+      }
+      updateUi.applying = false;
+      updateUi.failure = err.message;
+      await refreshUpdates();
+      renderUpdates();
+      scheduleUpdatePoll(30000);
+    }
+  }
+
+  function initUpdates() {
+    updateUi.started = Date.now();
+    updatePanels.forEach((panel) => {
+      const el = (name) => document.getElementById(panel.prefix + "-" + name);
+      el("apply").addEventListener("click", applyUpdate);
+      el("copy").addEventListener("click", (e) => copyUpdateCommand(e.currentTarget));
+      el("copy-fallback").addEventListener("click", (e) => copyUpdateCommand(e.currentTarget));
+      const dismiss = el("dismiss");
+      if (dismiss) dismiss.addEventListener("click", () => {
+        const s = updateUi.status;
+        if (!s || !s.latest_version || updateUi.applying) return;
+        updateUi.memoryDismissed = s.latest_version;
+        try { localStorage.setItem(updateKey(s.latest_version), "1"); } catch (_) { /* Keep in-memory dismissal. */ }
+        renderUpdates();
+        const next = $('.tabbar [data-go="dashboard"]');
+        if (next) next.focus();
+      });
+    });
+    $("#sw-check-updates").addEventListener("click", async () => {
+      if (updateUi.saving || !updateUi.status) return;
+      const next = !updateUi.status.enabled;
+      updateUi.saving = true;
+      renderUpdates();
+      try {
+        const res = await api("/v1/settings", { method: "POST", body: JSON.stringify({ check_updates: next }) });
+        state.settings = res;
+        renderSettingsState();
+        updateUi.status = Object.assign({}, updateUi.status, { enabled: !!res.check_updates });
+        await refreshUpdates();
+        scheduleUpdatePoll(700);
+      } catch (err) {
+        toast("Could not save update setting: " + err.message);
+      } finally {
+        updateUi.saving = false;
+        renderUpdates();
+      }
+    });
+    $("#btn-check-updates").addEventListener("click", async () => {
+      if (updateUi.checking) return;
+      updateUi.checking = true;
+      updateUi.failure = "";
+      renderUpdates();
+      try {
+        const s = await api("/api/update/check", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: "{}",
+        });
+        ++updateUi.sequence;
+        updateUi.status = s;
+      } catch (err) {
+        if (updateUi.status) updateUi.status = Object.assign({}, updateUi.status, { error: err.message, state: "error" });
+      } finally {
+        updateUi.checking = false;
+        renderUpdates();
+      }
+    });
+    window.addEventListener("storage", (e) => {
+      if (!e.key || e.key.startsWith("omog.update.dismissed.")) renderUpdates();
+    });
+    refreshUpdates().then(() => scheduleUpdatePoll(700));
+  }
+
   async function init() {
     initKeybindsTables();
     bindEvents();
+    initUpdates();
     applyHashRoute();
     ensureSse();
     startTicker();

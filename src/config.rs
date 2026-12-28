@@ -367,6 +367,9 @@ pub struct OmogConfig {
     /// Malicious-code vetting gate. Defaults to ON (true).
     /// Turning OFF requires explicit confirmation ("DISABLE VETTING") and flags promoted/seeded items as `unvetted`.
     pub vetting_enabled: bool,
+    /// Automatically check GitHub Releases for Omog updates. Installing always requires a user action.
+    #[serde(default = "default_true")]
+    pub check_updates: bool,
     /// Community Give-Back Seeding. Strictly opt-in (OFF by default).
     pub give_back_enabled: bool,
     pub give_back_max_ratio: f64,
@@ -434,6 +437,7 @@ impl Default for OmogConfig {
             nvme_seeding_quota_gb: 500,
             archive_free_floor_gb: 200,
             vetting_enabled: true,
+            check_updates: true,
             give_back_enabled: false,
             give_back_max_ratio: 3.0,
             give_back_disk_cap_gb: 500,

@@ -39,6 +39,28 @@
   <main>
     <!-- ======================= 1 · DASHBOARD ======================= -->
     <section class="screen active" id="screen-dashboard" aria-label="Dashboard">
+      <section class="update-banner" id="update-banner" role="status" aria-live="polite" aria-label="Software update" hidden>
+          <div class="update-controls" id="update-controls">
+            <div class="update-row">
+              <div class="update-summary">
+                <h2 class="update-title" id="update-title">New update available</h2>
+                <p class="update-versions"><span class="update-version-pair" id="update-versions"></span> <a id="update-notes" href="https://github.com/JMDCO/omog/releases" target="_blank" rel="noopener noreferrer">Release notes</a></p>
+              </div>
+              <div class="update-actions">
+                <button class="btn primary" type="button" id="update-apply" data-update-hint="Install verified update" hidden>Update now</button>
+                <button class="btn primary" type="button" id="update-copy" data-update-hint="Copy update command" hidden>Copy update command</button>
+                <button class="btn update-dismiss" type="button" id="update-dismiss" aria-label="Dismiss update alert" data-update-hint="Dismiss update alert">×</button>
+              </div>
+            </div>
+            <p class="update-message" id="update-auth" hidden>Your operating system will open its password dialog to authorize this update. Omog never sees your password.</p>
+            <p class="update-message update-progress" id="update-progress" hidden></p>
+            <p class="update-message update-error" id="update-error" hidden></p>
+            <div class="update-fallback" id="update-fallback" hidden>
+              <code id="update-command"></code>
+              <button class="btn sm" type="button" id="update-copy-fallback" data-update-hint="Copy update command" hidden>Copy update command</button>
+            </div>
+          </div>
+      </section>
       <div class="vitals-row no-attn" id="vitals-row">
         <section class="vitals" aria-label="Vitals">
           <div class="section-label">
@@ -420,6 +442,7 @@
         <button class="set-tab" type="button" data-set="giveback" aria-selected="false"><span class="n">05</span>Give-Back Seeding</button>
         <button class="set-tab" type="button" data-set="news" aria-selected="false"><span class="n">06</span>News &amp; Policy Feeds</button>
         <button class="set-tab" type="button" data-set="daemon" aria-selected="false"><span class="n">07</span>Daemon &amp; Setup Wizard</button>
+        <button class="set-tab" type="button" data-set="updates" aria-selected="false"><span class="n">08</span>Updates</button>
       </nav>
 
       <section class="panel set-pane" aria-label="Settings">
@@ -660,6 +683,51 @@
             </div>
           </form>
         </div>
+        <div class="set-section" data-set="updates" hidden>
+          <header class="panel-head"><h2>08 Updates</h2><span class="count" style="margin-left:auto">changes apply instantly</span></header>
+          <div class="set-body">
+            <div class="toggle-row">
+              <div class="txt">
+                <b id="updates-toggle-label">Automatically check for updates</b>
+                <span>Check GitHub Releases when Omog starts and every 6 hours, including beta releases. Updates are installed only when you choose to install them.</span>
+              </div>
+              <button class="switch" type="button" role="switch" id="sw-check-updates" aria-checked="true" aria-labelledby="updates-toggle-label"><span class="st">ON</span></button>
+            </div>
+            <div class="set-group updates-settings">
+              <dl class="updates-details">
+                <div><dt>Current version</dt><dd id="updates-current">—</dd></div>
+                <div><dt>Last checked</dt><dd id="updates-last-checked">Never</dd></div>
+              </dl>
+              <div class="set-actions">
+                <button class="btn primary" type="button" id="btn-check-updates">Check for updates</button>
+                <span class="update-check-result" id="updates-check-result" role="status" aria-live="polite"></span>
+              </div>
+            </div>
+            <section class="update-banner update-settings-banner" id="settings-update-banner" role="status" aria-live="polite" aria-label="Available software update" hidden>
+          <div class="update-controls" id="settings-update-controls">
+            <div class="update-row">
+              <div class="update-summary">
+                <h2 class="update-title" id="settings-update-title">New update available</h2>
+                <p class="update-versions"><span class="update-version-pair" id="settings-update-versions"></span> <a id="settings-update-notes" href="https://github.com/JMDCO/omog/releases" target="_blank" rel="noopener noreferrer">Release notes</a></p>
+              </div>
+              <div class="update-actions">
+                <button class="btn primary" type="button" id="settings-update-apply" data-update-hint="Install verified update" hidden>Update now</button>
+                <button class="btn primary" type="button" id="settings-update-copy" data-update-hint="Copy update command" hidden>Copy update command</button>
+
+              </div>
+            </div>
+            <p class="update-message" id="settings-update-auth" hidden>Your operating system will open its password dialog to authorize this update. Omog never sees your password.</p>
+            <p class="update-message update-progress" id="settings-update-progress" hidden></p>
+            <p class="update-message update-error" id="settings-update-error" hidden></p>
+            <div class="update-fallback" id="settings-update-fallback" hidden>
+              <code id="settings-update-command"></code>
+              <button class="btn sm" type="button" id="settings-update-copy-fallback" data-update-hint="Copy update command" hidden>Copy update command</button>
+            </div>
+          </div>
+            </section>
+          </div>
+        </div>
+
       </section>
     </section>
 
