@@ -2,6 +2,24 @@
 
 All notable changes to Omog are recorded here.
 
+## [0.1.1-beta] - 2026-12-27
+
+Bug fixes and visual polish for the public beta, by [JMDCO](https://jmdco.design/).
+
+### Added
+- TUI About overlay: press `i` to open or close the About Omog overlay, which shows the mission, version, license, credits, project links, and contributors. Use the arrow keys or `PgUp` / `PgDn` to scroll, and `Esc` or `i` to close.
+- Web UI About modal keyboard navigation: arrow keys and `Tab` / `Shift+Tab` cycle through the close button and every link, `Home` / `End` jump to the first or last item, and `Space` activates the focused link.
+
+### Changed
+- Phase 1 Web UI visual polish: consistent typography, spacing, corners, and contrast across buttons, tabs, filters, inputs, cards, badges, tables, pagination, and modals. The design continues to follow Omarchy themes and respects High Contrast and reduced-motion preferences; functionality and layout are unchanged.
+- The one-line `scripts/install.sh` installer now downloads a prebuilt Linux `x86_64` binary from GitHub Releases and verifies its SHA-256 checksum, so installing on Linux `x86_64` no longer requires Rust, `cargo`, or `git`. Other platforms, and installs using `--from-source` or `OMOG_BUILD_FROM_SOURCE=1`, still build from source.
+- Building from source requires Rust 1.95 or newer (now declared as the minimum supported Rust version in `Cargo.toml`). The installer checks this and stops with an update message if an older Rust version is found.
+- Version bumped to `0.1.1-beta`.
+
+### Fixed
+- Arrow-key navigation in the Settings theme list now moves through every visible theme after selecting the Dark, Light, or High-Contrast filter, instead of getting stuck on the first theme. Pressing Up from the first visible theme returns to the active filter.
+- **Follow Active Omarchy Theme** now keeps following system theme changes when Omarchy replaces its active theme directory. Omog watches the parent directory, reattaches to each replacement, and uses a 1-second fallback check, so theme changes appear without clicking Save in Settings.
+
 ## Omog v0.1.0-beta - Christmas Beta (2026-12-25)
 
 The public beta, by [JMDCO](https://jmdco.design/). Source: [github.com/JMDCO/omog](https://github.com/JMDCO/omog).
