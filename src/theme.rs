@@ -1,4 +1,4 @@
-use notify::{Event, EventKind, RecommendedWatcher, RecursiveMode, Watcher};
+use notify::{Event, EventKind, RecursiveMode, Watcher};
 use ratatui::style::Color;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -414,21 +414,69 @@ impl ThemePalette {
     }
 }
 
-/// Spawns an inotify-backed file watcher on `~/.local/state/omarchy/current/theme/`
-/// that emits `theme:changed` SSE events whenever Omarchy's active theme changes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct ActiveThemeSnapshot {
+    colors: Option<Vec<u8>>,
+    name: Option<Vec<u8>>,
+}
+
+fn active_theme_snapshot(dir: &Path) -> ActiveThemeSnapshot {
+    ActiveThemeSnapshot {
+        colors: std::fs::read(dir.join("theme/colors.toml")).ok(),
+        name: std::fs::read(dir.join("theme.name")).ok(),
+    }
+}
+
+#[cfg(unix)]
+fn theme_dir_identity(path: &Path) -> Option<(u64, u64)> {
+    use std::os::unix::fs::MetadataExt;
+    std::fs::metadata(path).ok().map(|m| (m.dev(), m.ino()))
+}
+
+#[cfg(not(unix))]
+fn theme_dir_identity(path: &Path) -> Option<PathBuf> {
+    std::fs::canonicalize(path).ok()
+}
+
+enum ThemeWatchSignal {
+    Changed { replaced: bool },
+    Stop,
+}
+
+/// Keeps the theme watcher alive; dropping it stops the worker and releases its watches.
+pub struct ThemeWatcher {
+    signals: std::sync::mpsc::Sender<ThemeWatchSignal>,
+    worker: Option<std::thread::JoinHandle<()>>,
+}
+
+impl Drop for ThemeWatcher {
+    fn drop(&mut self) {
+        let _ = self.signals.send(ThemeWatchSignal::Stop);
+        if let Some(worker) = self.worker.take() {
+            let _ = worker.join();
+        }
+    }
+}
+
+/// Watches Omarchy's stable parent directory and its active theme directory.
+/// Omarchy replaces the active theme directory whenever the system theme changes,
+/// so the active-directory watch must be reattached after each replacement.
 pub fn spawn_theme_watcher(
     omarchy_dir: PathBuf,
     events_tx: broadcast::Sender<String>,
-) -> Option<RecommendedWatcher> {
-    let watch_target = if omarchy_dir.join("theme").exists() {
-        omarchy_dir.join("theme")
-    } else if omarchy_dir.exists() {
-        omarchy_dir.clone()
-    } else {
-        return None;
-    };
+) -> Option<ThemeWatcher> {
+    use std::sync::mpsc::{self, RecvTimeoutError};
+    use std::time::{Duration, Instant};
 
-    let tx = events_tx;
+    let theme_dir = omarchy_dir.join("theme");
+    if !theme_dir.exists() && !omarchy_dir.exists() {
+        return None;
+    }
+
+    let (signal_tx, signal_rx) = mpsc::channel();
+    let callback_tx = signal_tx.clone();
+    let callback_theme = theme_dir.clone();
+    let callback_parent = omarchy_dir.clone();
     let mut watcher = notify::recommended_watcher(move |res: notify::Result<Event>| {
         if let Ok(ev) = res {
             // Reading colors.toml (every /v1/theme.css or /v1/themes request) raises
@@ -437,23 +485,104 @@ pub fn spawn_theme_watcher(
             if matches!(ev.kind, EventKind::Access(_)) {
                 return;
             }
-            let relevant = ev.paths.iter().any(|p| {
-                p.file_name()
-                    .and_then(|n| n.to_str())
-                    .map(|n| n == "colors.toml" || n == "theme.name")
-                    .unwrap_or(false)
-            }) || ev.paths.is_empty();
+            let replaced = ev
+                .paths
+                .iter()
+                .any(|p| p == &callback_theme || p == &callback_parent);
+            let relevant = replaced
+                || ev.paths.is_empty()
+                || ev.paths.iter().any(|p| {
+                    p.file_name()
+                        .and_then(|n| n.to_str())
+                        .map(|n| n == "colors.toml" || n == "theme.name")
+                        .unwrap_or(false)
+                });
             if relevant {
-                let _ = tx.send("theme.changed".to_string());
-                // Legacy alias kept for the v1 Web UI listener.
-                let _ = tx.send("theme:changed".to_string());
+                let _ = callback_tx.send(ThemeWatchSignal::Changed { replaced });
             }
         }
     })
     .ok()?;
 
-    let _ = watcher.watch(&watch_target, RecursiveMode::NonRecursive);
-    Some(watcher)
+    // The parent survives Omarchy's rm + mv replacement of the active theme.
+    let _ = watcher.watch(&omarchy_dir, RecursiveMode::NonRecursive);
+    let _ = watcher.watch(&theme_dir, RecursiveMode::NonRecursive);
+    let mut watched_identity = theme_dir_identity(&theme_dir);
+    let mut previous = active_theme_snapshot(&omarchy_dir);
+
+    let worker = std::thread::Builder::new()
+        .name("omog-theme-watcher".into())
+        .spawn(move || {
+            let quiet = Duration::from_millis(100);
+            let reconcile = Duration::from_secs(1);
+            loop {
+                let mut replaced = false;
+                let mut triggered = false;
+                match signal_rx.recv_timeout(reconcile) {
+                    Ok(ThemeWatchSignal::Changed { replaced: r }) => {
+                        replaced = r;
+                        triggered = true;
+                    }
+                    Ok(ThemeWatchSignal::Stop) | Err(RecvTimeoutError::Disconnected) => break,
+                    Err(RecvTimeoutError::Timeout) => {}
+                }
+
+                if triggered {
+                    // Coalesce the delete/move/name-write sequence and avoid publishing
+                    // the transient fallback theme while Omarchy swaps directories.
+                    let started = Instant::now();
+                    loop {
+                        let missing = !theme_dir.join("colors.toml").is_file();
+                        let limit = if missing {
+                            Duration::from_millis(1000)
+                        } else {
+                            Duration::from_millis(500)
+                        };
+                        if started.elapsed() >= limit {
+                            break;
+                        }
+                        match signal_rx.recv_timeout(quiet) {
+                            Ok(ThemeWatchSignal::Changed { replaced: r }) => replaced |= r,
+                            Ok(ThemeWatchSignal::Stop) | Err(RecvTimeoutError::Disconnected) => {
+                                return;
+                            }
+                            Err(RecvTimeoutError::Timeout) => {
+                                if !missing {
+                                    break;
+                                }
+                            }
+                        }
+                    }
+                }
+
+                let identity = theme_dir_identity(&theme_dir);
+                if replaced || identity != watched_identity {
+                    let same_as_parent =
+                        identity.is_some() && identity == theme_dir_identity(&omarchy_dir);
+                    if !same_as_parent {
+                        let _ = watcher.unwatch(&theme_dir);
+                        if identity.is_some() {
+                            let _ = watcher.watch(&theme_dir, RecursiveMode::NonRecursive);
+                        }
+                    }
+                    watched_identity = identity;
+                }
+
+                let current = active_theme_snapshot(&omarchy_dir);
+                if current != previous {
+                    previous = current;
+                    let _ = events_tx.send("theme.changed".to_string());
+                    // Legacy alias kept for the v1 Web UI listener.
+                    let _ = events_tx.send("theme:changed".to_string());
+                }
+            }
+        })
+        .ok()?;
+
+    Some(ThemeWatcher {
+        signals: signal_tx,
+        worker: Some(worker),
+    })
 }
 
 
@@ -848,6 +977,63 @@ magenta = "#bb9af7"
             std::thread::sleep(std::time::Duration::from_millis(30));
         }
         assert!(got, "expected theme:changed event from inotify watcher");
+    }
+
+    #[test]
+    fn theme_watcher_follows_repeated_omarchy_directory_replacements() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let theme_dir = root.join("theme");
+        std::fs::create_dir_all(&theme_dir).unwrap();
+        std::fs::write(theme_dir.join("colors.toml"), "background = '#112233'").unwrap();
+        std::fs::write(root.join("theme.name"), "initial").unwrap();
+
+        let (tx, mut rx) = broadcast::channel(32);
+        let _watcher = spawn_theme_watcher(root.to_path_buf(), tx).expect("watcher");
+
+        let wait_for_change = |rx: &mut broadcast::Receiver<String>| {
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(4);
+            while std::time::Instant::now() < deadline {
+                if let Ok(msg) = rx.try_recv()
+                    && msg == "theme.changed"
+                {
+                    return;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(20));
+            }
+            panic!("expected theme.changed event");
+        };
+        let drain = |rx: &mut broadcast::Receiver<String>| {
+            std::thread::sleep(std::time::Duration::from_millis(200));
+            while rx.try_recv().is_ok() {}
+        };
+
+        for (name, bg) in [("first", "#445566"), ("second", "#778899"), ("third", "#aabbcc")] {
+            let next = root.join("next-theme");
+            std::fs::create_dir_all(&next).unwrap();
+            std::fs::write(next.join("colors.toml"), format!("background = '{bg}'")).unwrap();
+            std::fs::remove_dir_all(&theme_dir).unwrap();
+            std::thread::sleep(std::time::Duration::from_millis(30));
+            std::fs::rename(&next, &theme_dir).unwrap();
+            std::fs::write(root.join("theme.name"), name).unwrap();
+
+            wait_for_change(&mut rx);
+            drain(&mut rx);
+
+            // In-place edits must still be detected in the replacement directory.
+            std::fs::write(
+                theme_dir.join("colors.toml"),
+                format!("background = '{bg}'\naccent = '#123456'"),
+            )
+            .unwrap();
+            wait_for_change(&mut rx);
+            drain(&mut rx);
+        }
+
+        // Reading the theme must not generate a feedback loop.
+        let _ = active_theme_snapshot(root);
+        std::thread::sleep(std::time::Duration::from_millis(250));
+        assert!(rx.try_recv().is_err(), "reading theme files emitted a change event");
     }
 
     fn write_theme(root: &std::path::Path, name: &str, mode: &str, bg: &str, accent: &str) {
