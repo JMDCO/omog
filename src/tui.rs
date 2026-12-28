@@ -4482,7 +4482,7 @@ mod tests {
         let screen = draw_sized(&mut t, &mut st);
         assert!(screen.contains("ABOUT OMOG"), "{screen}");
         assert!(screen.contains("Mogging the oligarchy."), "{screen}");
-        assert!(screen.contains("Omog v0.1.1-beta · by JMDCO"), "{screen}");
+        assert!(screen.contains("Omog v0.1.2-beta · by JMDCO"), "{screen}");
         assert!(screen.contains("MITNC-1.1"), "{screen}");
         assert!(screen.contains("Rust | Grok Bot | Axum | Ratatui | SQLite"), "{screen}");
         assert!(!screen.to_lowercase().contains("tailwind"), "must never mention Tailwind: {screen}");

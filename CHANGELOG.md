@@ -2,6 +2,20 @@
 
 All notable changes to Omog are recorded here.
 
+## [0.1.2-beta] - 2026-12-27
+
+Update watcher and one-click updates for the public beta, by [JMDCO](https://jmdco.design/).
+
+### Added
+- Background GitHub Releases update watcher: checks for newer releases, including beta prereleases, on startup and every 6 hours. It uses ETag caching, compares versions with prerelease-aware semantic versioning, and fails silently when offline.
+- Dismissible per-version "New update available" alert banner on the dashboard, styled with the Phase 1 design system and including the High Contrast 3px focus rings. Dismissing a version hides that version's alert only.
+- New **08 Updates** tab in Settings with an auto-check toggle, last-checked status, a manual **Check for updates** button, and the same install controls, so an update dismissed on the dashboard can still be installed later.
+- Three-tier upgrade flow:
+  - User-owned installs (such as `~/.local/bin/omog`): one-click **Update now** downloads the release tarball and its `.sha256` file, verifies the SHA-256 checksum, swaps the binary atomically, and safely restarts the daemon while the Web UI reconnects.
+  - Root-owned local desktop installs: the native OS `pkexec` password dialog asks for authorization. The Web UI never sees or handles the password.
+  - Headless, remote, or package-managed installs: a link to the GitHub Release and a copyable update command.
+- Version bumped to `0.1.2-beta`.
+
 ## [0.1.1-beta] - 2026-12-27
 
 Bug fixes and visual polish for the public beta, by [JMDCO](https://jmdco.design/).
