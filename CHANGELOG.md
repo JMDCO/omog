@@ -2,6 +2,12 @@
 
 All notable changes to Omog are recorded here.
 
+## [Unreleased]
+
+### Added
+- Pirate Face live torrent search and catalog sync, with cross-hub infohash merging and multi-hub source attribution.
+- ModelScope live model and dataset search, repository links, and HTTP downloads through the existing vetting gate.
+
 ## [0.1.2-beta] - 2026-12-27
 
 Update watcher and one-click updates for the public beta, by [JMDCO](https://jmdco.design/).

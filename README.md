@@ -18,7 +18,7 @@
 
 ## Features
 
-- **Unified P2P & Web Discovery:** Live search and downloads across **Models**, **Tools**, and **Datasets** via OpenFace, Bit Face, NostrFace, Swarm Finder, Hugging Face, GitHub Releases, AUR, and the live programmatic **GitHub AI Tools** feed, backed by 9 default trackers (OpenFace, NostrFace, PirateFace, plus 6 public trackers) with per-tracker controls.
+- **Unified P2P & Web Discovery:** Live search and downloads across **Models**, **Tools**, and **Datasets** via OpenFace, Bit Face, NostrFace, Pirate Face, Swarm Finder, Hugging Face, ModelScope, GitHub Releases, AUR, and the live programmatic **GitHub AI Tools** feed, backed by 9 default trackers (OpenFace, NostrFace, PirateFace, plus 6 public trackers) with per-tracker controls.
 - **Pure-Rust Vetting & Quarantine:** Built-in 5-check malicious-code and integrity gate ON by default for every download and seed — verifying NTFS path safety, `O_NOFOLLOW`, SHA-256, and GGUF / SafeTensors / tool headers before promoting from staging to your library. Failed items stay isolated in quarantine; disabling vetting requires typing `DISABLE VETTING` and stamps unvetted transfers in `.torrent` metadata, `omog-meta.json`, and the BEP 10 handshake (`Omog 0.1.2-beta (unvetted)`).
 - **Local Library & Give-Back Seeding:** Everything stays on your own drives with flexible drive-agnostic **Staging** and **Archive / Library** layouts (Two-Tier, Single Drive, or Staging Only), optional separate Tools and Datasets folders, and opt-in **Give-Back Seeding** to help keep rare open AI swarms alive.
 - **Agent Queue & Built-In MCP Server:** Human-in-the-loop permission queue so AI agents can request pulls without bypassing your approval, paired with a JSON-RPC 2.0 MCP server (protocol `2024-11-05`) exposing 8 tools (`search_catalog`, `inspect_asset`, `stage_download_request`, `list_queue`, `list_library`, `verify_path`, `daemon_status`, `doctor`) over:
@@ -131,7 +131,6 @@ Run `omog --help` for the full list.
 - By default the daemon runs the live `librqbit` BitTorrent engine. `omog daemon --mock-engine` swaps in the offline `MockEngine` for isolated testing; it records transfer and seeding state but does not start a live BitTorrent session, and it skips the hourly news refresh.
 - In `librqbit` 9.1 the BEP 10 client identity is set per session, not per torrent. The `(unvetted)` handshake identity therefore reflects the session-wide vetting setting; per-item `unvetted` status is stamped into `.torrent` metadata and `omog-meta.json`.
 - The News article modal offers **Read More** and **Mark unread**; pulling an item from a news story is available through the API (`/v1/news/{id}/pull`) and is not yet a button in the modal.
-- Pirate Face is included as a default tracker, but Pirate Face search is not integrated yet (see [ROADMAP.md](ROADMAP.md)).
 - The starter datasets (15) and starter tools (14, offline fallback only) are snapshots; live hub search and the GitHub AI Tools feed add to them.
 
 ## Roadmap

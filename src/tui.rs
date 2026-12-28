@@ -2094,11 +2094,22 @@ fn render_search_strip(f: &mut Frame, area: Rect, st: &TuiState, pal: &Pal) {
         );
         f.render_widget(para, area);
     } else {
-        let line = Line::from(Span::styled(
-            " Search models, tools, datasets... ( / )  · live across OpenFace · Bit Face · NostrFace · Swarm Finder · HF · GitHub ",
+        let full = " Search models, tools, datasets... ( / )  · live across OpenFace · Bit Face · NostrFace · Pirate Face · Swarm Finder · HF · ModelScope · GitHub ";
+        let text = if full.chars().count() <= area.width.saturating_sub(2) as usize {
+            full.to_string()
+        } else {
+            " / Search: OpenFace · Bit Face · NostrFace · Pirate Face · Swarm Finder · HF · ModelScope · GitHub".to_string()
+        };
+        let width = area.width.saturating_sub(2) as usize;
+        let text = if text.chars().count() <= width {
+            text
+        } else {
+            " / OpenFace, BitFace, NostrFace, PirateFace, SwarmFinder, HF, ModelScope, GitHub".to_string()
+        };
+        let para = Paragraph::new(Line::from(Span::styled(
+            text,
             Style::default().fg(pal.strong),
-        ));
-        let para = Paragraph::new(line).block(
+        ))).wrap(Wrap { trim: true }).block(
             Block::default()
                 .borders(Borders::ALL)
                 .border_style(Style::default().fg(pal.border)),
@@ -2507,6 +2518,36 @@ fn draw_search(f: &mut Frame, area: Rect, st: &mut TuiState, pal: &Pal) {
     }
 }
 
+fn tui_item_sources(item: &crate::db::CatalogItem) -> String {
+    let mut hubs: Vec<String> = Vec::new();
+    if !item.source_adapter.is_empty() {
+        hubs.push(item.source_adapter.clone());
+    }
+    if let Ok(badges) = serde_json::from_str::<Vec<String>>(&item.badges_json) {
+        for b in badges {
+            if let Some(h) = b.strip_prefix("hub:")
+                && !hubs.iter().any(|x| x == h)
+            {
+                hubs.push(h.to_string());
+            }
+        }
+    }
+    hubs.iter()
+        .map(|h| match h.as_str() {
+            "openface" => "OpenFace",
+            "bitface" => "Bit Face",
+            "nostrface" => "NostrFace",
+            "pirateface" => "Pirate Face",
+            "swarmfinder" => "Swarm Finder",
+            "huggingface" => "HF",
+            "modelscope" => "ModelScope",
+            "github" | "github_tools" | "github_releases" => "GitHub",
+            other => other,
+        })
+        .collect::<Vec<_>>()
+        .join(" + ")
+}
+
 fn render_results(f: &mut Frame, area: Rect, st: &mut TuiState, pal: &Pal) {
     let active = st.is_pane_active(Pane::Drops);
     let filtering = st.search_filter_active();
@@ -2530,7 +2571,11 @@ fn render_results(f: &mut Frame, area: Rect, st: &mut TuiState, pal: &Pal) {
                     Style::default().fg(pal.strong).add_modifier(Modifier::BOLD),
                 )),
                 Line::from(Span::styled(
-                    "Live across OpenFace · Bit Face · NostrFace · Swarm Finder · HF · GitHub",
+                    "Live across OpenFace · Bit Face · NostrFace · Pirate Face",
+                    Style::default().fg(pal.fg),
+                )),
+                Line::from(Span::styled(
+                    "Swarm Finder · HF · ModelScope · GitHub",
                     Style::default().fg(pal.fg),
                 )),
                 Line::from(Span::styled(
@@ -2555,7 +2600,11 @@ fn render_results(f: &mut Frame, area: Rect, st: &mut TuiState, pal: &Pal) {
                     Style::default().fg(pal.accent).add_modifier(Modifier::BOLD),
                 )),
                 Line::from(Span::styled(
-                    "OpenFace · Bit Face · NostrFace · Swarm Finder · HF · GitHub",
+                    "OpenFace · Bit Face · NostrFace · Pirate Face",
+                    Style::default().fg(pal.fg),
+                )),
+                Line::from(Span::styled(
+                    "Swarm Finder · HF · ModelScope · GitHub",
                     Style::default().fg(pal.fg),
                 )),
             ],
@@ -2576,7 +2625,11 @@ fn render_results(f: &mut Frame, area: Rect, st: &mut TuiState, pal: &Pal) {
                     Style::default().fg(pal.strong).add_modifier(Modifier::BOLD),
                 )),
                 Line::from(Span::styled(
-                    "OpenFace · Bit Face · NostrFace · Swarm Finder · HF · GitHub",
+                    "OpenFace · Bit Face · NostrFace · Pirate Face",
+                    Style::default().fg(pal.fg),
+                )),
+                Line::from(Span::styled(
+                    "Swarm Finder · HF · ModelScope · GitHub",
                     Style::default().fg(pal.fg),
                 )),
             ],
@@ -2613,27 +2666,40 @@ fn render_results(f: &mut Frame, area: Rect, st: &mut TuiState, pal: &Pal) {
                 Some(_) => format!("{}/{}  *", item.org, item.name),
                 None => format!("{}/{}", item.org, item.name),
             };
-            Row::new(vec![
+            let mut cells = vec![
                 Cell::from(type_letter(&item.item_type).to_string()),
                 Cell::from(name),
                 Cell::from(item.version.clone()),
-                Cell::from(if item.vetting_status == "unvetted" { "NV" } else { "V" }.to_string()),
-            ])
+            ];
+            if area.width >= 60 {
+                cells.push(Cell::from(tui_item_sources(item)));
+            }
+            cells.push(Cell::from(if item.vetting_status == "unvetted" { "NV" } else { "V" }.to_string()));
+            Row::new(cells)
             .style(style)
         })
         .collect();
+    let mut header = vec!["T", "Item", "Version"];
+    let mut widths = vec![Constraint::Length(2), Constraint::Min(14), Constraint::Length(10)];
+    if area.width >= 60 {
+        header.push("Source");
+        widths.push(Constraint::Length(if area.width >= 110 { 28 } else { 16 }));
+    }
+    header.push("Vet");
+    widths.push(Constraint::Length(4));
     stateful_table(
         f,
         area,
         b,
-        vec!["T", "Item", "Version", "Vet"],
-        vec![Constraint::Length(2), Constraint::Min(14), Constraint::Length(10), Constraint::Length(4)],
+        header,
+        widths,
         rows,
         &mut st.drops_state,
         pal,
         active,
     );
 }
+
 
 fn draw_inspect(f: &mut Frame, area: Rect, st: &mut TuiState, pal: &Pal, modal: bool) {
     let n = st.pane_len(Pane::Inspect);
@@ -2667,6 +2733,7 @@ fn draw_inspect(f: &mut Frame, area: Rect, st: &mut TuiState, pal: &Pal, modal: 
             "Type: {} | Category: {} | Trust: {} | Vetting: {}",
             view.item.item_type, view.item.category, view.item.trust_source, view.item.vetting_status
         )));
+        lines.insert(1, Line::from(format!("Sources: {}", tui_item_sources(&view.item))));
         if modal && !view.item.summary.is_empty() {
             lines.push(Line::from(view.item.summary.clone()));
         }

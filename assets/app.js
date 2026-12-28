@@ -135,7 +135,8 @@
       : '<span class="pill ' + cls + '">' + esc(b) + "</span>";
   }
   /* Search cards show up to 3 normal badges; caution badges are always shown. */
-  function searchBadgePills(badges) {
+  function searchBadgePills(allBadges) {
+    const badges = allBadges.filter((b) => !isHubBadge(b));
     const caution = badges.filter(isCautionBadge);
     const rest = badges.filter((b) => !isCautionBadge(b));
     return caution.map((b) => badgePill(b, "plain")).join("")
@@ -600,7 +601,7 @@
       setSearchLiveBusy(true);
       const wrap = $("#search-results");
       if (wrap && (!state.drops.length || $("#search-idle-prompt"))) {
-        wrap.innerHTML = '<div class="empty-state search-busy-state"><span class="search-live-spin" aria-hidden="true"></span><span>Searching live hubs (OpenFace, Bit Face, NostrFace, Swarm Finder)…</span></div>';
+        wrap.innerHTML = '<div class="empty-state search-busy-state"><span class="search-live-spin" aria-hidden="true"></span><span>Searching live hubs (OpenFace, Bit Face, NostrFace, Pirate Face, Swarm Finder, ModelScope)…</span></div>';
       }
     }
 
@@ -941,12 +942,67 @@
     sel.style.maxWidth = "100%";
   }
 
+  const HUB_LABELS = {
+    openface: "OpenFace",
+    bitface: "Bit Face",
+    nostrface: "NostrFace",
+    pirateface: "Pirate Face",
+    swarmfinder: "Swarm Finder",
+    huggingface: "Hugging Face",
+    modelscope: "ModelScope",
+    github: "GitHub",
+    github_tools: "GitHub",
+    github_releases: "GitHub Releases"
+  };
+
+  function hubLabel(h) {
+    return Object.prototype.hasOwnProperty.call(HUB_LABELS, h) ? HUB_LABELS[h] : String(h || "");
+  }
+
+  function itemHubs(it) {
+    const out = [];
+    if (it && it.source_adapter) out.push(it.source_adapter);
+    parseJsonArr(it && it.badges_json).forEach((b) => {
+      if (typeof b === "string" && b.startsWith("hub:")) {
+        const h = b.slice(4);
+        if (h && !out.includes(h)) out.push(h);
+      }
+    });
+    return out;
+  }
+
+  function isHubBadge(b) {
+    return typeof b === "string" && b.startsWith("hub:");
+  }
+
+  function sourceLinksHtml(it, variants) {
+    const links = [];
+    const seen = new Set();
+    const add = (label, raw) => {
+      let url;
+      try { url = new URL(String(raw || "")); } catch (_) { return; }
+      if (url.protocol !== "https:") return;
+      if (!["pirateface.co", "api.pirateface.co", "modelscope.cn", "www.modelscope.cn"].includes(url.hostname)) return;
+      if (seen.has(url.href)) return;
+      seen.add(url.href);
+      links.push('<a class="source-link" href="' + esc(url.href) + '" target="_blank" rel="noopener noreferrer">' + esc(label) + "</a>");
+    };
+    variants.forEach((v) => {
+      let trust = {};
+      try { trust = JSON.parse(v.trust_json || "{}") || {}; } catch (_) { trust = {}; }
+      const pages = trust.source_pages || {};
+      Object.keys(pages).forEach((h) => add("Open on " + hubLabel(h), pages[h]));
+      if (trust.pirateface_torrent_url) add("Pirate Face .torrent", trust.pirateface_torrent_url);
+    });
+    return links.join(" ");
+  }
+
   function updateHubDropdown() {
     const sel = $("#filter-hub");
     if (!sel) return;
     const prev = sel.value || "all";
-    const hubs = Array.from(new Set(state.drops.map((d) => d.source_adapter).filter(Boolean))).sort();
-    sel.innerHTML = '<option value="all">Hub: All</option>' + hubs.map((h) => '<option value="' + esc(h) + '">Hub: ' + esc(h) + "</option>").join("");
+    const hubs = Array.from(new Set(state.drops.flatMap((d) => itemHubs(d)))).sort();
+    sel.innerHTML = '<option value="all">Hub: All</option>' + hubs.map((h) => '<option value="' + esc(h) + '">Hub: ' + esc(hubLabel(h)) + "</option>").join("");
     sel.value = hubs.includes(prev) ? prev : "all";
     Array.from(sel.options).forEach((o) => hubLabelsSeen.add(o.textContent));
     stabilizeHubWidth(sel);
@@ -1016,7 +1072,7 @@
       });
     }
     if (state.searchHub !== "all") {
-      list = list.filter((it) => it.source_adapter === state.searchHub);
+      list = list.filter((it) => itemHubs(it).includes(state.searchHub));
     }
     if (state.searchSort === "trending") {
       list.sort((a, b) => (Number(b.trending_score || 0) - Number(a.trending_score || 0))
@@ -1062,7 +1118,7 @@
         + "<div>"
         + '<div class="title">' + kindTag(it.item_type)
         + '<span class="name">' + esc(it.repo_id || (it.org + "/" + it.name)) + "</span>"
-        + '<span class="mono muted" style="font-size:var(--omog-fs-xs)">' + esc(it.family || it.category) + " · " + esc(it.source_adapter) + " · " + esc(fmtAge(it.release_ts)) + "</span>"
+        + '<span class="mono muted" style="font-size:var(--omog-fs-xs)">' + ((it.family || it.category) && !itemHubs(it).includes(it.family || it.category) ? esc(it.family || it.category) + " · " : "") + '<span class="source-badges">' + itemHubs(it).map((h) => '<span class="source-badge" data-source="' + esc(h) + '">' + esc(hubLabel(h)) + "</span>").join("") + "</span>" + " · " + esc(fmtAge(it.release_ts)) + "</span>"
         + vetBadge(it.vetting_status)
         + "</div>"
         + (it.summary ? '<div class="mono muted" style="font-size:var(--omog-fs-xs);margin-top:3px">' + esc(it.summary.slice(0, 160)) + "</div>" : "")
@@ -2381,8 +2437,8 @@
 
       const badges = parseJsonArr(it.badges_json);
       $("#insp-trust").innerHTML = '<span class="pill indexer">□ ' + esc(it.trust_source || "unverified") + "</span>"
-        + '<span class="pill plain">adapter: ' + esc(it.source_adapter || "") + "</span>"
-        + badges.map((b) => isCautionBadge(b) ? badgePill(b, "ok") : '<span class="pill ok">■ ' + esc(b) + "</span>").join("");
+        + itemHubs(it).map((h) => '<span class="pill plain source-badge" data-source="' + esc(h) + '">adapter: ' + esc(hubLabel(h)) + "</span>").join("")
+        + badges.filter((b) => !isHubBadge(b)).map((b) => isCautionBadge(b) ? badgePill(b, "ok") : '<span class="pill ok">■ ' + esc(b) + "</span>").join("");
 
       $("#insp-files-count").textContent = variants.length + " variant(s)";
       const tbl = $("#insp-files");
@@ -2404,7 +2460,8 @@
         + "<dt>Item ID</dt><dd class=\"mono\">" + esc(it.id || itemId) + "</dd>"
         + "<dt>Infohash v1</dt><dd class=\"mono\">" + esc((first && first.infohash_v1) || "—") + "</dd>"
         + "<dt>Infohash v2</dt><dd class=\"mono\">" + esc((first && first.infohash_v2) || "—") + "</dd>"
-        + "<dt>Upstream</dt><dd>" + esc(it.upstream_status || "active") + "</dd>";
+        + "<dt>Upstream</dt><dd>" + esc(it.upstream_status || "active") + "</dd>"
+        + (sourceLinksHtml(it, variants) ? '<dt>Sources</dt><dd class="source-links">' + sourceLinksHtml(it, variants) + "</dd>" : "");
 
       const pullBtn = $("#insp-pull");
       pullBtn.disabled = !variants.length || !!(first && first.terms_gated);

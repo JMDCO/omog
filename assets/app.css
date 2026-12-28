@@ -5529,3 +5529,26 @@ select:focus-visible, .chip-select:focus-visible,
   background: var(--color-accent);
   color: var(--color-on-accent);
 }
+
+/* Search source attribution */
+.source-badges { display: inline-flex; flex-wrap: wrap; gap: 4px; max-width: 100%; vertical-align: middle; }
+.source-badge {
+  display: inline-block;
+  max-width: 100%;
+  padding: 0 6px;
+  border: 1px solid var(--omog-border-strong);
+  border-radius: 3px;
+  color: var(--omog-text-strong);
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.source-links { display: flex; flex-wrap: wrap; gap: 8px 14px; min-width: 0; }
+.source-link { color: var(--omog-text-strong); text-decoration: underline; text-underline-offset: 3px; overflow-wrap: anywhere; }
+.source-link:focus-visible { outline: 2px solid var(--omog-accent); outline-offset: 2px; }
+[data-theme="high-contrast"] .source-link:focus-visible,
+[data-theme="high-contrast"] #filter-hub:focus-visible,
+[data-theme="high-contrast"] #search-input:focus-visible {
+  outline: 3px solid var(--omog-accent);
+  outline-offset: 2px;
+}
+.search-results-head .search-hubs-note { white-space: normal; overflow-wrap: anywhere; line-height: 1.5; }

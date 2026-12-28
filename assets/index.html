@@ -169,7 +169,7 @@
       <div class="search-main">
         <div class="search-top">
           <div class="searchbox">
-            <input id="search-input" type="search" placeholder="Search models, tools, datasets, orgs, or hash…   ( / )" aria-label="Search">
+            <input id="search-input" type="search" placeholder="Search models, tools, datasets, orgs, or hash…   ( / )" aria-label="Search" aria-describedby="search-hubs-note" title="Live search across OpenFace · Bit Face · NostrFace · Pirate Face · Swarm Finder · HF · ModelScope · GitHub">
             <button type="button" id="search-run-btn" aria-label="Run search"><svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2"><circle cx="8.5" cy="8.5" r="5.5"/><path d="M12.8 12.8 18 18"/></svg></button>
           </div>
         </div>
@@ -217,7 +217,7 @@
             <span class="eyebrow">Results</span>
             <span class="count" id="search-count">0</span>
             <span class="search-live-status" id="search-live-status" role="status" aria-live="polite" hidden><span class="search-live-spin" aria-hidden="true"></span><span>SEARCHING HUBS…</span></span>
-            <span class="count search-hubs-note">live across OpenFace · Bit Face · NostrFace · Swarm Finder · HF · GitHub</span>
+            <span class="count search-hubs-note" id="search-hubs-note">live across OpenFace · Bit Face · NostrFace · Pirate Face · Swarm Finder · HF · ModelScope · GitHub</span>
           </header>
           <div id="search-results"></div>
         </section>
@@ -1090,6 +1090,20 @@
           <div class="legend-row">
             <span class="legend-key"><span class="restart-tag">Restart</span></span>
             <span class="legend-desc"><strong>Restart required</strong> — this setting takes effect after a quick daemon restart. Click <strong>Restart Daemon Now</strong> on the Save banner or in <strong>Settings → 07</strong>.</span>
+          </div>
+        </div>
+      </section>
+
+      <section class="legend-sec">
+        <h3 class="eyebrow">Live search hubs</h3>
+        <div class="legend-grid">
+          <div class="legend-row">
+            <span class="legend-key"><span class="pill plain">P2P</span></span>
+            <span class="legend-desc">OpenFace, Bit Face, NostrFace, Pirate Face, and Swarm Finder. Torrents with the same infohash are merged and list every hub that provides them.</span>
+          </div>
+          <div class="legend-row">
+            <span class="legend-key"><span class="pill plain">HTTP</span></span>
+            <span class="legend-desc">Hugging Face (HF), ModelScope, and GitHub. All downloads pass through the same vetting gate.</span>
           </div>
         </div>
       </section>

@@ -2,9 +2,12 @@ pub mod bitface;
 pub mod github_releases;
 pub mod github_tools;
 pub mod huggingface;
+pub mod hub_common;
+pub mod modelscope;
 pub mod modeltorrent;
 pub mod nostrface;
 pub mod openface;
+pub mod pirateface;
 pub mod starter_catalog;
 pub mod swarmfinder;
 
@@ -263,7 +266,7 @@ pub fn seed_offline_catalog(db: &Database) -> Result<usize> {
 
 /// Runs live read-only HTTP/JSON/RSS metadata polling for the requested adapter (or all enabled adapters)
 /// and merges results into SQLite deduplicating by `infohash_v1` / `infohash_v2`.
-/// Respects Pirate Face `robots.txt` `/api` disallow and NEVER downloads payload files!
+/// Pirate Face metadata comes from its documented API host. NEVER downloads payload files!
 pub async fn sync_live_adapters(db: &Database, adapter: Option<&str>) -> Result<Vec<SyncSummary>> {
     let target = adapter.unwrap_or("all").to_ascii_lowercase();
     let mut summaries = Vec::new();
@@ -369,6 +372,30 @@ pub async fn sync_live_adapters(db: &Database, adapter: Option<&str>) -> Result<
         }
     }
 
+    for hub in ["pirateface", "modelscope"] {
+        if target == "all" || target == hub {
+            let fetched = if hub == "pirateface" {
+                tokio::time::timeout(std::time::Duration::from_secs(12), pirateface::fetch_featured()).await
+            } else {
+                tokio::time::timeout(std::time::Duration::from_secs(12), modelscope::fetch_featured()).await
+            };
+            let (count, merged, notes) = match fetched {
+                Ok(Ok(items)) => {
+                    let (count, merged) = db.merge_additional_hub_bundles(&items)?;
+                    (count, merged, vec![format!("Polled {hub} public catalog (read-only)")])
+                }
+                Ok(Err(e)) => (0, 0, vec![format!("Poll error: {e}")]),
+                Err(_) => (0, 0, vec!["Poll error: timed out".into()]),
+            };
+            summaries.push(SyncSummary {
+                adapter: hub.into(),
+                fetched_items: count,
+                merged_swarms: merged,
+                notes,
+            });
+        }
+    }
+
     if target == "github_releases" || target == "tools" {
         let mut checked = 0usize;
         let mut notes = Vec::new();
@@ -420,7 +447,8 @@ pub async fn sync_live_adapters(db: &Database, adapter: Option<&str>) -> Result<
 }
 
 /// Runs parallel read-only live search queries across OpenFace (models+datasets),
-/// Bit Face (models), NostrFace Torznab (models+datasets), and Swarm Finder,
+/// Bit Face (models), NostrFace Torznab (models+datasets), Swarm Finder,
+/// Pirate Face (torrents), and ModelScope (HTTP models+datasets),
 /// upserting returned matches into SQLite so /v1/drops serves unified results.
 pub async fn live_search_adapters(
     db: &Database,
@@ -439,7 +467,7 @@ pub async fn live_search_adapters(
     }
 
     const HUB_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(8);
-    let (of_res, bf_res, nf_res, sf_res) = tokio::join!(
+    let (of_res, bf_res, nf_res, sf_res, pf_res, ms_res) = tokio::join!(
         tokio::time::timeout(HUB_TIMEOUT, openface::search_openface_repos(q, item_type, 25)),
         tokio::time::timeout(HUB_TIMEOUT, async {
             if include_models {
@@ -450,6 +478,11 @@ pub async fn live_search_adapters(
         }),
         tokio::time::timeout(HUB_TIMEOUT, nostrface::search_nostrface_torznab(q, item_type, 25)),
         tokio::time::timeout(HUB_TIMEOUT, swarmfinder::search_swarmfinder(q, 25)),
+        tokio::time::timeout(HUB_TIMEOUT, pirateface::search_pirateface(q, item_type, 25)),
+        tokio::time::timeout(
+            std::time::Duration::from_secs(6),
+            modelscope::search_modelscope(q, item_type, 15)
+        ),
     );
 
     let mut bundles = Vec::new();
@@ -458,8 +491,28 @@ pub async fn live_search_adapters(
             bundles.extend(items);
         }
     }
-    if bundles.is_empty() {
-        return 0;
+    let mut additional = Vec::new();
+    for res in [pf_res, ms_res] {
+        if let Ok(Ok(items)) = res {
+            additional.extend(items);
+        }
     }
-    db.upsert_catalog_bundles(&bundles).map(|(n, _)| n).unwrap_or(0)
+    store_live_results(db, &bundles, &additional)
 }
+
+fn store_live_results(db: &Database, bundles: &[CatalogBundle], additional: &[CatalogBundle]) -> usize {
+    let existing = if bundles.is_empty() {
+        0
+    } else {
+        db.upsert_catalog_bundles(bundles).map(|(n, _)| n).unwrap_or(0)
+    };
+    let added = if additional.is_empty() {
+        0
+    } else {
+        db.merge_additional_hub_bundles(additional).map(|(n, _)| n).unwrap_or(0)
+    };
+    existing + added
+}
+
+#[cfg(test)]
+mod new_hubs_tests;

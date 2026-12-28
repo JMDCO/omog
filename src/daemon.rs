@@ -1,3 +1,6 @@
+#[path = "daemon_modelscope.rs"]
+mod modelscope_download;
+
 use crate::adapters::sync_live_adapters;
 use crate::config::{OmogConfig, validate_vetting_override};
 use crate::db::{Database, SeedRule};
@@ -902,6 +905,20 @@ pub async fn start_transfer_for_variant(
     let staging_path = cfg.staging_dir.join(sanitize_slug_id(&tid));
     let target_tier = if cfg.archive_enabled { "archive" } else { "staging" };
     let now = chrono::Utc::now().to_rfc3339();
+
+    if crate::adapters::modelscope::is_modelscope_variant(&variant) {
+        return modelscope_download::start(st, &item, &variant, tid, staging_path, target_tier, now);
+    }
+    if variant.id.starts_with("pf-") {
+        if item.vetting_status == "quarantined" {
+            return Err(OmogError::InvalidArg("this item is quarantined".into()));
+        }
+        if variant.terms_gated && variant.terms_accepted_at.is_none() {
+            return Err(OmogError::InvalidArg(
+                "Pirate Face requires accepting this repository's terms before downloading".into(),
+            ));
+        }
+    }
 
     if variant.magnet_uri.trim().starts_with("magnet:?") {
         std::fs::create_dir_all(&staging_path)?;

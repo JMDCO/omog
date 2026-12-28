@@ -7,6 +7,9 @@ use std::path::Path;
 use std::sync::{Arc, Mutex};
 use uuid::Uuid;
 
+#[path = "db_hubs.rs"]
+mod hubs;
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CatalogItem {
     pub id: String,
@@ -696,6 +699,8 @@ impl Database {
     }
 
     fn upsert_catalog_item_conn(conn: &Connection, item: &CatalogItem) -> Result<()> {
+        let preserved = hubs::preserve_on_existing_upsert(conn, item)?;
+        let item = preserved.as_ref().unwrap_or(item);
         let legacy_type = if item.item_type == "tool" { "tool" } else { "weight" };
         conn.execute(
             r#"
@@ -795,6 +800,10 @@ impl Database {
         let mut merged = 0usize;
         let run = (|| -> Result<()> {
             for b in bundles {
+                if let Some(target) = hubs::redirect_existing_bundle(&conn, b)? {
+                    merged += hubs::attach_existing_hub(&conn, &target, b)?;
+                    continue;
+                }
                 Self::upsert_catalog_item_conn(&conn, &b.item)?;
                 for v in &b.variants {
                     if Self::upsert_variant_conn(&conn, v)? {
@@ -817,6 +826,8 @@ impl Database {
     }
 
     fn upsert_variant_conn(conn: &Connection, v: &VariantRecord) -> Result<bool> {
+        let preserved = hubs::preserve_variant_pages(conn, v)?;
+        let v = preserved.as_ref().unwrap_or(v);
 
         // Check cross-hub infohash deduplication
         let existing_id: Option<String> = if let Some(ref ih1) = v.infohash_v1
@@ -1157,7 +1168,10 @@ impl Database {
                     est_vram_gb, est_kv_gb_per_8k, magnet_uri, magnet_v2_only, seeds, leechers,
                     has_pickle, terms_gated, terms_accepted_at, trust_source, packing_version,
                     webseeds_json, badges_json, trust_json
-             FROM variants WHERE item_id = ?1 ORDER BY size_bytes ASC",
+             FROM variants WHERE item_id = ?1
+             ORDER BY CASE WHEN id LIKE 'ms-%' AND infohash_v1 IS NULL AND infohash_v2 IS NULL
+                           AND magnet_uri LIKE 'https://modelscope.cn/%' THEN 1 ELSE 0 END,
+                      size_bytes ASC",
         )?;
         let vrows = stmt.query_map(params![item.id], |r| {
             Ok(VariantRecord {

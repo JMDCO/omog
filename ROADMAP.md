@@ -16,7 +16,7 @@ This roadmap tracks the major features and polish items planned after **Omog v0.
   - Optional diskless torrent-builder mode for hashing and publishing swarms without duplicating multi-gigabyte archive files.
   - **Model Packing Standard** compatibility for interoperable multi-file model manifests and swarm metadata.
   - **Give-Back seed persistence across daemon restarts** so active community seeds resume automatically after restarts or reboots.
-- **Additional P2P Hub Integrations:** Expand live search and catalog sync to additional open P2P AI hubs (including **Pirate Face**, pending public API access).
+- **Additional P2P Hub Integrations:** Expand live search and catalog sync to additional open P2P AI hubs.
 - **Transfer Retry:** One-click Retry button and API endpoint (`POST /v1/transfers/{id}/retry`) for failed or cancelled transfers.
 
 ## Web UI, TUI & Everyday Ergonomics
