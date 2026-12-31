@@ -354,7 +354,7 @@
   }
 
   function openAbout(trigger) {
-    /* The About version line is fixed beta copy ("Omog v0.1.2-beta"); do not
+    /* The About version line is fixed beta copy ("Omog v0.1.3-beta"); do not
        overwrite it with the daemon's crate version. */
     openBackdrop("about-backdrop", trigger, ".modal-x");
   }

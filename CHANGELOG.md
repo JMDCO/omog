@@ -2,11 +2,28 @@
 
 All notable changes to Omog are recorded here.
 
-## [Unreleased]
+## [0.1.3-beta] - 2026-12-31
 
-### Added
-- Pirate Face live torrent search and catalog sync, with cross-hub infohash merging and multi-hub source attribution.
-- ModelScope live model and dataset search, repository links, and HTTP downloads through the existing vetting gate.
+GlassWorm and invisible-Unicode vetting, plus Pirate Face and ModelScope search, by [JMDCO](https://jmdco.design/).
+
+### Security & Vetting
+- New pure-Rust `invisible_unicode_scan` (`src/verify.rs`) quarantines GlassWorm payloads hidden in Variation Selectors (`U+FE00`–`U+FE0F` and `U+E0100`–`U+E01EF`, both byte and nibble encodings), as well as GlassWorm-style decoder stubs.
+- The same scan detects Trojan Source bidirectional controls (`CVE-2021-42574`), Unicode Tag block prompt smuggling (`U+E0000`–`U+E007F`), suspicious zero-width characters, and byte order marks in the middle of a file. Quarantine reports give the character type, location, and count.
+- Expanded vetting coverage:
+  - `validate_relative_path` rejects filenames and directory names containing suspicious invisible characters.
+  - JavaScript and TypeScript files are checked for both drop-and-exec patterns and invisible Unicode.
+  - GGUF string metadata (other than tokenizer vocabulary, merges, scores, and token types) and tensor names, and SafeTensors `__metadata__` and tensor names, are scanned without reading model weights.
+  - Text entries and entry names inside `.zip` and `.vsix` archives are scanned.
+- False-positive guards allow a leading UTF-8 BOM, emoji with `U+FE0F`, emoji joined with zero-width joiners (ZWJ), UK regional flag tag sequences in prose, and natural ZWNJ/ZWJ use in Arabic, Persian, and Indic scripts.
+
+### Search & Hubs
+- Pirate Face (`api.pirateface.co`) live P2P torrent search and catalog sync.
+- ModelScope (`modelscope.cn/openapi/v1`) live model and dataset search with HTTP fallback downloads, preferring torrent variants when available. Every downloaded file is checked against its reported size and against its SHA-256 when ModelScope provides one, then passes through the existing vetting gate.
+- Cross-hub deduplication merges torrents with the same infohash and retains every hub that provides them.
+- Web UI shows source badges and links to Pirate Face and ModelScope sources; the TUI adds a Source column to search results and lists sources when inspecting an item.
+
+### Changed
+- Version bumped to `0.1.3-beta`.
 
 ## [0.1.2-beta] - 2026-12-27
 
