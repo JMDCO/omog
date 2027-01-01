@@ -435,13 +435,13 @@
         <div class="set-section" data-set="dashboard" hidden>
           <header class="panel-head appearance-head"><h2>02 Dashboard Vitals &amp; Footer Bar</h2><div class="appearance-head-actions"><span class="set-status" id="status-widgets" role="status" aria-live="polite"></span><button class="btn" type="button" id="btn-reset-widgets" hidden>Reset</button><button class="btn primary" type="button" id="btn-save-widgets">Save to Apply</button></div></header>
           <div class="set-body">
-            <div class="widget-kb-legend" aria-label="Widget keyboard shortcuts">
-              <span><kbd>↑↓</kbd> / <kbd>j k</kbd> Focus</span>
-              <span><kbd>Alt+→</kbd> / <kbd>Enter</kbd> Activate</span>
-              <span><kbd>Alt+←</kbd> / <kbd>Del</kbd> Remove</span>
-              <span><kbd>Alt+↑↓</kbd> / <kbd>Shift+↑↓</kbd> Reorder</span>
-              <span class="muted">Drag &amp; drop supported</span>
-            </div>
+            <div class="widget-kb-legend" id="widget-kb-help" aria-label="Widget keyboard shortcuts">
+              <span><kbd>←→</kbd> / <kbd>h l</kbd> Focus</span>
+              <span><kbd>↑↓</kbd> / <kbd>k j</kbd> Rows &amp; pools</span>
+              <span><kbd>Alt+↑</kbd> / <kbd>Enter</kbd> / <kbd>Space</kbd> Activate (move up)</span>
+              <span><kbd>Alt+↓</kbd> / <kbd>Del</kbd> Remove (move down)</span>
+              <span><kbd>Alt+←→</kbd> / <kbd>Shift+←→</kbd> Reorder</span>
+              <span>Drag &amp; drop supported</span></div>
 
             <div class="set-group widget-editor" id="widget-editor-vitals" data-widget-target="dashboard_vitals">
               <div class="widget-editor-head">
@@ -452,13 +452,13 @@
                 <button class="btn sm" type="button" id="btn-defaults-vitals">Reset Defaults</button>
               </div>
               <div class="widget-pools">
-                <div class="wpool">
-                  <div class="wpool-head"><span>Available (Inactive)</span><span class="mono muted" id="avail-count-dashboard_vitals">13</span></div>
-                  <div class="wpool-list" id="pool-avail-dashboard_vitals" role="listbox" aria-label="Dashboard Vitals available widgets" data-target="dashboard_vitals" data-pool="available"></div>
+                <div class="wpool wpool-active">
+                  <div class="wpool-head"><span>Active (Ordered left to right)</span><span class="mono muted" id="active-count-dashboard_vitals">5</span></div>
+                  <div class="wpool-list vital-boxes wpool-vitals" id="pool-active-dashboard_vitals" role="listbox" aria-label="Dashboard Vitals active widgets" data-target="dashboard_vitals" data-pool="active"></div>
                 </div>
-                <div class="wpool">
-                  <div class="wpool-head"><span>Active (Ordered)</span><span class="mono muted" id="active-count-dashboard_vitals">5</span></div>
-                  <div class="wpool-list" id="pool-active-dashboard_vitals" role="listbox" aria-label="Dashboard Vitals active widgets" data-target="dashboard_vitals" data-pool="active"></div>
+                <div class="wpool wpool-available">
+                  <div class="wpool-head"><span>Available (Inactive)</span><span class="mono muted" id="avail-count-dashboard_vitals">13</span></div>
+                  <div class="wpool-list vital-boxes wpool-vitals" id="pool-avail-dashboard_vitals" role="listbox" aria-label="Dashboard Vitals available widgets" data-target="dashboard_vitals" data-pool="available"></div>
                 </div>
               </div>
             </div>
@@ -472,13 +472,13 @@
                 <button class="btn sm" type="button" id="btn-defaults-footer">Reset Defaults</button>
               </div>
               <div class="widget-pools">
-                <div class="wpool">
-                  <div class="wpool-head"><span>Available (Inactive)</span><span class="mono muted" id="avail-count-footer_widgets">14</span></div>
-                  <div class="wpool-list" id="pool-avail-footer_widgets" role="listbox" aria-label="Footer Status Bar available widgets" data-target="footer_widgets" data-pool="available"></div>
+                <div class="wpool wpool-active">
+                  <div class="wpool-head"><span>Active (Ordered left to right)</span><span class="mono muted" id="active-count-footer_widgets">4</span></div>
+                  <div class="wpool-list wpool-footer" id="pool-active-footer_widgets" role="listbox" aria-label="Footer Status Bar active widgets" data-target="footer_widgets" data-pool="active"></div>
                 </div>
-                <div class="wpool">
-                  <div class="wpool-head"><span>Active (Ordered)</span><span class="mono muted" id="active-count-footer_widgets">4</span></div>
-                  <div class="wpool-list" id="pool-active-footer_widgets" role="listbox" aria-label="Footer Status Bar active widgets" data-target="footer_widgets" data-pool="active"></div>
+                <div class="wpool wpool-available">
+                  <div class="wpool-head"><span>Available (Inactive)</span><span class="mono muted" id="avail-count-footer_widgets">14</span></div>
+                  <div class="wpool-list wpool-footer" id="pool-avail-footer_widgets" role="listbox" aria-label="Footer Status Bar available widgets" data-target="footer_widgets" data-pool="available"></div>
                 </div>
               </div>
             </div>

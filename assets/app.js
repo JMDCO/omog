@@ -31,7 +31,9 @@
     { keys: ["l"], action: "Open or close the Legend modal" },
     { keys: ["Ctrl+S", "Cmd+S"], action: "Settings: jump focus to the active panel's Save to Apply button (then Enter saves)" },
     { keys: ["Alt+↑", "Alt+↓"], action: "Settings 01 theme list: skip 10 themes at a time" },
-    { keys: ["Alt+→", "Alt+←", "Alt+↑↓"], action: "Settings 02 widget pools: activate, remove, or reorder widgets (Shift+↑↓ also reorders)" },
+    { keys: ["←", "→", "h", "l"], action: "Settings 02 widget pools: move focus left/right; ↑↓ or k/j move between rows and pools" },
+    { keys: ["Alt+↑", "Alt+↓"], action: "Settings 02 widget pools: move widget up to Active or down to Available" },
+    { keys: ["Alt+←", "Alt+→", "Shift+←", "Shift+→"], action: "Settings 02 widget pools: reorder active widgets left/right" },
     { keys: ["→", "Tab"], action: "Settings 01 theme list: jump down to Built-in Fallbacks (Dark)" },
     { keys: ["Shift+Tab"], action: "Settings 01 theme list: jump back up to the theme type filter pills" },
     { keys: ["↑", "↓", "PgUp", "PgDn", "Home", "End"], action: "? Keybinds modal: scroll the shortcuts list" },
@@ -515,6 +517,7 @@
         + '<span class="fw-val">' + v.footerHtml + "</span>"
         + "</span>";
     }).join("");
+    refreshWidgetPreviewValues(t);
   }
 
   /* ---------- Shared Keybinds Table ---------- */
@@ -1089,6 +1092,7 @@
     if (!enabled.length) {
       wrap.innerHTML = '<div class="vbox vbox-empty"><div class="lbl">Vitals</div><div class="sub">No Vitals widgets enabled — configure in Settings → 02 Vitals &amp; Footer.</div></div>';
       wrap.style.gridTemplateColumns = "1fr";
+      refreshWidgetPreviewValues(t);
       return;
     }
     if (enabled.length <= 5) {
@@ -1111,6 +1115,7 @@
         + '<div class="sub">' + esc(v.subText) + "</div>"
         + "</div>";
     }).join("");
+    refreshWidgetPreviewValues(t);
   }
 
   function renderNeedAttn() {
@@ -4368,60 +4373,90 @@
     updateWidgetDirtyUi("", "");
   }
 
+  function widgetPreviewContent(target, v) {
+    if (target === "footer_widgets") {
+      return '<span class="fw-lbl">' + esc(v.shortLabel) + '</span>'
+        + '<span class="fw-val">' + v.footerHtml + '</span>';
+    }
+    const meter = typeof v.meterPct === "number"
+      ? '<div class="meter"><i style="width:' + v.meterPct.toFixed(1) + '%"></i></div>' : "";
+    return '<div class="lbl">' + esc(v.label) + '</div>'
+      + '<div class="val' + (v.valClass ? " " + v.valClass : "") + '"'
+      + (v.valStyle ? ' style="' + v.valStyle + '"' : "") + '>' + v.valHtml + '</div>'
+      + meter + '<div class="sub">' + esc(v.subText) + '</div>';
+  }
+
+  /* Update live values in place so polling does not interrupt keyboard focus or dragging. */
+  function refreshWidgetPreviewValues(telemetry) {
+    const section = $('.set-section[data-set="dashboard"]');
+    if (!section) return;
+    const items = $$(".witem", section);
+    if (!items.length) return;
+    const t = telemetry || getWidgetTelemetry();
+    items.forEach((item) => {
+      const preview = item.querySelector(".witem-preview");
+      if (!preview) return;
+      const html = widgetPreviewContent(item.dataset.target, buildWidgetView(item.dataset.widgetId, t));
+      if (preview.innerHTML !== html) preview.innerHTML = html;
+    });
+  }
+
   function renderWidgetPoolTarget(target) {
     const activeIds = stagedWidgets[target] || [];
     const activeSet = new Set(activeIds);
     const availIds = WIDGET_CATALOG.map((w) => w.id).filter((id) => !activeSet.has(id));
-
     const availEl = document.getElementById("pool-avail-" + target);
     const activeEl = document.getElementById("pool-active-" + target);
     if (!availEl || !activeEl) return;
+    const footer = target === "footer_widgets";
+    const t = getWidgetTelemetry();
+    document.getElementById("count-" + target).textContent = activeIds.length + " active";
+    document.getElementById("avail-count-" + target).textContent = String(availIds.length);
+    document.getElementById("active-count-" + target).textContent = String(activeIds.length);
 
-    const cHead = document.getElementById("count-" + target);
-    if (cHead) cHead.textContent = activeIds.length + " active";
-    const cAv = document.getElementById("avail-count-" + target);
-    if (cAv) cAv.textContent = String(availIds.length);
-    const cAc = document.getElementById("active-count-" + target);
-    if (cAc) cAc.textContent = String(activeIds.length);
-
-    if (!availIds.length) {
-      availEl.innerHTML = '<div class="wpool-empty">All 18 widgets are active.</div>';
-    } else {
-      availEl.innerHTML = availIds.map((id) => {
-        const w = WIDGET_BY_ID[id] || { id, label: id, category: "" };
-        return '<div class="witem" role="option" aria-selected="false" tabindex="0" draggable="true"'
-          + ' data-target="' + esc(target) + '" data-pool="available" data-widget-id="' + esc(id) + '"'
-          + ' aria-label="' + esc(w.label) + ' (inactive, press Alt+Right or Enter to activate)">'
-          + '<span class="witem-grip" aria-hidden="true">⋮⋮</span>'
-          + '<span class="witem-label">' + esc(w.label) + "</span>"
-          + '<span class="witem-cat">' + esc(w.category) + "</span>"
-          + '<span class="witem-acts">'
-          + '<button class="witem-btn add" type="button" tabindex="-1" data-wact="add" title="Activate ' + esc(w.label) + '" aria-label="Activate ' + esc(w.label) + '">+</button>'
-          + "</span></div>";
+    const draw = (el, ids, active) => {
+      if (!footer) {
+        el.dataset.count = String(ids.length);
+        el.style.gridTemplateColumns = active && ids.length > 0 && ids.length <= 5
+          ? "repeat(" + ids.length + ", minmax(0, 1fr))" : "";
+      }
+      if (!ids.length) {
+        el.classList.add("is-empty");
+        el.innerHTML = '<div class="wpool-empty">' + (active
+          ? "No active widgets — drag one up from Available, or focus one and press Alt+↑."
+          : "All 18 widgets are active. Drag a widget down here to remove it.") + '</div>';
+        return;
+      }
+      el.classList.remove("is-empty");
+      el.innerHTML = ids.map((id, idx) => {
+        const w = WIDGET_BY_ID[id] || { id: id, label: id, category: "" };
+        const v = buildWidgetView(id, t);
+        const pool = active ? "active" : "available";
+        const cls = footer ? "witem foot-widget" : "witem vbox" + (v.extraClass ? " " + v.extraClass : "");
+        const aria = active
+          ? w.label + " (position " + (idx + 1) + " of " + ids.length + ", Alt+Left/Right to reorder, Alt+Down to remove)"
+          : w.label + " (inactive, press Alt+Up or Enter to activate)";
+        const button = (act, symbol, label, disabled, extra) =>
+          '<button class="witem-btn' + (extra ? " " + extra : "") + '" type="button" tabindex="-1" draggable="false" data-wact="' + act + '"'
+          + (disabled ? " disabled" : "") + ' title="' + esc(label) + '" aria-label="' + esc(label) + '">' + symbol + '</button>';
+        const actions = active
+          ? button("left", "←", "Move " + w.label + " left", idx === 0)
+            + button("right", "→", "Move " + w.label + " right", idx === ids.length - 1)
+            + button("remove", "×", "Remove " + w.label + " to Available", false, "rm")
+          : button("add", "+", "Activate " + w.label, false, "add");
+        return '<div class="' + cls + (active ? " is-active" : "") + '" role="option" aria-selected="' + active + '" tabindex="0" draggable="true" aria-describedby="widget-kb-help"'
+          + ' data-target="' + esc(target) + '" data-pool="' + pool + '" data-widget-id="' + esc(id) + '"'
+          + (active ? ' data-index="' + idx + '"' : "")
+          + ' aria-label="' + esc(aria) + '">'
+          + '<span class="witem-preview">' + widgetPreviewContent(target, v) + '</span>'
+          + '<span class="witem-controls"><span class="witem-meta" aria-hidden="true">'
+          + (active ? '<span class="witem-idx">' + (idx + 1) + '</span>' : "")
+          + '<span class="witem-cat">' + esc(w.category) + '</span></span>'
+          + '<span class="witem-acts">' + actions + '</span></span></div>';
       }).join("");
-    }
-
-    if (!activeIds.length) {
-      activeEl.innerHTML = '<div class="wpool-empty">No active widgets — press Alt+→ or drag widgets here.</div>';
-    } else {
-      activeEl.innerHTML = activeIds.map((id, idx) => {
-        const w = WIDGET_BY_ID[id] || { id, label: id, category: "" };
-        const isFirst = idx === 0;
-        const isLast = idx === activeIds.length - 1;
-        return '<div class="witem is-active" role="option" aria-selected="true" tabindex="0" draggable="true"'
-          + ' data-target="' + esc(target) + '" data-pool="active" data-widget-id="' + esc(id) + '" data-index="' + idx + '"'
-          + ' aria-label="' + esc(w.label) + ' (position ' + (idx + 1) + ' of ' + activeIds.length + ', Alt+Up/Down to reorder, Alt+Left to remove)">'
-          + '<span class="witem-grip" aria-hidden="true">⋮⋮</span>'
-          + '<span class="witem-idx">' + (idx + 1) + "</span>"
-          + '<span class="witem-label">' + esc(w.label) + "</span>"
-          + '<span class="witem-cat">' + esc(w.category) + "</span>"
-          + '<span class="witem-acts">'
-          + '<button class="witem-btn" type="button" tabindex="-1" data-wact="up"' + (isFirst ? " disabled" : "") + ' title="Move up" aria-label="Move ' + esc(w.label) + ' up">↑</button>'
-          + '<button class="witem-btn" type="button" tabindex="-1" data-wact="down"' + (isLast ? " disabled" : "") + ' title="Move down" aria-label="Move ' + esc(w.label) + ' down">↓</button>'
-          + '<button class="witem-btn rm" type="button" tabindex="-1" data-wact="remove" title="Remove ' + esc(w.label) + '" aria-label="Remove ' + esc(w.label) + '">×</button>'
-          + "</span></div>";
-      }).join("");
-    }
+    };
+    draw(activeEl, activeIds, true);
+    draw(availEl, availIds, false);
   }
 
   function renderWidgetPools(focusSpec) {
@@ -4473,11 +4508,7 @@
     arr.splice(idx, 1);
     updateWidgetDirtyUi();
     if (fromKeyboard) {
-      if (arr.length > 0) {
-        renderWidgetPools({ target, pool: "active", fallbackIdx: Math.min(idx, arr.length - 1) });
-      } else {
-        renderWidgetPools({ target, pool: "available", id });
-      }
+      renderWidgetPools({ target, pool: "available", id });
     } else {
       renderWidgetPools(null);
     }
@@ -4518,98 +4549,91 @@
     const pool = active.dataset.pool;
     const id = active.dataset.widgetId;
     const key = e.key;
+    const done = () => { e.preventDefault(); return true; };
 
-    // Omarchy-style modifier + arrow keys:
-    // Alt+ArrowRight -> activate; Alt+ArrowLeft -> deactivate; Alt/Shift+ArrowUp/Down -> reorder
-    if (e.altKey && !e.ctrlKey && !e.metaKey) {
-      if (key === "ArrowRight" && pool === "available") {
-        e.preventDefault();
-        activateWidget(target, id);
-        return true;
+    if (e.ctrlKey || e.metaKey) return false;
+    if (e.altKey && !e.shiftKey) {
+      if (key === "ArrowUp" && pool === "available") {
+        if (!e.repeat) activateWidget(target, id);
+        return done();
       }
-      if (key === "ArrowLeft" && pool === "active") {
-        e.preventDefault();
-        deactivateWidget(target, id, true);
-        return true;
+      if (key === "ArrowDown" && pool === "active") {
+        if (!e.repeat) deactivateWidget(target, id, true);
+        return done();
       }
-      if ((key === "ArrowUp" || key === "ArrowDown") && pool === "active") {
-        e.preventDefault();
-        moveActiveWidget(target, id, key === "ArrowUp" ? -1 : 1);
-        return true;
+    }
+    if ((e.altKey && !e.shiftKey) || (e.shiftKey && !e.altKey)) {
+      if ((key === "ArrowLeft" || key === "ArrowRight") && pool === "active") {
+        moveActiveWidget(target, id, key === "ArrowLeft" ? -1 : 1);
+        return done();
       }
+      if (e.altKey && ["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"].includes(key)) return done();
       return false;
     }
-
-    if (e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey && pool === "active") {
-      if (key === "ArrowUp" || key === "ArrowDown") {
-        e.preventDefault();
-        moveActiveWidget(target, id, key === "ArrowUp" ? -1 : 1);
-        return true;
-      }
-    }
-
-    if (e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return false;
+    if (e.altKey || e.shiftKey) return false;
 
     if (key === "Enter" || key === " ") {
-      e.preventDefault();
-      if (pool === "available") activateWidget(target, id);
-      else deactivateWidget(target, id, true);
-      return true;
+      if (!e.repeat) {
+        if (pool === "available") activateWidget(target, id);
+        else deactivateWidget(target, id, true);
+      }
+      return done();
     }
-
     if ((key === "Delete" || key === "Backspace") && pool === "active") {
-      e.preventDefault();
-      deactivateWidget(target, id, true);
-      return true;
+      if (!e.repeat) deactivateWidget(target, id, true);
+      return done();
     }
 
-    if (key === "ArrowUp" || key === "k" || key === "ArrowDown" || key === "j") {
-      const list = $('.witem[data-target="' + target + '"][data-pool="' + pool + '"]');
-      const idx = list.indexOf(active);
-      if (idx < 0) return false;
-      const dir = (key === "ArrowUp" || key === "k") ? -1 : 1;
-      const nextIdx = idx + dir;
-      if (nextIdx >= 0 && nextIdx < list.length) {
-        e.preventDefault();
-        list[nextIdx].focus({ preventScroll: true });
-        list[nextIdx].scrollIntoView({ block: "nearest" });
-        updateFooterHints();
-        return true;
-      }
-      return false;
+    const pools = $$(".wpool-list");
+    const current = active.closest(".wpool-list");
+    const list = Array.from(current.querySelectorAll(".witem"));
+    const idx = list.indexOf(active);
+    const focus = (el) => {
+      el.focus({ preventScroll: true });
+      el.scrollIntoView({ block: "nearest", inline: "nearest" });
+      updateFooterHints();
+      return done();
+    };
+    const k = key.toLowerCase();
+    if (key === "ArrowLeft" || key === "ArrowRight" || k === "h" || k === "l") {
+      const dir = key === "ArrowLeft" || k === "h" ? -1 : 1;
+      const next = idx + dir;
+      return next >= 0 && next < list.length ? focus(list[next]) : done();
     }
-
-    if (key === "ArrowRight" && pool === "available") {
-      const other = $('.witem[data-target="' + target + '"][data-pool="active"]');
-      if (other.length) {
-        e.preventDefault();
-        other[0].focus({ preventScroll: true });
-        other[0].scrollIntoView({ block: "nearest" });
-        updateFooterHints();
-        return true;
-      }
-      return false;
+    if (key === "Home" || key === "End") {
+      return focus(list[key === "Home" ? 0 : list.length - 1]);
     }
-
-    if (key === "ArrowLeft") {
-      if (pool === "active") {
-        const other = $('.witem[data-target="' + target + '"][data-pool="available"]');
+    if (key === "ArrowUp" || key === "ArrowDown" || k === "k" || k === "j") {
+      const dir = key === "ArrowUp" || k === "k" ? -1 : 1;
+      const rect = active.getBoundingClientRect();
+      const center = rect.left + rect.width / 2;
+      const rowsOf = (items) => {
+        const rows = [];
+        items.forEach((el) => {
+          const top = el.getBoundingClientRect().top;
+          let row = rows.find((r) => Math.abs(r.top - top) < 4);
+          if (!row) { row = { top: top, items: [] }; rows.push(row); }
+          row.items.push(el);
+        });
+        return rows.sort((a, b) => a.top - b.top);
+      };
+      const nearest = (row) => row.items.reduce((best, el) => {
+        const r = el.getBoundingClientRect();
+        const b = best.getBoundingClientRect();
+        return Math.abs(r.left + r.width / 2 - center) < Math.abs(b.left + b.width / 2 - center) ? el : best;
+      });
+      const rows = rowsOf(list);
+      const ri = rows.findIndex((r) => r.items.includes(active));
+      if (rows[ri + dir]) return focus(nearest(rows[ri + dir]));
+      for (let p = pools.indexOf(current) + dir; p >= 0 && p < pools.length; p += dir) {
+        const other = Array.from(pools[p].querySelectorAll(".witem"));
         if (other.length) {
-          e.preventDefault();
-          other[0].focus({ preventScroll: true });
-          other[0].scrollIntoView({ block: "nearest" });
-          updateFooterHints();
-          return true;
+          const otherRows = rowsOf(other);
+          return focus(nearest(dir > 0 ? otherRows[0] : otherRows[otherRows.length - 1]));
         }
       }
-      const tab = $('.set-tab[aria-selected="true"]');
-      if (tab) {
-        e.preventDefault();
-        focusNav(tab);
-        return true;
-      }
+      return false; /* Leave the widget editors through their outer edges. */
     }
-
     return false;
   }
 
@@ -4641,10 +4665,43 @@
   }
 
   function clearWidgetDropHints() {
-    $(".witem.drop-before, .witem.drop-after").forEach((el) => {
+    $$(".witem.drop-before, .witem.drop-after").forEach((el) => {
       el.classList.remove("drop-before", "drop-after");
     });
-    $(".wpool-list.drop-over").forEach((el) => el.classList.remove("drop-over"));
+    $$(".wpool.drop-over, .wpool-list.drop-over").forEach((el) => el.classList.remove("drop-over"));
+  }
+
+  /* Find the horizontal insertion point, including gaps between wrapped rows. */
+  function widgetDropTarget(e) {
+    if (!dragWidget || !(e.target instanceof Element)) return null;
+    const pool = e.target.closest(".wpool");
+    const list = pool && pool.querySelector(".wpool-list");
+    if (!list || list.dataset.target !== dragWidget.target) return null;
+    const items = Array.from(list.querySelectorAll(".witem"));
+    let result = { pool: pool, list: list, item: null, before: false, index: items.length };
+    if (list.dataset.pool !== "active" || !items.length) return result;
+    let best = null;
+    let bestScore = Infinity;
+    items.forEach((item, idx) => {
+      const r = item.getBoundingClientRect();
+      const dx = e.clientX < r.left ? r.left - e.clientX : e.clientX > r.right ? e.clientX - r.right : 0;
+      const dy = e.clientY < r.top ? r.top - e.clientY : e.clientY > r.bottom ? e.clientY - r.bottom : 0;
+      const score = dy * 10000 + dx;
+      if (score < bestScore) {
+        bestScore = score;
+        best = { item: item, idx: idx, r: r };
+      }
+    });
+    result.item = best.item;
+    result.before = e.clientX < best.r.left + best.r.width / 2;
+    // Dropping into the trailing empty area of the last row appends the widget.
+    const last = items[items.length - 1].getBoundingClientRect();
+    if (e.clientY > last.bottom || (e.clientY >= last.top && e.clientX > last.right)) {
+      result.item = items[items.length - 1];
+      result.before = false;
+    }
+    result.index = items.indexOf(result.item) + (result.before ? 0 : 1);
+    return result;
   }
 
   function bindWidgetEditors() {
@@ -4661,8 +4718,8 @@
       const act = actBtn.dataset.wact;
       if (act === "add") activateWidget(target, id);
       else if (act === "remove") deactivateWidget(target, id, false);
-      else if (act === "up") moveActiveWidget(target, id, -1);
-      else if (act === "down") moveActiveWidget(target, id, 1);
+      else if (act === "left") moveActiveWidget(target, id, -1);
+      else if (act === "right") moveActiveWidget(target, id, 1);
     });
 
     sec.addEventListener("dragstart", (e) => {
@@ -4687,57 +4744,38 @@
     });
 
     sec.addEventListener("dragover", (e) => {
-      if (!dragWidget) return;
-      const listEl = e.target.closest(".wpool-list");
-      if (!listEl || listEl.dataset.target !== dragWidget.target) return;
+      const drop = widgetDropTarget(e);
+      clearWidgetDropHints();
+      if (!drop) return;
       e.preventDefault();
       if (e.dataTransfer) e.dataTransfer.dropEffect = "move";
-      clearWidgetDropHints();
-      listEl.classList.add("drop-over");
-      const overItem = e.target.closest(".witem");
-      if (overItem && listEl.dataset.pool === "active" && overItem.dataset.widgetId !== dragWidget.id) {
-        const rect = overItem.getBoundingClientRect();
-        const before = (e.clientY - rect.top) < rect.height / 2;
-        overItem.classList.add(before ? "drop-before" : "drop-after");
+      drop.pool.classList.add("drop-over");
+      if (drop.item && drop.item.dataset.widgetId !== dragWidget.id) {
+        drop.item.classList.add(drop.before ? "drop-before" : "drop-after");
       }
     });
 
     sec.addEventListener("dragleave", (e) => {
-      const listEl = e.target.closest(".wpool-list");
-      if (listEl && !listEl.contains(e.relatedTarget)) {
-        listEl.classList.remove("drop-over");
-      }
+      const pool = e.target instanceof Element ? e.target.closest(".wpool") : null;
+      if (pool && !pool.contains(e.relatedTarget)) clearWidgetDropHints();
     });
 
     sec.addEventListener("drop", (e) => {
       if (!dragWidget) return;
-      const listEl = e.target.closest(".wpool-list");
-      if (!listEl || listEl.dataset.target !== dragWidget.target) return;
+      const drop = widgetDropTarget(e);
+      if (!drop) return;
       e.preventDefault();
-      const destPool = listEl.dataset.pool;
       const target = dragWidget.target;
       const id = dragWidget.id;
-      const overItem = e.target.closest(".witem");
+      const source = dragWidget.pool;
+      dragWidget = null;
       clearWidgetDropHints();
-
-      if (destPool === "available") {
-        if (dragWidget.pool === "active") deactivateWidget(target, id, false);
+      if (drop.list.dataset.pool === "available") {
+        if (source === "active") deactivateWidget(target, id, false);
         return;
       }
-
-      // Dropping into Active pool
-      let insertIdx = stagedWidgets[target].length;
-      if (overItem && overItem.dataset.pool === "active") {
-        const rect = overItem.getBoundingClientRect();
-        const before = (e.clientY - rect.top) < rect.height / 2;
-        const idx = Number(overItem.dataset.index || 0);
-        insertIdx = before ? idx : idx + 1;
-      }
-      if (dragWidget.pool === "available") {
-        activateWidget(target, id, insertIdx);
-      } else {
-        reorderActiveWidgetTo(target, id, insertIdx);
-      }
+      if (source === "available") activateWidget(target, id, drop.index);
+      else reorderActiveWidgetTo(target, id, drop.index);
     });
 
     const saveBtn = $("#btn-save-widgets");
@@ -4806,8 +4844,8 @@
     if (el.id === "btn-check-updates") return ["Enter check for updates", "↑↓ fields", "← sections"];
     if (el.classList && el.classList.contains("witem")) {
       return el.dataset.pool === "active"
-        ? ["Alt+↑↓/Shift+↑↓ reorder", "Alt+←/Del remove", "↑↓ focus", "Ctrl/Cmd+S save"]
-        : ["Alt+→/Enter activate", "→ active list", "↑↓ focus", "Ctrl/Cmd+S save"];
+        ? ["←/→/h/l focus", "↑/↓/k/j rows", "Alt/Shift+←→ reorder", "Alt+↓/Del remove", "Ctrl/Cmd+S save"]
+        : ["←/→/h/l focus", "↑/↓/k/j rows", "Alt+↑/Enter activate", "Ctrl/Cmd+S save"];
     }
     const tag = el.tagName;
     const type = tag === "INPUT" ? String(el.type || "text").toLowerCase() : "";
