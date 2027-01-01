@@ -4542,8 +4542,11 @@
   }
 
   function widgetPoolKey(e) {
-    const active = document.activeElement;
-    if (!active || !active.classList || !active.classList.contains("witem")) return false;
+    const focused = document.activeElement;
+    /* Focus can land on a widget's inline ←/→/×/+ button (e.g. after a mouse click);
+       treat that as the widget itself so the pool keybinds keep working. */
+    const active = focused && focused.closest ? focused.closest(".witem") : null;
+    if (!active) return false;
     if (anyModalOpen()) return false;
     const target = active.dataset.target;
     const pool = active.dataset.pool;
@@ -4567,10 +4570,16 @@
         moveActiveWidget(target, id, key === "ArrowLeft" ? -1 : 1);
         return done();
       }
+      /* Swallow every other Alt+Arrow / Shift+Arrow here so the browser never
+         runs Back/Forward history and spatial nav never drops focus onto a
+         widget's inline button. Shift+↑/↓ still fall through to row navigation. */
       if (e.altKey && ["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"].includes(key)) return done();
+      if (e.shiftKey && (key === "ArrowLeft" || key === "ArrowRight")) return done();
+      if (!(e.shiftKey && (key === "ArrowUp" || key === "ArrowDown"))) return false;
+    } else if (e.altKey || e.shiftKey) {
+      if (["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"].includes(key)) return done();
       return false;
     }
-    if (e.altKey || e.shiftKey) return false;
 
     if (key === "Enter" || key === " ") {
       if (!e.repeat) {
@@ -4579,8 +4588,10 @@
       }
       return done();
     }
-    if ((key === "Delete" || key === "Backspace") && pool === "active") {
-      if (!e.repeat) deactivateWidget(target, id, true);
+    if (key === "Delete" || key === "Backspace") {
+      /* Available widgets have nothing to remove; still swallow Backspace so it
+         can never fall through to the browser. */
+      if (pool === "active" && !e.repeat) deactivateWidget(target, id, true);
       return done();
     }
 
@@ -4632,7 +4643,8 @@
           return focus(nearest(dir > 0 ? otherRows[0] : otherRows[otherRows.length - 1]));
         }
       }
-      return false; /* Leave the widget editors through their outer edges. */
+      /* ↑/↓ leave the widget editors through their outer edges; j/k just stay put. */
+      return (key === "ArrowUp" || key === "ArrowDown") ? false : done();
     }
     return false;
   }
@@ -4842,10 +4854,11 @@
     if (el.dataset && el.dataset.updateHint) return ["Enter " + el.dataset.updateHint.toLowerCase(), "↑↓←→ move"];
     if (el.id === "update-notes" || el.id === "settings-update-notes") return ["Enter open release notes", "↑↓←→ move"];
     if (el.id === "btn-check-updates") return ["Enter check for updates", "↑↓ fields", "← sections"];
-    if (el.classList && el.classList.contains("witem")) {
-      return el.dataset.pool === "active"
-        ? ["←/→/h/l focus", "↑/↓/k/j rows", "Alt/Shift+←→ reorder", "Alt+↓/Del remove", "Ctrl/Cmd+S save"]
-        : ["←/→/h/l focus", "↑/↓/k/j rows", "Alt+↑/Enter activate", "Ctrl/Cmd+S save"];
+    const hintItem = el.closest ? el.closest(".witem") : null;
+    if (hintItem) {
+      return hintItem.dataset.pool === "active"
+        ? ["←/→/h/l focus", "↑/↓/k/j rows", "Alt/Shift+←→ reorder", "Alt+↓/Enter/Space/Del/Backspace remove", "Ctrl/Cmd+S save"]
+        : ["←/→/h/l focus", "↑/↓/k/j rows", "Alt+↑/Enter/Space activate", "Ctrl/Cmd+S save"];
     }
     const tag = el.tagName;
     const type = tag === "INPUT" ? String(el.type || "text").toLowerCase() : "";
