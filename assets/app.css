@@ -5552,3 +5552,30 @@ select:focus-visible, .chip-select:focus-visible,
   outline-offset: 2px;
 }
 .search-results-head .search-hubs-note { white-space: normal; overflow-wrap: anywhere; line-height: 1.5; }
+
+/* Agent Queue YOLO Mode (opt-in auto-approve) */
+.yolo-row {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--omog-border);
+}
+.yolo-check { align-items: flex-start; cursor: pointer; }
+.yolo-check .yolo-label { font-size: var(--omog-fs-sm, 0.85rem); line-height: 1.3; }
+.yolo-help {
+  margin: 0 0 0 26px;
+  color: var(--omog-text-muted, var(--omog-muted));
+  font-size: var(--omog-fs-xs, 0.75rem);
+  line-height: 1.35;
+}
+.yolo-pill { font-weight: 700; letter-spacing: 0.04em; }
+.yolo-settings-row .yolo-check { margin-bottom: 4px; }
+.panel.queue .panel-head { flex-wrap: wrap; row-gap: 4px; }
+/* Narrow Search layout: let the filter bar wrap so the vetting A/V/NV group stays inside
+   the Results panel instead of spilling over the Agent Queue (and its YOLO Mode checkbox). */
+@media (max-width: 600px) {
+  .search-main .filters.filterbar { flex-wrap: wrap; }
+  #screen-search.screen.active { grid-template-rows: auto auto; height: auto; }
+  .search-main .results { min-height: 160px; }
+}

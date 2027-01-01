@@ -556,6 +556,7 @@ impl TuiState {
             self.give_back_enabled = gb.enabled;
         }
         self.queue = db.list_queue()?;
+        let _ = self.yolo_mode_now();
         self.pending_queue = self
             .queue
             .iter()
@@ -1336,6 +1337,17 @@ impl TuiState {
         }
     }
 
+    /// Current YOLO Mode value, re-read from config.toml so Web UI toggles show up live.
+    fn yolo_mode_now(&mut self) -> bool {
+        if let Some(path) = self.config_path.clone()
+            && path.exists()
+            && let Ok(c) = crate::config::OmogConfig::load(Some(&path))
+        {
+            self.cfg.agent_queue_auto_approve = c.agent_queue_auto_approve;
+        }
+        self.cfg.agent_queue_auto_approve
+    }
+
     fn decide_queue(&mut self, db: &Database, approve: bool) -> Result<()> {
         let Some(q) = self.queue_target() else {
             return Ok(());
@@ -1540,7 +1552,15 @@ impl TuiState {
                     return Ok(());
                 }
                 match db.stage_queue_request("tui", &v.id, "Queued from TUI Search", self.cfg.rig_vram_gb, false) {
-                    Ok(q) => self.set_flash(format!("Queued {} for approval ({})", item.repo_id, q.req_id)),
+                    Ok(q) => {
+                        let yolo = self.yolo_mode_now();
+                        if yolo && q.status == "pending" {
+                            let _ = db.mark_queue_yolo_requested(&q.req_id);
+                            self.set_flash(format!("Queued {} ({}) - YOLO Mode ON: daemon will auto-approve", item.repo_id, q.req_id))
+                        } else {
+                            self.set_flash(format!("Queued {} for approval ({})", item.repo_id, q.req_id))
+                        }
+                    }
                     Err(e) => self.set_flash(format!("Pull failed: {e}")),
                 }
                 self.refresh(db)
@@ -1551,6 +1571,13 @@ impl TuiState {
                     return Ok(());
                 };
                 let res = crate::news_pull::pull_from_news(db, &n.id, self.cfg.rig_vram_gb)?;
+                if res.action == "queued"
+                    && self.yolo_mode_now()
+                    && let Some(q) = res.queue.as_ref()
+                    && q.status == "pending"
+                {
+                    let _ = db.mark_queue_yolo_requested(&q.req_id);
+                }
                 if res.action == "search" {
                     self.tab = Tab::Search;
                     self.search_query = res.query.clone();
@@ -2799,7 +2826,15 @@ fn queue_rows(queue: &[AgentQueueItem], pal: &Pal) -> Vec<Row<'static>> {
 
 fn render_queue(f: &mut Frame, area: Rect, st: &mut TuiState, pal: &Pal) {
     let active = st.is_pane_active(Pane::Queue);
-    let b = block(format!("Agent Queue ({})", st.queue.len()), active, pal);
+    let b = block(
+        format!(
+            "Agent Queue ({}) · YOLO Mode {}",
+            st.queue.len(),
+            if st.cfg.agent_queue_auto_approve { "ON (auto-approve)" } else { "OFF" }
+        ),
+        active,
+        pal,
+    );
     let inner = b.inner(area);
     f.render_widget(b.clone(), area);
     let parts = Layout::default()

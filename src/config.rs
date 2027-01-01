@@ -392,6 +392,13 @@ pub struct OmogConfig {
     /// User-added custom news feeds (Settings -> 06 News & Policy Feeds).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub custom_news_feeds: Vec<CustomNewsFeed>,
+    /// YOLO Mode: auto-approve new Agent Queue download requests (Agent Queue panel + Settings ->
+    /// 04 Safety & Vetting). Strictly opt-in (OFF by default). Only the local user can change it
+    /// (Web UI, Settings API, or config.toml); MCP tool calls can never turn it on. Auto-approved
+    /// downloads still go through the same transfer pipeline and Vetting Gate as manual approvals,
+    /// and terms-gated / pickle items still wait for a human.
+    #[serde(default)]
+    pub agent_queue_auto_approve: bool,
 }
 
 fn home_dir() -> PathBuf {
@@ -442,6 +449,7 @@ impl Default for OmogConfig {
             give_back_max_ratio: 3.0,
             give_back_disk_cap_gb: 500,
             give_back_rare_threshold: 5,
+            agent_queue_auto_approve: false,
             setup_completed: false,
             web_theme: "auto".to_string(),
             news_policy_enabled: false,
@@ -1779,5 +1787,28 @@ NVIDIA GeForce RTX 3090, 24576
     fn detect_environment_reports_os_name() {
         let det = OmogConfig::default().detect_environment();
         assert!(!det.os_name.trim().is_empty());
+    }
+
+    #[test]
+    fn yolo_mode_defaults_off_and_old_configs_load_off() {
+        assert!(!OmogConfig::default().agent_queue_auto_approve);
+        let cfg: OmogConfig = toml::from_str("vetting_enabled = true
+setup_completed = true
+").unwrap();
+        assert!(!cfg.agent_queue_auto_approve, "old config.toml without the key must load as OFF");
+    }
+
+    #[test]
+    fn yolo_mode_round_trips_through_config_toml() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("config.toml");
+        let mut cfg = OmogConfig { agent_queue_auto_approve: true, ..Default::default() };
+        cfg.save(Some(&path)).unwrap();
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(text.contains("agent_queue_auto_approve = true"), "{text}");
+        assert!(OmogConfig::load(Some(&path)).unwrap().agent_queue_auto_approve);
+        cfg.agent_queue_auto_approve = false;
+        cfg.save(Some(&path)).unwrap();
+        assert!(!OmogConfig::load(Some(&path)).unwrap().agent_queue_auto_approve);
     }
 }

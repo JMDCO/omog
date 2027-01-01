@@ -132,6 +132,43 @@ pub struct AgentQueueItem {
     pub has_pickle: bool,
     pub status: String, // pending | approved | auto_approved | rejected
     pub created_ts: String,
+    /// True when YOLO Mode auto-approved this request (approved_by == "yolo_auto").
+    #[serde(default)]
+    pub auto_approved: bool,
+    /// Who approved it: "yolo_auto" for YOLO Mode, "user" for a manual approval, empty otherwise.
+    #[serde(default)]
+    pub approved_by: String,
+    /// Human-readable note about the YOLO decision (e.g. why a request stayed pending).
+    #[serde(default)]
+    pub decision_note: String,
+    /// Set when the request was staged while YOLO Mode was ON by a process other than the
+    /// daemon (stdio MCP, CLI, TUI). The daemon picks these up and auto-approves them.
+    #[serde(default)]
+    pub yolo_requested: bool,
+}
+
+const QUEUE_COLS: &str = "req_id, agent_id, reason, variant_id, fits_rig, peer_health, trust_level,      terms_gated, terms_accepted_at, has_pickle, status, created_ts, approved_by, decision_note, yolo_requested";
+
+fn queue_item_from_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<AgentQueueItem> {
+    let approved_by: String = r.get(12)?;
+    Ok(AgentQueueItem {
+        req_id: r.get(0)?,
+        agent_id: r.get(1)?,
+        reason: r.get(2)?,
+        variant_id: r.get(3)?,
+        fits_rig: r.get::<_, i32>(4)? != 0,
+        peer_health: r.get(5)?,
+        trust_level: r.get(6)?,
+        terms_gated: r.get::<_, i32>(7)? != 0,
+        terms_accepted_at: r.get(8)?,
+        has_pickle: r.get::<_, i32>(9)? != 0,
+        status: r.get(10)?,
+        created_ts: r.get(11)?,
+        auto_approved: approved_by == "yolo_auto",
+        approved_by,
+        decision_note: r.get(13)?,
+        yolo_requested: r.get::<_, i32>(14)? != 0,
+    })
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -675,6 +712,9 @@ impl Database {
         ensure_column(&conn, "transfers", "peers", "INTEGER NOT NULL DEFAULT 0");
         ensure_column(&conn, "transfers", "error_msg", "TEXT");
         ensure_column(&conn, "agent_queue", "terms_accepted_at", "TEXT");
+        ensure_column(&conn, "agent_queue", "approved_by", "TEXT NOT NULL DEFAULT ''");
+        ensure_column(&conn, "agent_queue", "decision_note", "TEXT NOT NULL DEFAULT ''");
+        ensure_column(&conn, "agent_queue", "yolo_requested", "INTEGER NOT NULL DEFAULT 0");
         ensure_column(&conn, "library_entries", "item_type", "TEXT NOT NULL DEFAULT 'model'");
         ensure_column(&conn, "library_entries", "vetting_status", "TEXT NOT NULL DEFAULT 'vetted'");
         ensure_column(&conn, "library_entries", "seed_engine_id", "TEXT");
@@ -1600,14 +1640,18 @@ impl Database {
             has_pickle,
             status,
             created_ts: Utc::now().to_rfc3339(),
+            auto_approved: false,
+            approved_by: String::new(),
+            decision_note: String::new(),
+            yolo_requested: false,
         };
 
         conn.execute(
             r#"
             INSERT INTO agent_queue (
                 req_id, agent_id, reason, variant_id, fits_rig, peer_health, trust_level,
-                terms_gated, terms_accepted_at, has_pickle, status, created_ts
-            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)
+                terms_gated, terms_accepted_at, has_pickle, status, created_ts, approved_by
+            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)
             "#,
             params![
                 item.req_id,
@@ -1622,34 +1666,81 @@ impl Database {
                 item.has_pickle as i32,
                 item.status,
                 item.created_ts,
+                if item.status == "auto_approved" { "cli_auto_approve" } else { "" },
             ],
         )?;
         Ok(item)
     }
 
+    pub fn get_queue_item(&self, req_id: &str) -> Result<AgentQueueItem> {
+        let conn = self.conn.lock().expect("db lock poisoned");
+        conn.query_row(
+            &format!("SELECT {QUEUE_COLS} FROM agent_queue WHERE req_id = ?1"),
+            params![req_id],
+            queue_item_from_row,
+        )
+        .optional()?
+        .ok_or_else(|| OmogError::NotFound(format!("queue request '{req_id}'")))
+    }
+
+    /// Marks a freshly staged request so the daemon auto-approves it (YOLO Mode was ON).
+    pub fn mark_queue_yolo_requested(&self, req_id: &str) -> Result<()> {
+        let conn = self.conn.lock().expect("db lock poisoned");
+        conn.execute(
+            "UPDATE agent_queue SET yolo_requested = 1 WHERE req_id = ?1 AND status = 'pending'",
+            params![req_id],
+        )?;
+        Ok(())
+    }
+
+    /// Pending requests staged by stdio MCP / CLI / TUI while YOLO Mode was ON.
+    pub fn list_yolo_requested_pending(&self) -> Result<Vec<AgentQueueItem>> {
+        let conn = self.conn.lock().expect("db lock poisoned");
+        let mut stmt = conn.prepare(&format!(
+            "SELECT {QUEUE_COLS} FROM agent_queue WHERE status = 'pending' AND yolo_requested = 1 ORDER BY created_ts ASC"
+        ))?;
+        let rows = stmt.query_map([], queue_item_from_row)?;
+        let mut out = Vec::new();
+        for r in rows {
+            out.push(r?);
+        }
+        Ok(out)
+    }
+
+    /// Drops stale YOLO pickup flags (used when YOLO Mode is turned OFF, so re-enabling it later
+    /// never auto-approves requests that were waiting in between).
+    pub fn clear_yolo_requested(&self) -> Result<usize> {
+        let conn = self.conn.lock().expect("db lock poisoned");
+        Ok(conn.execute("UPDATE agent_queue SET yolo_requested = 0 WHERE yolo_requested = 1", [])?)
+    }
+
+    /// Records the YOLO decision. Status is "auto_approved" on success or stays "pending".
+    pub fn set_queue_yolo_decision(
+        &self,
+        req_id: &str,
+        status: &str,
+        approved_by: &str,
+        note: &str,
+    ) -> Result<AgentQueueItem> {
+        {
+            let conn = self.conn.lock().expect("db lock poisoned");
+            let updated = conn.execute(
+                "UPDATE agent_queue SET status = ?2, approved_by = ?3, decision_note = ?4, yolo_requested = 0 WHERE req_id = ?1",
+                params![req_id, status, approved_by, note],
+            )?;
+            if updated == 0 {
+                return Err(OmogError::NotFound(format!("queue request '{req_id}'")));
+            }
+        }
+        self.get_queue_item(req_id)
+    }
+
     pub fn list_queue(&self) -> Result<Vec<AgentQueueItem>> {
         let conn = self.conn.lock().expect("db lock poisoned");
-        let mut stmt = conn.prepare(
-            "SELECT req_id, agent_id, reason, variant_id, fits_rig, peer_health, trust_level,
-                    terms_gated, terms_accepted_at, has_pickle, status, created_ts
-             FROM agent_queue ORDER BY created_ts DESC",
-        )?;
-        let rows = stmt.query_map([], |r| {
-            Ok(AgentQueueItem {
-                req_id: r.get(0)?,
-                agent_id: r.get(1)?,
-                reason: r.get(2)?,
-                variant_id: r.get(3)?,
-                fits_rig: r.get::<_, i32>(4)? != 0,
-                peer_health: r.get(5)?,
-                trust_level: r.get(6)?,
-                terms_gated: r.get::<_, i32>(7)? != 0,
-                terms_accepted_at: r.get(8)?,
-                has_pickle: r.get::<_, i32>(9)? != 0,
-                status: r.get(10)?,
-                created_ts: r.get(11)?,
-            })
-        })?;
+        let mut stmt = conn.prepare(&format!(
+            "SELECT {QUEUE_COLS} FROM agent_queue ORDER BY created_ts DESC"
+        ))?;
+        let rows = stmt.query_map([], queue_item_from_row)?;
         let mut out = Vec::new();
         for r in rows {
             out.push(r?);
@@ -1658,37 +1749,18 @@ impl Database {
     }
 
     pub fn set_queue_status(&self, req_id: &str, new_status: &str) -> Result<AgentQueueItem> {
-        let conn = self.conn.lock().expect("db lock poisoned");
-        let updated = conn.execute(
-            "UPDATE agent_queue SET status = ?2 WHERE req_id = ?1",
-            params![req_id, new_status],
-        )?;
-        if updated == 0 {
-            return Err(OmogError::NotFound(format!("queue request '{req_id}'")));
+        {
+            let conn = self.conn.lock().expect("db lock poisoned");
+            let by = if new_status == "approved" { "user" } else { "" };
+            let updated = conn.execute(
+                "UPDATE agent_queue SET status = ?2, approved_by = ?3, yolo_requested = 0 WHERE req_id = ?1",
+                params![req_id, new_status, by],
+            )?;
+            if updated == 0 {
+                return Err(OmogError::NotFound(format!("queue request '{req_id}'")));
+            }
         }
-        conn.query_row(
-            "SELECT req_id, agent_id, reason, variant_id, fits_rig, peer_health, trust_level,
-                    terms_gated, terms_accepted_at, has_pickle, status, created_ts
-             FROM agent_queue WHERE req_id = ?1",
-            params![req_id],
-            |r| {
-                Ok(AgentQueueItem {
-                    req_id: r.get(0)?,
-                    agent_id: r.get(1)?,
-                    reason: r.get(2)?,
-                    variant_id: r.get(3)?,
-                    fits_rig: r.get::<_, i32>(4)? != 0,
-                    peer_health: r.get(5)?,
-                    trust_level: r.get(6)?,
-                    terms_gated: r.get::<_, i32>(7)? != 0,
-                    terms_accepted_at: r.get(8)?,
-                    has_pickle: r.get::<_, i32>(9)? != 0,
-                    status: r.get(10)?,
-                    created_ts: r.get(11)?,
-                })
-            },
-        )
-        .map_err(OmogError::Db)
+        self.get_queue_item(req_id)
     }
 
     pub fn upsert_library_entry(&self, entry: &LibraryEntry) -> Result<()> {

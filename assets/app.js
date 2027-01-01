@@ -1147,7 +1147,46 @@
     wrap.innerHTML = rowsHtml + moreHtml;
   }
 
+  function yoloModeOn() {
+    if (!state.settings) return false;
+    if (typeof state.settings.agent_queue_auto_approve === "boolean") return state.settings.agent_queue_auto_approve;
+    return !!(state.settings.config && state.settings.config.agent_queue_auto_approve);
+  }
+
+  function renderYoloMode() {
+    const on = yoloModeOn();
+    ["#queue-yolo-toggle", "#settings-yolo-toggle"].forEach((sel) => {
+      const el = $(sel);
+      if (el && el.checked !== on) el.checked = on;
+    });
+    const pill = $("#queue-yolo-pill");
+    if (pill) pill.hidden = !on;
+    const sp = $("#settings-yolo-pill");
+    if (sp) {
+      sp.className = "pill " + (on ? "warn" : "plain");
+      sp.textContent = on ? "■ YOLO ON" : "□ OFF";
+    }
+  }
+
+  async function setYoloMode(on) {
+    try {
+      const res = await api("/v1/agent-queue/auto-approve", { method: "POST", body: JSON.stringify({ enabled: !!on }) });
+      if (!state.settings) state.settings = {};
+      state.settings.agent_queue_auto_approve = !!(res && res.agent_queue_auto_approve);
+      if (state.settings.config) state.settings.config.agent_queue_auto_approve = state.settings.agent_queue_auto_approve;
+      renderYoloMode();
+      toast(state.settings.agent_queue_auto_approve
+        ? "YOLO Mode ON: new agent downloads auto-approve (Vetting Gate still runs)"
+        : "YOLO Mode OFF: agent downloads wait for manual approval");
+      await loadQueue();
+    } catch (err) {
+      renderYoloMode();
+      toast("Could not change YOLO Mode: " + err.message);
+    }
+  }
+
   function renderQueue() {
+    renderYoloMode();
     const pending = state.queue.filter((q) => q.status === "pending");
     $("#queue-badge").textContent = String(pending.length);
     const wrap = $("#queue-list");
@@ -1167,7 +1206,9 @@
         + '<span class="pill plain">' + esc(q.peer_health) + "</span>"
         + (q.terms_gated ? '<span class="pill warn">□ terms gated</span>' : "")
         + (q.has_pickle ? '<span class="pill danger">■ pickle</span>' : "")
+        + (q.auto_approved ? '<span class="pill warn" title="' + esc(q.decision_note || "Auto-approved by YOLO Mode") + '">■ YOLO auto-approved</span>' : "")
         + "</div>"
+        + (q.status === "pending" && q.decision_note ? '<div class="reason muted">' + esc(q.decision_note) + "</div>" : "")
         + (q.terms_gated ? '<div class="terms-note">▣ Approve locked until terms are accepted on the source site. <button class="btn sm" type="button" data-terms-inspect="' + esc(q.variant_id) + '">Open source page to accept terms</button></div>' : "")
         + '<div class="acts">'
         + (isPending
@@ -2252,6 +2293,7 @@
     if (s.vetting_enabled) $("#vetting-confirm-box").hidden = true;
 
     renderGiveBackState(!!s.give_back_enabled);
+    renderYoloMode();
     syncTuiThemeRadios();
     fillSettingsForms(false);
     if ($("#gb-max-ratio")) $("#gb-max-ratio").value = cfg.give_back_max_ratio || 3.0;
@@ -4766,6 +4808,12 @@
           toast("Pull failed: " + err.message);
         }
       }
+    });
+
+    /* YOLO Mode checkboxes (Agent Queue panel + Settings 04), kept in sync */
+    ["#queue-yolo-toggle", "#settings-yolo-toggle"].forEach((sel) => {
+      const el = $(sel);
+      if (el) el.addEventListener("change", (e) => { setYoloMode(e.currentTarget.checked); });
     });
 
     /* Agent Queue approve / reject */

@@ -6,7 +6,7 @@ use crate::daemon::{
 use crate::db::{Database, SeedRule};
 use crate::doctor::run_doctor;
 use crate::error::{OmogError, Result};
-use crate::mcp::serve_stdio;
+
 use crate::tui::run_setup_wizard_tui;
 use crate::verify::verify_path;
 use clap::{Parser, Subcommand};
@@ -525,7 +525,19 @@ pub async fn run_cli(cli: Cli) -> Result<i32> {
         Commands::Queue { ref action } => match action {
             QueueAction::List => {
                 let items = db.list_queue()?;
-                emit_list(&cli, &items)?;
+                if wants_json(&cli) {
+                    emit(&cli, &serde_json::json!({
+                        "agent_queue_auto_approve": cfg.agent_queue_auto_approve,
+                        "yolo_mode": if cfg.agent_queue_auto_approve { "ON" } else { "OFF" },
+                        "queue": items,
+                    }))?;
+                } else {
+                    println!(
+                        "YOLO Mode (auto-approve agent downloads): {}",
+                        if cfg.agent_queue_auto_approve { "ON" } else { "OFF" }
+                    );
+                    emit_list(&cli, &items)?;
+                }
             }
             QueueAction::Stage {
                 agent_id,
@@ -546,6 +558,11 @@ pub async fn run_cli(cli: Cli) -> Result<i32> {
                         cfg.rig_vram_gb,
                         *auto_approve,
                     )?;
+                    let mut req = req;
+                    if cfg.agent_queue_auto_approve && req.status == "pending" {
+                        db.mark_queue_yolo_requested(&req.req_id)?;
+                        req = db.get_queue_item(&req.req_id)?;
+                    }
                     emit(&cli, &req)?;
                 }
             }
@@ -604,7 +621,12 @@ pub async fn run_cli(cli: Cli) -> Result<i32> {
                 let listener = bind_listener_freebind(addr)?;
                 axum::serve(listener, app).await?;
             } else {
-                serve_stdio(cfg, db).await?;
+                crate::mcp::serve_stdio_with_config_path(
+                    cfg,
+                    db,
+                    Some(cli.config.clone().unwrap_or_else(OmogConfig::default_config_path)),
+                )
+                .await?;
             }
         }
         Commands::Doctor | Commands::Verify { .. } | Commands::Status { .. } => unreachable!(),

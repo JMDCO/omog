@@ -205,6 +205,10 @@ pub fn build_router(state: AppState) -> Router {
         .route("/v1/sync", post(sync_handler))
         .route("/v1/queue", get(queue_handler).post(enqueue_queue_handler))
         .route("/v1/agent-queue", get(queue_handler).post(enqueue_queue_handler))
+        .route(
+            "/v1/agent-queue/auto-approve",
+            get(get_agent_queue_auto_approve_handler).post(post_agent_queue_auto_approve_handler),
+        )
         .route("/v1/queue/{id}/approve", post(approve_queue_handler))
         .route("/v1/queue/{id}/reject", post(reject_queue_handler))
         .route("/v1/themes", get(themes_handler))
@@ -1227,6 +1231,137 @@ pub async fn sync_transfers_once(st: &AppState) -> usize {
     touched
 }
 
+// ---------------------------------------------------------------------------
+// YOLO Mode: opt-in auto-approval of Agent Queue download requests.
+// ---------------------------------------------------------------------------
+
+/// Why a request may not be auto-approved even when YOLO Mode is ON (None = eligible).
+fn yolo_block_reason(q: &crate::db::AgentQueueItem) -> Option<String> {
+    if q.terms_gated && q.terms_accepted_at.is_none() {
+        return Some("YOLO Mode skipped: terms-gated item needs terms accepted on the source site and a manual approval".into());
+    }
+    if q.has_pickle {
+        return Some("YOLO Mode skipped: pickle files need manual review".into());
+    }
+    if !q.fits_rig {
+        return Some("YOLO Mode skipped: variant exceeds this rig's VRAM; needs manual approval".into());
+    }
+    None
+}
+
+/// Auto-approves one pending Agent Queue request through the exact same transfer pipeline as a
+/// manual approval (POST /v1/queue/{id}/approve -> start_transfer_for_variant; the Vetting Gate
+/// still runs on completion). Returns the updated queue item plus the started transfer, if any.
+pub async fn yolo_auto_approve(
+    st: &AppState,
+    req_id: &str,
+) -> Result<(crate::db::AgentQueueItem, Option<crate::db::TransferRecord>)> {
+    let item = st.db.get_queue_item(req_id)?;
+    if item.status != "pending" {
+        return Ok((item, None));
+    }
+    if let Some(reason) = yolo_block_reason(&item) {
+        let kept = st.db.set_queue_yolo_decision(req_id, "pending", "", &reason)?;
+        return Ok((kept, None));
+    }
+    match start_transfer_for_variant(st, &item.variant_id, Some(format!("tx-{}", sanitize_slug_id(req_id)))).await {
+        Ok(tr) => {
+            let done = st.db.set_queue_yolo_decision(
+                req_id,
+                "auto_approved",
+                "yolo_auto",
+                "Auto-approved by YOLO Mode; Vetting Gate still runs on the download",
+            )?;
+            let _ = st.events_tx.send(format!("queue:approved:{req_id}"));
+            let _ = st.events_tx.send(format!("queue:auto_approved:{req_id}"));
+            Ok((done, Some(tr)))
+        }
+        Err(e) => {
+            let kept = st.db.set_queue_yolo_decision(
+                req_id,
+                "pending",
+                "",
+                &format!("YOLO Mode could not start the download ({e}); left pending for manual review"),
+            )?;
+            let _ = st.events_tx.send(format!("queue:staged:{req_id}"));
+            Ok((kept, None))
+        }
+    }
+}
+
+/// Daemon pickup for requests staged by other local processes (stdio MCP, CLI, TUI) while YOLO
+/// Mode was ON. If YOLO Mode is OFF, stale pickup flags are cleared so nothing is auto-approved.
+pub async fn process_yolo_requested(st: &AppState) -> usize {
+    let on = st.cfg.read().expect("cfg lock").agent_queue_auto_approve;
+    if !on {
+        let _ = st.db.clear_yolo_requested();
+        return 0;
+    }
+    let items = st.db.list_yolo_requested_pending().unwrap_or_default();
+    let mut n = 0;
+    for q in items {
+        if yolo_auto_approve(st, &q.req_id).await.is_ok() {
+            n += 1;
+        }
+    }
+    n
+}
+
+fn yolo_response(item: &crate::db::AgentQueueItem, transfer: Option<&crate::db::TransferRecord>, yolo_on: bool) -> serde_json::Value {
+    let mut val = serde_json::to_value(item).unwrap_or_else(|_| json!({}));
+    if let Some(obj) = val.as_object_mut() {
+        obj.insert("yolo_mode".into(), json!(yolo_on));
+        obj.insert("download_started".into(), json!(transfer.is_some()));
+        if let Some(tr) = transfer {
+            obj.insert("transfer".into(), serde_json::to_value(tr).unwrap_or(serde_json::Value::Null));
+        }
+        let msg = if item.auto_approved {
+            "YOLO Mode is ON: request auto-approved and download started. The Vetting Gate still runs on the download."
+        } else if item.status == "pending" && yolo_on {
+            "YOLO Mode is ON, but this request stays pending for manual approval."
+        } else if item.status == "pending" {
+            "Queued in the Agent Queue: pending, awaiting user approval."
+        } else {
+            "Recorded in the Agent Queue."
+        };
+        obj.insert("message".into(), json!(msg));
+    }
+    val
+}
+
+async fn get_agent_queue_auto_approve_handler(State(st): State<AppState>) -> Response {
+    let on = st.cfg.read().expect("cfg lock").agent_queue_auto_approve;
+    Json(json!({ "agent_queue_auto_approve": on })).into_response()
+}
+
+#[derive(Debug, Deserialize)]
+struct YoloToggleBody {
+    #[serde(alias = "agent_queue_auto_approve")]
+    enabled: bool,
+}
+
+/// Local-user toggle (Web UI Agent Queue checkbox / Settings). MCP has no tool that reaches this.
+async fn post_agent_queue_auto_approve_handler(
+    State(st): State<AppState>,
+    Json(body): Json<YoloToggleBody>,
+) -> Response {
+    let previous;
+    {
+        let mut cfg = st.cfg.write().expect("cfg lock");
+        previous = cfg.clone();
+        cfg.agent_queue_auto_approve = body.enabled;
+    }
+    if !body.enabled {
+        let _ = st.db.clear_yolo_requested();
+    }
+    if let Some(e) = persist_config(&st) {
+        *st.cfg.write().expect("cfg lock") = previous;
+        return json_error(StatusCode::INTERNAL_SERVER_ERROR, format!("could not save config.toml: {e}"));
+    }
+    let _ = st.events_tx.send(json!({ "event": "settings.changed", "agent_queue_auto_approve": body.enabled }).to_string());
+    Json(json!({ "agent_queue_auto_approve": body.enabled, "saved": st.config_path.is_some() })).into_response()
+}
+
 async fn approve_queue_handler(
     State(st): State<AppState>,
     AxumPath(id): AxumPath<String>,
@@ -1394,9 +1529,48 @@ async fn events_handler(
 
 async fn mcp_http_handler(State(st): State<AppState>, Json(req): Json<JsonRpcRequest>) -> Response {
     let cfg = st.cfg.read().expect("cfg lock").clone();
+    let is_stage = req.method == "tools/call"
+        && req.params.get("name").and_then(|v| v.as_str()) == Some("stage_download_request");
+    let before: std::collections::HashSet<String> = if is_stage {
+        st.db.list_queue().unwrap_or_default().into_iter().map(|q| q.req_id).collect()
+    } else {
+        Default::default()
+    };
     match handle_rpc(req, &cfg, &st.db) {
-        Some(resp) => Json(resp).into_response(),
+        Some(mut resp) => {
+            // YOLO Mode: auto-approve the request this MCP call just staged, through the same
+            // pipeline as a manual approval. The MCP call itself can never turn YOLO Mode on.
+            if is_stage && cfg.agent_queue_auto_approve {
+                let fresh = st
+                    .db
+                    .list_queue()
+                    .unwrap_or_default()
+                    .into_iter()
+                    .find(|q| !before.contains(&q.req_id) && q.status == "pending");
+                if let Some(q) = fresh
+                    && let Ok((done, tr)) = yolo_auto_approve(&st, &q.req_id).await
+                {
+                    rewrite_mcp_stage_result(&mut resp, &yolo_response(&done, tr.as_ref(), true));
+                }
+            }
+            Json(resp).into_response()
+        }
         None => StatusCode::ACCEPTED.into_response(),
+    }
+}
+
+/// Replaces the JSON payload embedded in an MCP tools/call text result.
+fn rewrite_mcp_stage_result(resp: &mut crate::mcp::JsonRpcResponse, payload: &serde_json::Value) {
+    if let Some(text) = resp
+        .result
+        .as_mut()
+        .and_then(|r| r.get_mut("content"))
+        .and_then(|c| c.get_mut(0))
+        .and_then(|c| c.get_mut("text"))
+        && text.is_string()
+        && let Ok(pretty) = serde_json::to_string_pretty(payload)
+    {
+        *text = serde_json::Value::String(pretty);
     }
 }
 
@@ -1552,6 +1726,7 @@ pub async fn serve_daemon(
         loop {
             interval.tick().await;
             let _ = sync_transfers_once(&watcher_state).await;
+            let _ = process_yolo_requested(&watcher_state).await;
         }
     });
 
@@ -1782,6 +1957,7 @@ fn settings_json(cfg: &OmogConfig) -> serde_json::Value {
         "available_vitals": crate::config::VITALS_WIDGETS,
         "vetting_enabled": cfg.vetting_enabled,
         "give_back_enabled": cfg.give_back_enabled,
+        "agent_queue_auto_approve": cfg.agent_queue_auto_approve,
         "default_vetting_filter": crate::db::DEFAULT_VETTING_FILTER,
         "storage_mode": cfg.storage_mode(),
         "resolved_trackers": cfg.resolved_trackers(),
@@ -1867,6 +2043,9 @@ struct SettingsBody {
     news_feed_overrides: Option<std::collections::BTreeMap<String, bool>>,
     #[serde(default)]
     custom_news_feeds: Option<Vec<crate::config::CustomNewsFeed>>,
+    /// YOLO Mode (Agent Queue auto-approve). Local user only.
+    #[serde(default)]
+    agent_queue_auto_approve: Option<bool>,
 }
 
 /// Settings fields whose new value only takes effect after the daemon restarts.
@@ -2264,6 +2443,9 @@ async fn post_settings_handler(State(st): State<AppState>, Json(body): Json<Sett
         if let Some(v) = body.check_updates {
             cfg.check_updates = v;
         }
+        if let Some(v) = body.agent_queue_auto_approve {
+            cfg.agent_queue_auto_approve = v;
+        }
         if let Some(v) = vitals {
             cfg.dashboard_vitals = v;
         }
@@ -2303,6 +2485,10 @@ async fn post_settings_handler(State(st): State<AppState>, Json(body): Json<Sett
     let _ = st.events_tx.send(
         json!({ "event": "settings.changed", "policy_changed": policy_changed }).to_string(),
     );
+    if persist_error.is_none() && body.agent_queue_auto_approve == Some(false) {
+        // YOLO Mode turned OFF: drop pickup flags so turning it back on never approves old requests.
+        let _ = st.db.clear_yolo_requested();
+    }
     if let Some(e) = &persist_error {
         // Roll back in-memory state so a failed save never leaves memory and disk disagreeing.
         *st.cfg.write().expect("cfg lock") = previous;
@@ -2822,10 +3008,17 @@ async fn enqueue_queue_handler(
     let rig_vram = st.cfg.read().expect("cfg lock").rig_vram_gb;
     let agent = body.agent_id.unwrap_or_else(|| "web-ui".into());
     let reason = body.reason.unwrap_or_else(|| "Requested from Web UI".into());
+    let yolo_on = st.cfg.read().expect("cfg lock").agent_queue_auto_approve;
     match st.db.stage_queue_request(&agent, &variant_id, &reason, rig_vram, false) {
         Ok(item) => {
             let _ = st.events_tx.send(format!("queue:staged:{}", item.req_id));
-            Json(item).into_response()
+            if yolo_on {
+                return match yolo_auto_approve(&st, &item.req_id).await {
+                    Ok((done, tr)) => Json(yolo_response(&done, tr.as_ref(), true)).into_response(),
+                    Err(e) => json_error(StatusCode::INTERNAL_SERVER_ERROR, e),
+                };
+            }
+            Json(yolo_response(&item, None, false)).into_response()
         }
         Err(OmogError::NotFound(m)) => json_error(StatusCode::NOT_FOUND, m),
         Err(e) => json_error(StatusCode::INTERNAL_SERVER_ERROR, e),
@@ -2884,9 +3077,19 @@ async fn news_pull_preview_handler(State(st): State<AppState>, AxumPath(id): Axu
 async fn news_pull_handler(State(st): State<AppState>, AxumPath(id): AxumPath<String>) -> Response {
     let rig = st.cfg.read().expect("cfg lock").rig_vram_gb;
     match crate::news_pull::pull_from_news(&st.db, &id, rig) {
-        Ok(res) => {
+        Ok(mut res) => {
             if res.action == "queued" {
                 let _ = st.events_tx.send("queue:staged:news".into());
+                let yolo_on = st.cfg.read().expect("cfg lock").agent_queue_auto_approve;
+                if yolo_on
+                    && let Some(q) = res.queue.clone()
+                    && let Ok((done, _)) = yolo_auto_approve(&st, &q.req_id).await
+                {
+                    if done.auto_approved {
+                        res.message = format!("{} - auto-approved by YOLO Mode, download started", q.req_id);
+                    }
+                    res.queue = Some(done);
+                }
             }
             Json(res).into_response()
         }
@@ -4087,6 +4290,260 @@ mod v2_phase1_tests {
         assert!(got.iter().all(|s| s == "OIF AI Legislation Tracker"));
     }
 
+    // ---------------- YOLO Mode (Agent Queue auto-approve) ----------------
+
+    fn yolo_valid_gguf_bytes() -> Vec<u8> {
+        let mut b = Vec::new();
+        b.extend_from_slice(b"GGUF");
+        b.extend_from_slice(&3u32.to_le_bytes());
+        b.extend_from_slice(&0u64.to_le_bytes());
+        b.extend_from_slice(&0u64.to_le_bytes());
+        b.extend_from_slice(&[0u8; 64]);
+        b
+    }
+
+    fn yolo_fixture(yolo: bool) -> (tempfile::TempDir, AppState, Arc<crate::engine::mock::MockEngine>, Database) {
+        let tmp = tempfile::tempdir().unwrap();
+        let cfg = OmogConfig {
+            staging_dir: tmp.path().join("staging"),
+            quarantine_dir: tmp.path().join("quarantine"),
+            state_dir: tmp.path().join("state"),
+            weights_library_dir: tmp.path().join("library/models"),
+            tools_library_dir: tmp.path().join("library/tools"),
+            vetting_enabled: true,
+            agent_queue_auto_approve: yolo,
+            ..Default::default()
+        };
+        let db = Database::open_in_memory().unwrap();
+        let item = crate::db::CatalogItem {
+            id: "test:yolo-llm".into(),
+            item_type: "model".into(),
+            slug: "yolo-llm".into(),
+            org: "test".into(),
+            name: "YOLO LLM".into(),
+            category: "llm".into(),
+            repo_id: "test/yolo-llm".into(),
+            version: "1.0".into(),
+            revision: "main".into(),
+            family: "llm".into(),
+            summary: "test".into(),
+            license: "MIT".into(),
+            platforms_json: "[]".into(),
+            formats_json: "[\"gguf\"]".into(),
+            packages_json: "[]".into(),
+            upstream_status: "active".into(),
+            trust_source: "verified_org".into(),
+            badges_json: "[]".into(),
+            tags_json: "[]".into(),
+            source_adapter: "test".into(),
+            release_ts: "2026-01-01T00:00:00Z".into(),
+            min_vram_gb: 1.0,
+            vetting_status: "vetted".into(),
+            likes: 0,
+            hf_likes: 0,
+            trending_score: 0.0,
+            seeders: 0,
+        };
+        db.upsert_catalog_item(&item).unwrap();
+        for (vid, gated, pickle, vram, hash) in [
+            ("test:yolo-llm:q4", false, false, 1.0f32, "0123456789abcdef0123456789abcdef01234567"),
+            ("test:yolo-llm:gated", true, false, 1.0, "1123456789abcdef0123456789abcdef01234567"),
+            ("test:yolo-llm:huge", false, false, 9999.0, "2123456789abcdef0123456789abcdef01234567"),
+        ] {
+            let variant = crate::db::VariantRecord {
+                id: vid.into(),
+                item_id: item.id.clone(),
+                infohash_v1: Some(hash.into()),
+                infohash_v2: None,
+                quant_label: Some("Q4_K_M".into()),
+                files_json: "[]".into(),
+                size_bytes: 88,
+                est_vram_gb: vram,
+                est_kv_gb_per_8k: 0.1,
+                magnet_uri: format!("magnet:?xt=urn:btih:{hash}&dn=yolo"),
+                magnet_v2_only: false,
+                seeds: 5,
+                leechers: 1,
+                has_pickle: pickle,
+                terms_gated: gated,
+                terms_accepted_at: None,
+                trust_source: "verified_org".into(),
+                packing_version: None,
+                webseeds_json: "[]".into(),
+                badges_json: "[]".into(),
+                trust_json: "{}".into(),
+            };
+            db.upsert_variant(&variant).unwrap();
+        }
+        let mock = Arc::new(crate::engine::mock::MockEngine::new());
+        let (tx, _) = broadcast::channel(32);
+        let mut st = AppState::new(cfg, db.clone(), tx);
+        st.engine = mock.clone();
+        (tmp, st, mock, db)
+    }
+
+    fn mcp_stage(agent: &str, variant: &str, extra_auto: bool) -> String {
+        serde_json::json!({
+            "jsonrpc": "2.0", "id": 1, "method": "tools/call",
+            "params": { "name": "stage_download_request", "arguments": { "agent_id": agent, "variant_id": variant, "reason": "yolo test", "auto_approve": extra_auto } }
+        }).to_string()
+    }
+
+    fn mcp_payload(body: &str) -> serde_json::Value {
+        let v: serde_json::Value = serde_json::from_str(body).unwrap();
+        let t = v["result"]["content"][0]["text"].as_str().unwrap();
+        serde_json::from_str(t).unwrap_or_else(|e| panic!("mcp text not json ({e}): {t}"))
+    }
+
+    #[tokio::test]
+    async fn yolo_off_agent_requests_stay_pending_and_start_nothing() {
+        let (_tmp, st, _mock, db) = yolo_fixture(false);
+        let app = build_router(st.clone());
+        let (code, body) = call(&app, "POST", "/v1/agent-queue", Some(r#"{"variant_id":"test:yolo-llm:q4","agent_id":"agent-a","reason":"r"}"#)).await;
+        assert_eq!(code, StatusCode::OK, "{body}");
+        let v: serde_json::Value = serde_json::from_str(&body).unwrap();
+        assert_eq!(v["status"], "pending");
+        assert_eq!(v["auto_approved"], false);
+        assert_eq!(v["download_started"], false);
+
+        // An MCP agent asking for auto_approve itself must NOT get it while YOLO is off.
+        let (code, body) = call(&app, "POST", "/mcp", Some(&mcp_stage("agent-b", "test:yolo-llm:q4", true))).await;
+        assert_eq!(code, StatusCode::OK, "{body}");
+        let p = mcp_payload(&body);
+        assert_eq!(p["status"], "pending", "{p}");
+        assert_eq!(p["auto_approved"], false);
+        assert!(p["message"].as_str().unwrap().contains("awaiting user approval"), "{p}");
+        assert!(db.list_transfers().unwrap().is_empty(), "no transfer may start while YOLO is off");
+        let (_, s) = call(&app, "GET", "/v1/settings", None).await;
+        assert_eq!(serde_json::from_str::<serde_json::Value>(&s).unwrap()["agent_queue_auto_approve"], false);
+    }
+
+    #[tokio::test]
+    async fn yolo_on_mcp_request_auto_approves_starts_transfer_and_vetting_still_quarantines() {
+        let (_tmp, st, mock, db) = yolo_fixture(true);
+        let app = build_router(st.clone());
+        let (code, body) = call(&app, "POST", "/mcp", Some(&mcp_stage("agent-y", "test:yolo-llm:q4", false))).await;
+        assert_eq!(code, StatusCode::OK, "{body}");
+        let p = mcp_payload(&body);
+        assert_eq!(p["status"], "auto_approved", "{p}");
+        assert_eq!(p["auto_approved"], true);
+        assert_eq!(p["approved_by"], "yolo_auto");
+        assert_eq!(p["download_started"], true, "{p}");
+        let tid = p["transfer"]["id"].as_str().unwrap().to_string();
+        let eid = p["transfer"]["engine_id"].as_str().unwrap().to_string();
+        let staging = PathBuf::from(p["transfer"]["staging_path"].as_str().unwrap());
+        assert_eq!(db.list_transfers().unwrap().len(), 1);
+
+        // Audit trail visible in the queue listing.
+        let (_, q) = call(&app, "GET", "/v1/agent-queue", None).await;
+        let qv: serde_json::Value = serde_json::from_str(&q).unwrap();
+        assert_eq!(qv["queue"][0]["approved_by"], "yolo_auto");
+
+        // Vetting Gate still runs: a malicious payload is quarantined, never promoted.
+        std::fs::write(staging.join("evil.pkl"), b"\x80\x04cos\nsystem\n(S'id'\ntR.").unwrap();
+        mock.complete_transfer(&eid, 64).unwrap();
+        sync_transfers_once(&st).await;
+        let tr = db.get_transfer(&tid).unwrap();
+        assert_eq!(tr.stage, "quarantined");
+        assert!(db.list_library(None).unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn yolo_on_clean_download_promotes_as_vetted() {
+        let (_tmp, st, mock, db) = yolo_fixture(true);
+        let app = build_router(st.clone());
+        let (_, body) = call(&app, "POST", "/v1/queue", Some(r#"{"variant_id":"test:yolo-llm:q4","agent_id":"agent-z"}"#)).await;
+        let v: serde_json::Value = serde_json::from_str(&body).unwrap();
+        assert_eq!(v["status"], "auto_approved", "{body}");
+        let tid = v["transfer"]["id"].as_str().unwrap().to_string();
+        let eid = v["transfer"]["engine_id"].as_str().unwrap().to_string();
+        let staging = PathBuf::from(v["transfer"]["staging_path"].as_str().unwrap());
+        std::fs::write(staging.join("tiny.gguf"), yolo_valid_gguf_bytes()).unwrap();
+        mock.complete_transfer(&eid, 88).unwrap();
+        sync_transfers_once(&st).await;
+        assert_eq!(db.get_transfer(&tid).unwrap().vetting_status, "vetted");
+        assert_eq!(db.list_library(None).unwrap().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn yolo_never_auto_approves_terms_gated_or_over_vram_requests() {
+        let (_tmp, st, _mock, db) = yolo_fixture(true);
+        let app = build_router(st.clone());
+        for vid in ["test:yolo-llm:gated", "test:yolo-llm:huge"] {
+            let (_, body) = call(&app, "POST", "/v1/agent-queue", Some(&format!(r#"{{"variant_id":"{vid}","agent_id":"a"}}"#))).await;
+            let v: serde_json::Value = serde_json::from_str(&body).unwrap();
+            assert_eq!(v["status"], "pending", "{vid}: {body}");
+            assert!(v["decision_note"].as_str().unwrap().contains("YOLO Mode skipped"), "{body}");
+        }
+        assert!(db.list_transfers().unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn yolo_toggle_persists_live_and_picks_up_stdio_mcp_requests() {
+        let (tmp, mut st, _mock, db) = yolo_fixture(false);
+        let cfg_path = tmp.path().join("config.toml");
+        st.cfg.read().unwrap().clone().save(Some(&cfg_path)).unwrap();
+        st.config_path = Some(cfg_path.clone());
+        let app = build_router(st.clone());
+
+        // Backlog request staged before YOLO is enabled stays pending.
+        let backlog = db.stage_queue_request("old-agent", "test:yolo-llm:q4", "before", 64.0, false).unwrap();
+
+        let (code, body) = call(&app, "POST", "/v1/agent-queue/auto-approve", Some(r#"{"enabled":true}"#)).await;
+        assert_eq!(code, StatusCode::OK, "{body}");
+        assert!(OmogConfig::load(Some(&cfg_path)).unwrap().agent_queue_auto_approve, "toggle persists to config.toml");
+        assert!(st.cfg.read().unwrap().agent_queue_auto_approve, "toggle applies live");
+
+        // Simulate stdio MCP / CLI staging while YOLO is on (flag set by that process).
+        let ext = db.stage_queue_request("stdio-mcp", "test:yolo-llm:q4", "external", 64.0, false).unwrap();
+        db.mark_queue_yolo_requested(&ext.req_id).unwrap();
+        assert_eq!(process_yolo_requested(&st).await, 1);
+        let done = db.get_queue_item(&ext.req_id).unwrap();
+        assert_eq!(done.status, "auto_approved");
+        assert!(done.auto_approved);
+        assert_eq!(db.get_queue_item(&backlog.req_id).unwrap().status, "pending", "backlog is never auto-approved");
+        assert_eq!(db.list_transfers().unwrap().len(), 1);
+
+        // Settings API can turn it off; persisted and live.
+        let (code, _) = call(&app, "POST", "/v1/settings", Some(r#"{"agent_queue_auto_approve":false}"#)).await;
+        assert_eq!(code, StatusCode::OK);
+        assert!(!OmogConfig::load(Some(&cfg_path)).unwrap().agent_queue_auto_approve);
+        let (_, g) = call(&app, "GET", "/v1/agent-queue/auto-approve", None).await;
+        assert_eq!(serde_json::from_str::<serde_json::Value>(&g).unwrap()["agent_queue_auto_approve"], false);
+        let (_, body) = call(&app, "POST", "/v1/agent-queue", Some(r#"{"variant_id":"test:yolo-llm:q4","agent_id":"after"}"#)).await;
+        assert_eq!(serde_json::from_str::<serde_json::Value>(&body).unwrap()["status"], "pending");
+    }
+
+    #[test]
+    fn yolo_stdio_mcp_ignores_agent_auto_approve_and_flags_when_enabled() {
+        let tmp = tempfile::tempdir().unwrap();
+        let cfg_path = tmp.path().join("config.toml");
+        let mut cfg = OmogConfig::default();
+        cfg.save(Some(&cfg_path)).unwrap();
+        let db = Database::open_in_memory().unwrap();
+        crate::adapters::seed_offline_catalog(&db).unwrap();
+        let vid = db.list_catalog(None, None).unwrap().iter()
+            .find_map(|c| db.inspect_item(&c.id).ok().and_then(|v| v.variants.first().map(|x| x.id.clone())))
+            .expect("variant");
+        let ctx = crate::mcp::McpContext { config_path: Some(cfg_path.clone()) };
+        let req = |auto: bool| crate::mcp::JsonRpcRequest {
+            jsonrpc: Some("2.0".into()), id: Some(json!(1)), method: "tools/call".into(),
+            params: serde_json::json!({ "name": "stage_download_request", "arguments": { "agent_id": "m", "variant_id": vid, "reason": "r", "auto_approve": auto } }),
+        };
+        let resp = crate::mcp::handle_rpc_with_context(req(true), &cfg, &db, &ctx).unwrap();
+        let p: serde_json::Value = serde_json::from_str(resp.result.unwrap()["content"][0]["text"].as_str().unwrap()).unwrap();
+        assert_eq!(p["status"], "pending", "{p}");
+        assert!(!db.get_queue_item(p["req_id"].as_str().unwrap()).unwrap().yolo_requested);
+
+        cfg.agent_queue_auto_approve = true;
+        cfg.save(Some(&cfg_path)).unwrap();
+        // Pass the stale (YOLO off) cfg: stdio must re-read config.toml and see ON.
+        let resp = crate::mcp::handle_rpc_with_context(req(false), &OmogConfig::default(), &db, &ctx).unwrap();
+        let p: serde_json::Value = serde_json::from_str(resp.result.unwrap()["content"][0]["text"].as_str().unwrap()).unwrap();
+        assert_eq!(p["yolo_mode"], true, "{p}");
+        let item = db.get_queue_item(p["req_id"].as_str().unwrap()).unwrap();
+        assert!(item.yolo_requested || item.auto_approved, "stdio request flagged for daemon pickup");
+    }
 }
 
 
@@ -5871,4 +6328,5 @@ mod about_avatar_tests {
         let js = text(app(), "/assets/app.js").await;
         assert!(!js.contains("clean-room Rust"));
     }
+
 }

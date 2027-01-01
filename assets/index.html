@@ -227,8 +227,17 @@
         <header class="panel-head">
           <span class="eyebrow">AGENT QUEUE</span>
           <span class="badge" id="queue-badge">0</span>
+          <span class="pill warn yolo-pill" id="queue-yolo-pill" hidden>■ YOLO ON</span>
           <span class="count" style="margin-left:auto">pending</span>
         </header>
+        <div class="yolo-row">
+          <label class="check yolo-check" for="queue-yolo-toggle">
+            <input type="checkbox" id="queue-yolo-toggle" aria-describedby="queue-yolo-help">
+            <span class="box" aria-hidden="true"></span>
+            <span class="yolo-label"><b>YOLO Mode</b> — Auto-approve agent downloads</span>
+          </label>
+          <p class="yolo-help" id="queue-yolo-help">Skips manual approval for new agent requests; Vetting Gate still runs on every download.</p>
+        </div>
         <div class="qlist" id="queue-list"></div>
       </aside>
     </section>
@@ -544,6 +553,17 @@
             <div style="display:flex;gap:8px;flex-wrap:wrap">
               <button class="btn primary" type="button" id="btn-vetting-enable" hidden>Re-enable Vetting Gate</button>
               <button class="btn danger" type="button" id="btn-vetting-disable-start">Disable Vetting…</button>
+            </div>
+            <div class="toggle-row yolo-settings-row">
+              <div class="txt">
+                <label class="check yolo-check" for="settings-yolo-toggle">
+                  <input type="checkbox" id="settings-yolo-toggle" aria-describedby="settings-yolo-help">
+                  <span class="box" aria-hidden="true"></span>
+                  <span class="yolo-label"><b>YOLO Mode</b> — Auto-approve agent downloads</span>
+                </label>
+                <span id="settings-yolo-help">Skips manual approval for new agent requests; Vetting Gate still runs on every download. Off by default. Synced with the checkbox in the Agent Queue panel.</span>
+              </div>
+              <span class="pill plain" id="settings-yolo-pill">□ OFF</span>
             </div>
             <div class="vetting-danger-box" id="vetting-confirm-box" hidden>
               <p><strong>Confirm turning off Vetting:</strong> Downloads and seeds will skip safety and integrity checks and show as Not Vetted (<code>NV</code>). Type <code>DISABLE VETTING</code> below to confirm.</p>
