@@ -2,6 +2,35 @@
 
 All notable changes to Omog are recorded here.
 
+## [0.1.4-beta] - 2027-01-01
+
+Agent Queue YOLO Mode and customizable Dashboard Vitals and Footer Status Bar widgets, by [JMDCO](https://jmdco.design/).
+
+### Agent Queue YOLO Mode
+- New opt-in `agent_queue_auto_approve` setting (default `false`), toggled by the **YOLO Mode — Auto-approve agent downloads** checkbox in the Agent Queue panel and in Settings → **04 Safety & Vetting**. Changes save to `config.toml` and apply immediately, with no daemon restart.
+- When YOLO Mode is on, new agent and MCP download requests are approved and start automatically. A **YOLO ON** pill appears in the header, and auto-started cards carry a **YOLO auto-approved** badge; the TUI and `omog queue list` show the YOLO state too.
+- Smart guardrails still hold requests for a human: terms-gated models, pickle items, and variants too large for your VRAM. Every download still passes through the full Vetting Gate.
+- Requests already waiting in the queue are never approved retroactively when YOLO Mode is turned on.
+- Hardened MCP: an agent can no longer approve its own request through an `auto_approve` argument or turn YOLO Mode on; only the local user can.
+- Fixed a bug where MCP `stage_download_request` passed `reason` and `variant_id` in swapped order, which failed with "variant not found".
+- Fixed the Search filter bar overlapping on narrow screens (`<=600px`).
+
+### Customizable Dashboard Vitals & Footer Status Bar
+- One shared catalog of 18 widgets, each available in both Dashboard Vitals and the Footer Status Bar:
+  - Transfers & Speeds: Live Throughput, Download Speed, Upload Speed, Active Swarms, Session Totals, Peers / DHT, Give-Back Ratio.
+  - Storage & System: Staging Space, Archive Space, GPU / VRAM, Version / Updates.
+  - Library Counts: Total Library Count, Models Count, Datasets Count, Tools Count.
+  - Safety & Queue: Vetting Gate, Agent Queue (pending count + `YOLO ON`), Quarantine Count.
+- `/v1/status` reports the new live metrics behind these widgets.
+- The active widget lists and their order are saved as `dashboard_vitals` and `footer_widgets` in `config.toml`.
+- New Settings **02 Dashboard Vitals & Footer Bar** with four full-width pools stacked vertically: Vitals Active, Vitals Available, Footer Active, Footer Available. Widgets are laid out horizontally as the same cards and pills shown in the live UI.
+- HTML5 drag-and-drop between and within pools, quick-action buttons (`←`, `→`, `×`, `+`), and per-pool **Reset Defaults**.
+- Omarchy-first keyboard navigation: `←`/`→` or `h`/`l` move focus, `↑`/`↓` or `k`/`j` move between rows and pools, `Alt+←`/`Alt+→` or `Shift+←`/`Shift+→` reorder active widgets, and `Alt+↑` or `Enter`/`Space` (in Available) and `Alt+↓` or `Enter`/`Space`/`Del`/`Backspace` (in Active) activate and remove widgets. Focus stays on the moved widget.
+- Keybind hardening: Shift+Left/Right on an Available widget, Alt+Shift+Arrow, and Delete/Backspace on an Available widget no longer move focus onto inline buttons or fall through to the browser, and the shortcut legend and footer hints list every working key.
+
+### Changed
+- Version bumped to `0.1.4-beta`.
+
 ## [0.1.3-beta] - 2026-12-31
 
 GlassWorm and invisible-Unicode vetting, plus Pirate Face and ModelScope search, by [JMDCO](https://jmdco.design/).

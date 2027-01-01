@@ -304,7 +304,7 @@
     const quarantineCount = Math.max(qTransfers, Number(h.quarantine_count || 0));
     const stagingOnly = h.archive_enabled === false || cfg.archive_enabled === false;
     const upd = (typeof updateUi !== "undefined" && updateUi.status) ? updateUi.status : null;
-    const version = (upd && upd.current_version) || h.version || "0.1.3-beta";
+    const version = (upd && upd.current_version) || h.version || "0.1.4-beta";
     const updateAvail = (upd && upd.state === "available") || !!h.update_available;
     const latestVer = (upd && upd.available_version) || h.latest_version || "";
 
@@ -638,7 +638,7 @@
   }
 
   function openAbout(trigger) {
-    /* The About version line is fixed beta copy ("Omog v0.1.3-beta"); do not
+    /* The About version line is fixed beta copy ("Omog v0.1.4-beta"); do not
        overwrite it with the daemon's crate version. */
     openBackdrop("about-backdrop", trigger, ".modal-x");
   }

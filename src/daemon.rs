@@ -6410,7 +6410,7 @@ mod about_avatar_tests {
     #[tokio::test]
     async fn about_modal_shows_final_beta_copy() {
         let html = text(app(), "/").await;
-        assert!(html.contains(">Omog v0.1.3-beta · by <a href=\"https://jmdco.design/\" target=\"_blank\" rel=\"noopener\">JMDCO</a></p>"));
+        assert!(html.contains(">Omog v0.1.4-beta · by <a href=\"https://jmdco.design/\" target=\"_blank\" rel=\"noopener\">JMDCO</a></p>"));
         assert!(!html.contains("clean-room Rust</p>"));
         assert!(!html.contains("Omarchy Live Theme"));
         assert!(html.contains("A one-stop-shop for the sovereign AI movement."));
