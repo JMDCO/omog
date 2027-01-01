@@ -31,6 +31,7 @@
     { keys: ["l"], action: "Open or close the Legend modal" },
     { keys: ["Ctrl+S", "Cmd+S"], action: "Settings: jump focus to the active panel's Save to Apply button (then Enter saves)" },
     { keys: ["Alt+↑", "Alt+↓"], action: "Settings 01 theme list: skip 10 themes at a time" },
+    { keys: ["Alt+→", "Alt+←", "Alt+↑↓"], action: "Settings 02 widget pools: activate, remove, or reorder widgets (Shift+↑↓ also reorders)" },
     { keys: ["→", "Tab"], action: "Settings 01 theme list: jump down to Built-in Fallbacks (Dark)" },
     { keys: ["Shift+Tab"], action: "Settings 01 theme list: jump back up to the theme type filter pills" },
     { keys: ["↑", "↓", "PgUp", "PgDn", "Home", "End"], action: "? Keybinds modal: scroll the shortcuts list" },
@@ -212,28 +213,308 @@
     return Math.round(n / (1024 * 1024)) + " MB";
   }
 
-  /* Footer STATUS: daemon state · ↓/↑ bandwidth · free staging/archive space. */
-  function renderFooterTelemetry() {
-    const down = $("#foot-down");
-    const up = $("#foot-up");
-    if (down && up) {
-      const list = state.transfers || [];
-      const dl = list.reduce((a, t) => a + Number(t.download_speed_bps || 0), 0) / (1024 * 1024);
-      const ul = list.reduce((a, t) => a + Number(t.upload_speed_bps || 0), 0) / (1024 * 1024);
-      down.textContent = dl.toFixed(1);
-      up.textContent = ul.toFixed(1);
-    }
+  /* ---------- Shared 18-Widget Catalog (Dashboard Vitals & Footer Status Bar) ---------- */
+  const WIDGET_CATALOG = [
+    { id: "live_throughput",  label: "Live Throughput",  shortLabel: "Traffic",    category: "Speed",   tooltip: "Combined live download and upload bandwidth" },
+    { id: "download_speed",   label: "Download Speed",   shortLabel: "DL",         category: "Speed",   tooltip: "Current aggregate download speed" },
+    { id: "upload_speed",     label: "Upload Speed",     shortLabel: "UL",         category: "Speed",   tooltip: "Current aggregate upload speed" },
+    { id: "active_swarms",    label: "Active Swarms",    shortLabel: "Swarms",     category: "Swarm",   tooltip: "Active downloading and seeding swarms" },
+    { id: "session_totals",   label: "Session Totals",   shortLabel: "Session",    category: "Swarm",   tooltip: "Total bytes downloaded and uploaded in active transfers" },
+    { id: "peers_dht",        label: "Peers / DHT",      shortLabel: "Peers",      category: "Swarm",   tooltip: "Connected swarm peers and DHT status" },
+    { id: "give_back_ratio",  label: "Give-Back Ratio",  shortLabel: "Give-Back",  category: "Swarm",   tooltip: "Opt-in Give-Back seeding status and cap" },
+    { id: "nvme_staging",     label: "Staging Space",    shortLabel: "Staging",    category: "Storage", tooltip: "Staging usage / quota and free disk space" },
+    { id: "archive_space",    label: "Archive Space",    shortLabel: "Archive",    category: "Storage", tooltip: "Archive library size and free disk space" },
+    { id: "gpu_vram",         label: "GPU / VRAM",       shortLabel: "VRAM",       category: "System",  tooltip: "Configured rig VRAM ceiling" },
+    { id: "library_count",    label: "Total Library",    shortLabel: "Library",    category: "Library", tooltip: "Total vetted & unvetted items in your library" },
+    { id: "models_count",     label: "Models Count",     shortLabel: "Models",     category: "Library", tooltip: "Models stored in your library" },
+    { id: "datasets_count",   label: "Datasets Count",   shortLabel: "Datasets",   category: "Library", tooltip: "Datasets stored in your library" },
+    { id: "tools_count",      label: "Tools Count",      shortLabel: "Tools",      category: "Library", tooltip: "AI tools stored in your library" },
+    { id: "vetting_gate",     label: "Vetting Gate",     shortLabel: "Vetting",    category: "Safety",  tooltip: "Security vetting gate status" },
+    { id: "agent_queue",      label: "Agent Queue",      shortLabel: "Queue",      category: "Safety",  tooltip: "Pending agent download requests and YOLO Mode state" },
+    { id: "quarantine_count", label: "Quarantine",       shortLabel: "Quarantine", category: "Safety",  tooltip: "Items currently held in quarantine" },
+    { id: "version_update",   label: "Version / Updates",shortLabel: "Version",    category: "System",  tooltip: "Running Omog version and update status" },
+  ];
+  const WIDGET_BY_ID = Object.fromEntries(WIDGET_CATALOG.map((w) => [w.id, w]));
+  const DEFAULT_DASHBOARD_VITALS = ["live_throughput", "active_swarms", "nvme_staging", "archive_space", "vetting_gate"];
+  const DEFAULT_FOOTER_WIDGETS = ["live_throughput", "nvme_staging", "archive_space", "vetting_gate"];
+
+  function activeDashboardVitals() {
+    if (state.settings && Array.isArray(state.settings.dashboard_vitals)) return state.settings.dashboard_vitals;
+    return DEFAULT_DASHBOARD_VITALS;
+  }
+
+  function activeFooterWidgets() {
+    if (state.settings && Array.isArray(state.settings.footer_widgets)) return state.settings.footer_widgets;
+    return DEFAULT_FOOTER_WIDGETS;
+  }
+
+  function getWidgetTelemetry() {
     const h = state.health || {};
-    const cfg = (state.settings && state.settings.config) || {};
-    const stEl = $("#foot-staging-free");
-    if (stEl) stEl.textContent = fmtFreeCompact(h.staging_free_bytes);
+    const s = state.settings || {};
+    const cfg = s.config || {};
+    const transfers = state.transfers || [];
+    const dlList = transfers.filter((t) => t.stage === "downloading" || t.stage === "vetting" || t.stage === "verifying" || t.stage === "metadata" || t.stage === "queued");
+    const ulList = transfers.filter((t) => t.stage === "seeding");
+    const dlBps = transfers.length
+      ? transfers.reduce((a, t) => a + Number(t.download_speed_bps || 0), 0)
+      : Number(h.download_speed_bps || 0);
+    const ulBps = transfers.length
+      ? transfers.reduce((a, t) => a + Number(t.upload_speed_bps || 0), 0)
+      : Number(h.upload_speed_bps || 0);
+    const dlMbps = dlBps / (1024 * 1024);
+    const ulMbps = ulBps / (1024 * 1024);
+    const activeDl = transfers.length ? dlList.length : Number(h.active_downloads || 0);
+    const activeUl = transfers.length ? ulList.length : Number(h.active_seeding || 0);
+    const activeSwarms = activeDl + activeUl;
+    const stagingBytes = dlList.reduce((acc, t) => acc + Number(t.progress_bytes || 0), 0);
+    const quotaGb = Number(cfg.nvme_seeding_quota_gb || 500);
+    const stagingPct = quotaGb > 0 ? Math.min(100, (stagingBytes / (quotaGb * 1024 * 1024 * 1024)) * 100) : 0;
+    const sessionDl = transfers.length
+      ? transfers.reduce((acc, t) => acc + Number(t.progress_bytes || 0), 0)
+      : Number(h.session_downloaded_bytes || 0);
+    const sessionUl = transfers.length
+      ? transfers.reduce((acc, t) => acc + Number(t.uploaded_bytes_total || 0), 0)
+      : Number(h.session_uploaded_bytes || 0);
+    const peers = transfers.length
+      ? transfers.reduce((acc, t) => acc + Number(t.peers || 0), 0)
+      : Number(h.peers_connected || 0);
+    const dhtOn = h.dht_enabled !== false;
+
+    const allLib = state.libraryAll || state.library || [];
+    const haveLib = allLib.length > 0 || h.library_count === undefined;
+    const libCount = haveLib ? allLib.length : Number(h.library_count || 0);
+    const modelsCount = haveLib ? allLib.filter((e) => e.item_type === "model").length : Number(h.models_count || 0);
+    const datasetsCount = haveLib ? allLib.filter((e) => e.item_type === "dataset").length : Number(h.datasets_count || 0);
+    const toolsCount = haveLib ? allLib.filter((e) => e.item_type === "tool").length : Number(h.tools_count || 0);
+    const vettedLib = haveLib ? allLib.filter((e) => e.vetting_status === "vetted").length : Number(h.vetted_count || 0);
+    const unvettedLib = haveLib ? allLib.filter((e) => e.vetting_status !== "vetted").length : Number(h.unvetted_count || 0);
+    const archiveBytes = haveLib
+      ? allLib.reduce((acc, e) => acc + Number(e.size_bytes || 0), 0)
+      : Number(h.library_total_bytes || 0);
+
+    const vettingOn = s.vetting_enabled !== undefined ? !!s.vetting_enabled : (h.vetting_enabled !== false);
+    const gbOn = s.give_back_enabled !== undefined ? !!s.give_back_enabled : !!h.give_back_enabled;
+    const yoloOn = s.agent_queue_auto_approve !== undefined ? !!s.agent_queue_auto_approve : !!h.agent_queue_auto_approve;
+    const pendingQueue = (state.queue && state.queue.length)
+      ? state.queue.filter((q) => q.status === "pending").length
+      : Number(h.agent_queue_pending || 0);
+    const qTransfers = transfers.filter((t) => t.stage === "quarantined").length;
+    const quarantineCount = Math.max(qTransfers, Number(h.quarantine_count || 0));
     const stagingOnly = h.archive_enabled === false || cfg.archive_enabled === false;
-    const archPart = $("#foot-archive-part");
-    if (archPart) archPart.hidden = stagingOnly;
-    const stLbl = $("#foot-staging-label");
-    if (stLbl) stLbl.textContent = stagingOnly ? "Disk" : "Staging";
-    const arEl = $("#foot-archive-free");
-    if (arEl) arEl.textContent = fmtFreeCompact(h.archive_free_bytes);
+    const upd = (typeof updateUi !== "undefined" && updateUi.status) ? updateUi.status : null;
+    const version = (upd && upd.current_version) || h.version || "0.1.3-beta";
+    const updateAvail = (upd && upd.state === "available") || !!h.update_available;
+    const latestVer = (upd && upd.available_version) || h.latest_version || "";
+
+    return {
+      h, cfg, dlMbps, ulMbps, activeDl, activeUl, activeSwarms, stagingBytes, quotaGb, stagingPct,
+      sessionDl, sessionUl, peers, dhtOn, libCount, modelsCount, datasetsCount, toolsCount,
+      vettedLib, unvettedLib, archiveBytes, vettingOn, gbOn, yoloOn, pendingQueue, quarantineCount,
+      stagingOnly, version, updateAvail, latestVer,
+    };
+  }
+
+  function buildWidgetView(id, t) {
+    const meta = WIDGET_BY_ID[id] || { id, label: id, shortLabel: id, tooltip: id };
+    const stFree = fmtFreeCompact(t.h.staging_free_bytes);
+    const arFree = fmtFreeCompact(t.h.archive_free_bytes);
+    switch (id) {
+      case "live_throughput":
+        return {
+          label: "↑ ↓ Live Throughput",
+          shortLabel: "Traffic",
+          extraClass: "throughput",
+          valHtml: '<span class="down">↓ ' + t.dlMbps.toFixed(1) + '</span> <span class="muted">/</span> <span class="up">↑ ' + t.ulMbps.toFixed(1) + '</span> <small>MB/s</small>',
+          subText: t.activeSwarms > 0 ? (t.activeDl + " down · " + t.activeUl + " up") : "daemon idle",
+          footerHtml: '↓ <b>' + t.dlMbps.toFixed(1) + '</b> ↑ <b>' + t.ulMbps.toFixed(1) + '</b> <span class="foot-unit">MB/s</span>',
+          tooltip: meta.tooltip,
+        };
+      case "download_speed":
+        return {
+          label: "↓ Download Speed",
+          shortLabel: "DL",
+          valHtml: '<span class="down">↓ ' + t.dlMbps.toFixed(1) + '</span> <small>MB/s</small>',
+          subText: t.activeDl + " downloading",
+          footerHtml: '<span class="down">↓ <b>' + t.dlMbps.toFixed(1) + '</b></span> <span class="foot-unit">MB/s</span>',
+          tooltip: meta.tooltip,
+        };
+      case "upload_speed":
+        return {
+          label: "↑ Upload Speed",
+          shortLabel: "UL",
+          valHtml: '<span class="up">↑ ' + t.ulMbps.toFixed(1) + '</span> <small>MB/s</small>',
+          subText: t.activeUl + " seeding",
+          footerHtml: '<span class="up">↑ <b>' + t.ulMbps.toFixed(1) + '</b></span> <span class="foot-unit">MB/s</span>',
+          tooltip: meta.tooltip,
+        };
+      case "active_swarms":
+        return {
+          label: "Active Swarms",
+          shortLabel: "Swarms",
+          valHtml: t.activeSwarms + " <small>active</small>",
+          subText: t.activeDl + " downloading · " + t.activeUl + " seeding",
+          footerHtml: "<b>" + t.activeSwarms + '</b> <span class="foot-unit">(' + t.activeDl + "↓/" + t.activeUl + "↑)</span>",
+          tooltip: meta.tooltip,
+        };
+      case "session_totals":
+        return {
+          label: "Session Totals",
+          shortLabel: "Session",
+          valHtml: '<span class="down">↓ ' + esc(fmtBytes(t.sessionDl)) + '</span> <span class="muted">/</span> <span class="up">↑ ' + esc(fmtBytes(t.sessionUl)) + "</span>",
+          subText: "transferred across transfers",
+          footerHtml: "↓ <b>" + esc(fmtBytes(t.sessionDl)) + "</b> ↑ <b>" + esc(fmtBytes(t.sessionUl)) + "</b>",
+          tooltip: meta.tooltip,
+        };
+      case "peers_dht":
+        return {
+          label: "Peers / DHT",
+          shortLabel: "Peers",
+          valHtml: t.peers + " <small>peers</small>",
+          subText: t.dhtOn ? "DHT active" : "DHT off",
+          footerHtml: "<b>" + t.peers + '</b> <span class="foot-unit">· ' + (t.dhtOn ? "DHT ON" : "DHT OFF") + "</span>",
+          tooltip: meta.tooltip,
+        };
+      case "give_back_ratio":
+        return {
+          label: "Give-Back Ratio",
+          shortLabel: "Give-Back",
+          valClass: t.gbOn ? "" : "off",
+          valHtml: t.gbOn ? "ON" : "OFF",
+          subText: t.gbOn
+            ? "max ratio " + (t.cfg.give_back_max_ratio || t.h.give_back_max_ratio || 3.0) + " · cap " + (t.cfg.give_back_disk_cap_gb || t.h.give_back_disk_cap_gb || 500) + " GB"
+            : "opt-in · not seeding back",
+          footerHtml: '<b class="' + (t.gbOn ? "fw-ok" : "fw-muted") + '">' + (t.gbOn ? "ON" : "OFF") + "</b>",
+          tooltip: meta.tooltip,
+        };
+      case "nvme_staging":
+        return {
+          label: t.stagingOnly ? "Disk Space" : "Staging Space",
+          shortLabel: t.stagingOnly ? "Disk" : "Staging",
+          valHtml: esc(fmtBytes(t.stagingBytes)) + " <small>/ " + t.quotaGb + " GB</small>",
+          meterPct: t.stagingPct,
+          subText: (t.cfg.staging_dir || "staging dir") + (stFree !== "–" ? " · " + stFree + " free" : ""),
+          footerHtml: "<b>" + esc(stFree) + "</b> free",
+          tooltip: meta.tooltip,
+        };
+      case "archive_space":
+        return {
+          label: "Archive Space",
+          shortLabel: "Archive",
+          valHtml: t.libCount + " <small>items" + (t.archiveBytes > 0 ? " · " + esc(fmtBytes(t.archiveBytes)) : "") + "</small>",
+          subText: (t.cfg.weights_library_dir || "archive dir") + (arFree !== "–" ? " · " + arFree + " free" : ""),
+          footerHtml: "<b>" + esc(arFree) + "</b> free",
+          tooltip: meta.tooltip,
+        };
+      case "gpu_vram": {
+        const vram = t.cfg.rig_vram_gb || t.h.rig_vram_gb || 16;
+        return {
+          label: "GPU / VRAM",
+          shortLabel: "VRAM",
+          valHtml: esc(vram) + " <small>GB rig</small>",
+          subText: "configured rig ceiling",
+          footerHtml: "<b>" + esc(vram) + '</b> <span class="foot-unit">GB</span>',
+          tooltip: meta.tooltip,
+        };
+      }
+      case "library_count":
+        return {
+          label: "Total Library",
+          shortLabel: "Library",
+          valHtml: t.libCount + " <small>items</small>",
+          subText: t.modelsCount + " models · " + t.datasetsCount + " datasets · " + t.toolsCount + " tools",
+          footerHtml: "<b>" + t.libCount + '</b> <span class="foot-unit">items</span>',
+          tooltip: meta.tooltip,
+        };
+      case "models_count":
+        return {
+          label: "Models Count",
+          shortLabel: "Models",
+          valHtml: t.modelsCount + " <small>models</small>",
+          subText: "in library archive",
+          footerHtml: "<b>" + t.modelsCount + "</b>",
+          tooltip: meta.tooltip,
+        };
+      case "datasets_count":
+        return {
+          label: "Datasets Count",
+          shortLabel: "Datasets",
+          valHtml: t.datasetsCount + " <small>datasets</small>",
+          subText: "in library archive",
+          footerHtml: "<b>" + t.datasetsCount + "</b>",
+          tooltip: meta.tooltip,
+        };
+      case "tools_count":
+        return {
+          label: "Tools Count",
+          shortLabel: "Tools",
+          valHtml: t.toolsCount + " <small>tools</small>",
+          subText: "in library archive",
+          footerHtml: "<b>" + t.toolsCount + "</b>",
+          tooltip: meta.tooltip,
+        };
+      case "vetting_gate":
+        return {
+          label: "Vetting Gate",
+          shortLabel: "Vetting",
+          valStyle: "color:" + (t.vettingOn ? "var(--omog-ok)" : "var(--omog-danger)"),
+          valHtml: (t.vettingOn ? "ON" : "OFF") + " <small>· " + t.vettedLib + " vetted</small>",
+          subText: (t.vettingOn ? "scan gate ON" : "UNVETTED MODE") + " · " + t.unvettedLib + " unvetted",
+          footerHtml: '<b class="' + (t.vettingOn ? "fw-ok" : "fw-danger") + '">' + (t.vettingOn ? "ON" : "OFF") + "</b>",
+          tooltip: meta.tooltip,
+        };
+      case "agent_queue":
+        return {
+          label: "Agent Queue",
+          shortLabel: "Queue",
+          valHtml: t.pendingQueue + " <small>pending</small>" + (t.yoloOn ? ' <span class="pill warn widget-yolo-pill">YOLO ON</span>' : ""),
+          subText: t.yoloOn ? "YOLO auto-approve ON" : "manual approval required",
+          footerHtml: "<b>" + t.pendingQueue + "</b>" + (t.yoloOn ? ' <span class="fw-yolo">YOLO ON</span>' : ' <span class="foot-unit">pending</span>'),
+          tooltip: meta.tooltip,
+        };
+      case "quarantine_count":
+        return {
+          label: "Quarantine",
+          shortLabel: "Quarantine",
+          valStyle: "color:" + (t.quarantineCount > 0 ? "var(--omog-danger)" : "var(--omog-ok)"),
+          valHtml: t.quarantineCount > 0 ? (t.quarantineCount + " <small>held</small>") : "0 <small>clean</small>",
+          subText: t.quarantineCount > 0 ? "review in Quarantine" : "no quarantined items",
+          footerHtml: '<b class="' + (t.quarantineCount > 0 ? "fw-danger" : "fw-ok") + '">' + (t.quarantineCount > 0 ? t.quarantineCount + " held" : "0 clean") + "</b>",
+          tooltip: meta.tooltip,
+        };
+      case "version_update":
+        return {
+          label: "Version / Updates",
+          shortLabel: "Version",
+          valHtml: "v" + esc(t.version) + (t.updateAvail ? ' <span class="pill warn widget-yolo-pill">Update</span>' : ""),
+          subText: t.updateAvail ? ("v" + t.latestVer + " available") : "up to date",
+          footerHtml: "<b>v" + esc(t.version) + "</b>" + (t.updateAvail ? ' <span class="fw-warn">↑ ' + esc(t.latestVer) + "</span>" : ""),
+          tooltip: meta.tooltip,
+        };
+      default:
+        return {
+          label: meta.label,
+          shortLabel: meta.shortLabel,
+          valHtml: "–",
+          subText: "",
+          footerHtml: "–",
+          tooltip: meta.tooltip,
+        };
+    }
+  }
+
+  /* Footer STATUS: daemon state + customizable ordered footer_widgets. */
+  function renderFooterTelemetry() {
+    const slot = $("#footer-widgets");
+    if (!slot) return;
+    const t = getWidgetTelemetry();
+    const list = activeFooterWidgets();
+    slot.innerHTML = list.map((id) => {
+      const v = buildWidgetView(id, t);
+      return '<span class="foot-widget" data-foot-widget="' + esc(id) + '" data-tooltip="' + esc(v.tooltip) + '" data-tooltip-pos="top" data-tooltip-align="left">'
+        + '<span class="fw-lbl">' + esc(v.shortLabel) + "</span>"
+        + '<span class="fw-val">' + v.footerHtml + "</span>"
+        + "</span>";
+    }).join("");
   }
 
   /* ---------- Shared Keybinds Table ---------- */
@@ -566,6 +847,8 @@
     state.queue = q.queue || [];
     renderQueue();
     renderNeedAttn();
+    renderVitals();
+    renderFooterTelemetry();
     return q;
   }
 
@@ -635,6 +918,7 @@
     state.libraryAll = allData ? (allData.library || []) : state.library;
     renderLibrary();
     renderVitals();
+    renderFooterTelemetry();
     return data;
   }
 
@@ -788,62 +1072,45 @@
 
   /* ---------- Renderers ---------- */
   function applyVitalsConfig() {
-    const enabled = (state.settings && Array.isArray(state.settings.dashboard_vitals))
-      ? state.settings.dashboard_vitals
-      : ["live_throughput", "active_swarms", "nvme_staging", "archive_space", "vetting_gate"];
-    const set = new Set(enabled);
-    $$('#settings-vitals-picks input[data-vital]').forEach((inp) => {
-      inp.checked = set.has(inp.dataset.vital);
-    });
-    const boxes = $$("#vital-boxes .vbox");
-    boxes.forEach((b) => { b.hidden = !set.has(b.dataset.vital); });
-    const vis = boxes.filter((b) => !b.hidden);
-    vis.forEach((b, i) => { b.style.borderRight = i === vis.length - 1 ? "0" : ""; });
-    const wrap = $("#vital-boxes");
-    if (wrap) {
-      wrap.dataset.count = String(vis.length);
-      wrap.style.gridTemplateColumns = vis.length ? "repeat(" + vis.length + ", minmax(0, 1fr))" : "";
-    }
+    renderVitals();
+    renderFooterTelemetry();
   }
 
   function renderVitals() {
-    const cfg = (state.settings && state.settings.config) || {};
-    const dl = state.transfers.filter((t) => t.stage === "downloading" || t.stage === "vetting");
-    const ul = state.transfers.filter((t) => t.stage === "seeding");
-    const stagingBytes = dl.reduce((acc, t) => acc + Number(t.progress_bytes || 0), 0);
-    const quotaGb = Number(cfg.nvme_seeding_quota_gb || 500);
-    const pct = quotaGb > 0 ? Math.min(100, (stagingBytes / (quotaGb * 1024 * 1024 * 1024)) * 100) : 0;
-    const allLib = state.libraryAll || state.library;
-    const archiveBytes = allLib.reduce((acc, e) => acc + Number(e.size_bytes || 0), 0);
-    const vettedLib = allLib.filter((e) => e.vetting_status === "vetted").length;
-    const unvettedLib = allLib.filter((e) => e.vetting_status !== "vetted").length;
-    const vettingOn = state.settings ? !!state.settings.vetting_enabled : true;
-    const gbOn = state.settings ? !!state.settings.give_back_enabled : false;
-
-    $("#vitals-updated").textContent = "live · updated " + new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" });
-    $("#vital-throughput-sub").textContent = (dl.length + ul.length) > 0
-      ? dl.length + " down · " + ul.length + " up"
-      : "daemon idle";
-    $("#vital-swarms-val").innerHTML = (dl.length + ul.length) + " <small>active</small>";
-    $("#vital-swarms-sub").textContent = dl.length + " downloading · " + ul.length + " seeding";
-    $("#vital-staging-val").innerHTML = esc(fmtBytes(stagingBytes)) + " <small>/ " + quotaGb + " GB</small>";
-    $("#vital-staging-bar").style.width = pct.toFixed(1) + "%";
-    $("#vital-staging-sub").textContent = cfg.staging_dir || "staging dir";
-    $("#vital-archive-val").innerHTML = allLib.length + " <small>items" + (archiveBytes > 0 ? " · " + esc(fmtBytes(archiveBytes)) : "") + "</small>";
-    $("#vital-archive-sub").textContent = cfg.weights_library_dir || "archive dir";
-
-    const vetVal = $("#vital-vetting-val");
-    vetVal.style.color = vettingOn ? "var(--omog-ok)" : "var(--omog-danger)";
-    vetVal.innerHTML = (vettingOn ? "ON" : "OFF") + " <small>· " + vettedLib + " vetted</small>";
-    $("#vital-vetting-sub").textContent = (vettingOn ? "scan gate ON" : "UNVETTED MODE") + " · " + unvettedLib + " unvetted";
-
-    $("#vital-gpu-val").innerHTML = (cfg.rig_vram_gb || 16) + " <small>GB rig</small>";
-    const gbVal = $("#vital-giveback-val");
-    gbVal.classList.toggle("off", !gbOn);
-    gbVal.textContent = gbOn ? "ON" : "OFF";
-    $("#vital-giveback-sub").textContent = gbOn
-      ? "max ratio " + (cfg.give_back_max_ratio || 3.0) + " · cap " + (cfg.give_back_disk_cap_gb || 500) + " GB"
-      : "opt-in · not seeding back";
+    const wrap = $("#vital-boxes");
+    if (!wrap) return;
+    const enabled = activeDashboardVitals();
+    const t = getWidgetTelemetry();
+    const updEl = $("#vitals-updated");
+    if (updEl) {
+      updEl.textContent = "live · updated " + new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" });
+    }
+    wrap.dataset.count = String(enabled.length);
+    if (!enabled.length) {
+      wrap.innerHTML = '<div class="vbox vbox-empty"><div class="lbl">Vitals</div><div class="sub">No Vitals widgets enabled — configure in Settings → 02 Vitals &amp; Footer.</div></div>';
+      wrap.style.gridTemplateColumns = "1fr";
+      return;
+    }
+    if (enabled.length <= 5) {
+      wrap.style.gridTemplateColumns = "repeat(" + enabled.length + ", minmax(0, 1fr))";
+    } else {
+      wrap.style.gridTemplateColumns = "";
+    }
+    wrap.innerHTML = enabled.map((id) => {
+      const v = buildWidgetView(id, t);
+      const cls = "vbox" + (v.extraClass ? " " + v.extraClass : "");
+      const valCls = "val" + (v.valClass ? " " + v.valClass : "");
+      const valStyle = v.valStyle ? ' style="' + v.valStyle + '"' : "";
+      const meterHtml = typeof v.meterPct === "number"
+        ? '<div class="meter"><i style="width:' + v.meterPct.toFixed(1) + '%"></i></div>'
+        : "";
+      return '<div class="' + cls + '" data-vital="' + esc(id) + '">'
+        + '<div class="lbl">' + esc(v.label) + "</div>"
+        + '<div class="' + valCls + '"' + valStyle + ">" + v.valHtml + "</div>"
+        + meterHtml
+        + '<div class="sub">' + esc(v.subText) + "</div>"
+        + "</div>";
+    }).join("");
   }
 
   function renderNeedAttn() {
@@ -2299,6 +2566,7 @@
     if ($("#gb-max-ratio")) $("#gb-max-ratio").value = cfg.give_back_max_ratio || 3.0;
     if ($("#gb-disk-cap")) $("#gb-disk-cap").value = cfg.give_back_disk_cap_gb || 500;
     if ($("#gb-rare-thresh")) $("#gb-rare-thresh").value = cfg.give_back_rare_threshold || 5;
+    syncStagedWidgetsFromSettings(false);
 
     const skv = $("#settings-storage-kv");
     if (skv) {
@@ -4054,6 +4322,453 @@
     }).join(" · ");
   }
 
+
+  /* ---------- Settings 02 · Dual-Pool Widget Editor (Drag & Drop + Omarchy Keyboard Nav) ---------- */
+  const stagedWidgets = {
+    dashboard_vitals: DEFAULT_DASHBOARD_VITALS.slice(),
+    footer_widgets: DEFAULT_FOOTER_WIDGETS.slice(),
+    dirty: false,
+  };
+  let dragWidget = null;
+
+  function arraysEqual(a, b) {
+    if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length) return false;
+    for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
+    return true;
+  }
+
+  function updateWidgetDirtyUi(msg, tone) {
+    const savedV = activeDashboardVitals();
+    const savedF = activeFooterWidgets();
+    stagedWidgets.dirty = !arraysEqual(stagedWidgets.dashboard_vitals, savedV)
+      || !arraysEqual(stagedWidgets.footer_widgets, savedF);
+    const resetBtn = $("#btn-reset-widgets");
+    if (resetBtn) resetBtn.hidden = !stagedWidgets.dirty;
+    const statusEl = $("#status-widgets");
+    if (statusEl) {
+      if (msg !== undefined) {
+        statusEl.textContent = msg;
+        statusEl.className = "set-status" + (tone ? " " + tone : "");
+      } else if (stagedWidgets.dirty) {
+        statusEl.textContent = "Unsaved changes · Save to Apply";
+        statusEl.className = "set-status warn";
+      } else {
+        statusEl.textContent = "";
+        statusEl.className = "set-status";
+      }
+    }
+  }
+
+  function syncStagedWidgetsFromSettings(force) {
+    if (stagedWidgets.dirty && !force) return;
+    stagedWidgets.dashboard_vitals = activeDashboardVitals().slice();
+    stagedWidgets.footer_widgets = activeFooterWidgets().slice();
+    stagedWidgets.dirty = false;
+    renderWidgetPools(null);
+    updateWidgetDirtyUi("", "");
+  }
+
+  function renderWidgetPoolTarget(target) {
+    const activeIds = stagedWidgets[target] || [];
+    const activeSet = new Set(activeIds);
+    const availIds = WIDGET_CATALOG.map((w) => w.id).filter((id) => !activeSet.has(id));
+
+    const availEl = document.getElementById("pool-avail-" + target);
+    const activeEl = document.getElementById("pool-active-" + target);
+    if (!availEl || !activeEl) return;
+
+    const cHead = document.getElementById("count-" + target);
+    if (cHead) cHead.textContent = activeIds.length + " active";
+    const cAv = document.getElementById("avail-count-" + target);
+    if (cAv) cAv.textContent = String(availIds.length);
+    const cAc = document.getElementById("active-count-" + target);
+    if (cAc) cAc.textContent = String(activeIds.length);
+
+    if (!availIds.length) {
+      availEl.innerHTML = '<div class="wpool-empty">All 18 widgets are active.</div>';
+    } else {
+      availEl.innerHTML = availIds.map((id) => {
+        const w = WIDGET_BY_ID[id] || { id, label: id, category: "" };
+        return '<div class="witem" role="option" aria-selected="false" tabindex="0" draggable="true"'
+          + ' data-target="' + esc(target) + '" data-pool="available" data-widget-id="' + esc(id) + '"'
+          + ' aria-label="' + esc(w.label) + ' (inactive, press Alt+Right or Enter to activate)">'
+          + '<span class="witem-grip" aria-hidden="true">⋮⋮</span>'
+          + '<span class="witem-label">' + esc(w.label) + "</span>"
+          + '<span class="witem-cat">' + esc(w.category) + "</span>"
+          + '<span class="witem-acts">'
+          + '<button class="witem-btn add" type="button" tabindex="-1" data-wact="add" title="Activate ' + esc(w.label) + '" aria-label="Activate ' + esc(w.label) + '">+</button>'
+          + "</span></div>";
+      }).join("");
+    }
+
+    if (!activeIds.length) {
+      activeEl.innerHTML = '<div class="wpool-empty">No active widgets — press Alt+→ or drag widgets here.</div>';
+    } else {
+      activeEl.innerHTML = activeIds.map((id, idx) => {
+        const w = WIDGET_BY_ID[id] || { id, label: id, category: "" };
+        const isFirst = idx === 0;
+        const isLast = idx === activeIds.length - 1;
+        return '<div class="witem is-active" role="option" aria-selected="true" tabindex="0" draggable="true"'
+          + ' data-target="' + esc(target) + '" data-pool="active" data-widget-id="' + esc(id) + '" data-index="' + idx + '"'
+          + ' aria-label="' + esc(w.label) + ' (position ' + (idx + 1) + ' of ' + activeIds.length + ', Alt+Up/Down to reorder, Alt+Left to remove)">'
+          + '<span class="witem-grip" aria-hidden="true">⋮⋮</span>'
+          + '<span class="witem-idx">' + (idx + 1) + "</span>"
+          + '<span class="witem-label">' + esc(w.label) + "</span>"
+          + '<span class="witem-cat">' + esc(w.category) + "</span>"
+          + '<span class="witem-acts">'
+          + '<button class="witem-btn" type="button" tabindex="-1" data-wact="up"' + (isFirst ? " disabled" : "") + ' title="Move up" aria-label="Move ' + esc(w.label) + ' up">↑</button>'
+          + '<button class="witem-btn" type="button" tabindex="-1" data-wact="down"' + (isLast ? " disabled" : "") + ' title="Move down" aria-label="Move ' + esc(w.label) + ' down">↓</button>'
+          + '<button class="witem-btn rm" type="button" tabindex="-1" data-wact="remove" title="Remove ' + esc(w.label) + '" aria-label="Remove ' + esc(w.label) + '">×</button>'
+          + "</span></div>";
+      }).join("");
+    }
+  }
+
+  function renderWidgetPools(focusSpec) {
+    renderWidgetPoolTarget("dashboard_vitals");
+    renderWidgetPoolTarget("footer_widgets");
+    if (focusSpec) {
+      let el = null;
+      if (focusSpec.id) {
+        el = document.querySelector(
+          '.witem[data-target="' + focusSpec.target + '"][data-pool="' + focusSpec.pool + '"][data-widget-id="' + focusSpec.id + '"]'
+        );
+      }
+      if (!el && typeof focusSpec.fallbackIdx === "number") {
+        const list = $(
+          '.witem[data-target="' + focusSpec.target + '"][data-pool="' + focusSpec.pool + '"]'
+        );
+        if (list.length) el = list[Math.max(0, Math.min(focusSpec.fallbackIdx, list.length - 1))];
+      }
+      if (!el && focusSpec.altPool) {
+        el = document.querySelector(
+          '.witem[data-target="' + focusSpec.target + '"][data-pool="' + focusSpec.altPool + '"][data-widget-id="' + focusSpec.id + '"]'
+        ) || document.querySelector('.witem[data-target="' + focusSpec.target + '"][data-pool="' + focusSpec.altPool + '"]');
+      }
+      if (el) {
+        el.focus({ preventScroll: true });
+        el.scrollIntoView({ block: "nearest" });
+        updateFooterHints();
+      }
+    }
+  }
+
+  function activateWidget(target, id, insertIndex) {
+    const arr = stagedWidgets[target];
+    if (!arr || arr.includes(id)) return;
+    if (typeof insertIndex === "number" && insertIndex >= 0 && insertIndex <= arr.length) {
+      arr.splice(insertIndex, 0, id);
+    } else {
+      arr.push(id);
+    }
+    updateWidgetDirtyUi();
+    renderWidgetPools({ target, pool: "active", id });
+  }
+
+  function deactivateWidget(target, id, fromKeyboard) {
+    const arr = stagedWidgets[target];
+    if (!arr) return;
+    const idx = arr.indexOf(id);
+    if (idx < 0) return;
+    arr.splice(idx, 1);
+    updateWidgetDirtyUi();
+    if (fromKeyboard) {
+      if (arr.length > 0) {
+        renderWidgetPools({ target, pool: "active", fallbackIdx: Math.min(idx, arr.length - 1) });
+      } else {
+        renderWidgetPools({ target, pool: "available", id });
+      }
+    } else {
+      renderWidgetPools(null);
+    }
+  }
+
+  function moveActiveWidget(target, id, delta) {
+    const arr = stagedWidgets[target];
+    if (!arr) return;
+    const idx = arr.indexOf(id);
+    const next = idx + delta;
+    if (idx < 0 || next < 0 || next >= arr.length) return;
+    const tmp = arr[idx];
+    arr[idx] = arr[next];
+    arr[next] = tmp;
+    updateWidgetDirtyUi();
+    renderWidgetPools({ target, pool: "active", id });
+  }
+
+  function reorderActiveWidgetTo(target, id, destIdx) {
+    const arr = stagedWidgets[target];
+    if (!arr) return;
+    const from = arr.indexOf(id);
+    if (from < 0) return;
+    arr.splice(from, 1);
+    let to = destIdx;
+    if (from < destIdx) to -= 1;
+    to = Math.max(0, Math.min(to, arr.length));
+    arr.splice(to, 0, id);
+    updateWidgetDirtyUi();
+    renderWidgetPools({ target, pool: "active", id });
+  }
+
+  function widgetPoolKey(e) {
+    const active = document.activeElement;
+    if (!active || !active.classList || !active.classList.contains("witem")) return false;
+    if (anyModalOpen()) return false;
+    const target = active.dataset.target;
+    const pool = active.dataset.pool;
+    const id = active.dataset.widgetId;
+    const key = e.key;
+
+    // Omarchy-style modifier + arrow keys:
+    // Alt+ArrowRight -> activate; Alt+ArrowLeft -> deactivate; Alt/Shift+ArrowUp/Down -> reorder
+    if (e.altKey && !e.ctrlKey && !e.metaKey) {
+      if (key === "ArrowRight" && pool === "available") {
+        e.preventDefault();
+        activateWidget(target, id);
+        return true;
+      }
+      if (key === "ArrowLeft" && pool === "active") {
+        e.preventDefault();
+        deactivateWidget(target, id, true);
+        return true;
+      }
+      if ((key === "ArrowUp" || key === "ArrowDown") && pool === "active") {
+        e.preventDefault();
+        moveActiveWidget(target, id, key === "ArrowUp" ? -1 : 1);
+        return true;
+      }
+      return false;
+    }
+
+    if (e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey && pool === "active") {
+      if (key === "ArrowUp" || key === "ArrowDown") {
+        e.preventDefault();
+        moveActiveWidget(target, id, key === "ArrowUp" ? -1 : 1);
+        return true;
+      }
+    }
+
+    if (e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return false;
+
+    if (key === "Enter" || key === " ") {
+      e.preventDefault();
+      if (pool === "available") activateWidget(target, id);
+      else deactivateWidget(target, id, true);
+      return true;
+    }
+
+    if ((key === "Delete" || key === "Backspace") && pool === "active") {
+      e.preventDefault();
+      deactivateWidget(target, id, true);
+      return true;
+    }
+
+    if (key === "ArrowUp" || key === "k" || key === "ArrowDown" || key === "j") {
+      const list = $('.witem[data-target="' + target + '"][data-pool="' + pool + '"]');
+      const idx = list.indexOf(active);
+      if (idx < 0) return false;
+      const dir = (key === "ArrowUp" || key === "k") ? -1 : 1;
+      const nextIdx = idx + dir;
+      if (nextIdx >= 0 && nextIdx < list.length) {
+        e.preventDefault();
+        list[nextIdx].focus({ preventScroll: true });
+        list[nextIdx].scrollIntoView({ block: "nearest" });
+        updateFooterHints();
+        return true;
+      }
+      return false;
+    }
+
+    if (key === "ArrowRight" && pool === "available") {
+      const other = $('.witem[data-target="' + target + '"][data-pool="active"]');
+      if (other.length) {
+        e.preventDefault();
+        other[0].focus({ preventScroll: true });
+        other[0].scrollIntoView({ block: "nearest" });
+        updateFooterHints();
+        return true;
+      }
+      return false;
+    }
+
+    if (key === "ArrowLeft") {
+      if (pool === "active") {
+        const other = $('.witem[data-target="' + target + '"][data-pool="available"]');
+        if (other.length) {
+          e.preventDefault();
+          other[0].focus({ preventScroll: true });
+          other[0].scrollIntoView({ block: "nearest" });
+          updateFooterHints();
+          return true;
+        }
+      }
+      const tab = $('.set-tab[aria-selected="true"]');
+      if (tab) {
+        e.preventDefault();
+        focusNav(tab);
+        return true;
+      }
+    }
+
+    return false;
+  }
+
+  async function saveWidgetSettings() {
+    const btn = $("#btn-save-widgets");
+    if (btn) btn.disabled = true;
+    try {
+      const res = await api("/v1/settings", {
+        method: "POST",
+        body: JSON.stringify({
+          dashboard_vitals: stagedWidgets.dashboard_vitals,
+          footer_widgets: stagedWidgets.footer_widgets,
+        }),
+      });
+      state.settings = res;
+      stagedWidgets.dashboard_vitals = activeDashboardVitals().slice();
+      stagedWidgets.footer_widgets = activeFooterWidgets().slice();
+      stagedWidgets.dirty = false;
+      renderWidgetPools(null);
+      applyVitalsConfig();
+      updateWidgetDirtyUi("Saved", "ok");
+      toast("Dashboard Vitals & Footer widgets saved");
+    } catch (err) {
+      updateWidgetDirtyUi("Save failed: " + err.message, "err");
+      toast("Failed to save widgets: " + err.message);
+    } finally {
+      if (btn) btn.disabled = false;
+    }
+  }
+
+  function clearWidgetDropHints() {
+    $(".witem.drop-before, .witem.drop-after").forEach((el) => {
+      el.classList.remove("drop-before", "drop-after");
+    });
+    $(".wpool-list.drop-over").forEach((el) => el.classList.remove("drop-over"));
+  }
+
+  function bindWidgetEditors() {
+    const sec = $('.set-section[data-set="dashboard"]');
+    if (!sec) return;
+
+    sec.addEventListener("click", (e) => {
+      const actBtn = e.target.closest(".witem-btn");
+      if (!actBtn) return;
+      const item = actBtn.closest(".witem");
+      if (!item) return;
+      const target = item.dataset.target;
+      const id = item.dataset.widgetId;
+      const act = actBtn.dataset.wact;
+      if (act === "add") activateWidget(target, id);
+      else if (act === "remove") deactivateWidget(target, id, false);
+      else if (act === "up") moveActiveWidget(target, id, -1);
+      else if (act === "down") moveActiveWidget(target, id, 1);
+    });
+
+    sec.addEventListener("dragstart", (e) => {
+      const item = e.target.closest(".witem");
+      if (!item) return;
+      dragWidget = {
+        target: item.dataset.target,
+        pool: item.dataset.pool,
+        id: item.dataset.widgetId,
+      };
+      item.classList.add("dragging");
+      if (e.dataTransfer) {
+        e.dataTransfer.effectAllowed = "move";
+        e.dataTransfer.setData("text/plain", item.dataset.widgetId);
+      }
+    });
+
+    sec.addEventListener("dragend", () => {
+      $(".witem.dragging").forEach((el) => el.classList.remove("dragging"));
+      clearWidgetDropHints();
+      dragWidget = null;
+    });
+
+    sec.addEventListener("dragover", (e) => {
+      if (!dragWidget) return;
+      const listEl = e.target.closest(".wpool-list");
+      if (!listEl || listEl.dataset.target !== dragWidget.target) return;
+      e.preventDefault();
+      if (e.dataTransfer) e.dataTransfer.dropEffect = "move";
+      clearWidgetDropHints();
+      listEl.classList.add("drop-over");
+      const overItem = e.target.closest(".witem");
+      if (overItem && listEl.dataset.pool === "active" && overItem.dataset.widgetId !== dragWidget.id) {
+        const rect = overItem.getBoundingClientRect();
+        const before = (e.clientY - rect.top) < rect.height / 2;
+        overItem.classList.add(before ? "drop-before" : "drop-after");
+      }
+    });
+
+    sec.addEventListener("dragleave", (e) => {
+      const listEl = e.target.closest(".wpool-list");
+      if (listEl && !listEl.contains(e.relatedTarget)) {
+        listEl.classList.remove("drop-over");
+      }
+    });
+
+    sec.addEventListener("drop", (e) => {
+      if (!dragWidget) return;
+      const listEl = e.target.closest(".wpool-list");
+      if (!listEl || listEl.dataset.target !== dragWidget.target) return;
+      e.preventDefault();
+      const destPool = listEl.dataset.pool;
+      const target = dragWidget.target;
+      const id = dragWidget.id;
+      const overItem = e.target.closest(".witem");
+      clearWidgetDropHints();
+
+      if (destPool === "available") {
+        if (dragWidget.pool === "active") deactivateWidget(target, id, false);
+        return;
+      }
+
+      // Dropping into Active pool
+      let insertIdx = stagedWidgets[target].length;
+      if (overItem && overItem.dataset.pool === "active") {
+        const rect = overItem.getBoundingClientRect();
+        const before = (e.clientY - rect.top) < rect.height / 2;
+        const idx = Number(overItem.dataset.index || 0);
+        insertIdx = before ? idx : idx + 1;
+      }
+      if (dragWidget.pool === "available") {
+        activateWidget(target, id, insertIdx);
+      } else {
+        reorderActiveWidgetTo(target, id, insertIdx);
+      }
+    });
+
+    const saveBtn = $("#btn-save-widgets");
+    if (saveBtn) saveBtn.addEventListener("click", saveWidgetSettings);
+
+    const resetBtn = $("#btn-reset-widgets");
+    if (resetBtn) resetBtn.addEventListener("click", () => syncStagedWidgetsFromSettings(true));
+
+    const defVitals = $("#btn-defaults-vitals");
+    if (defVitals) {
+      defVitals.addEventListener("click", () => {
+        stagedWidgets.dashboard_vitals = (state.settings && Array.isArray(state.settings.default_dashboard_vitals)
+          ? state.settings.default_dashboard_vitals
+          : DEFAULT_DASHBOARD_VITALS).slice();
+        updateWidgetDirtyUi();
+        renderWidgetPools(null);
+      });
+    }
+
+    const defFooter = $("#btn-defaults-footer");
+    if (defFooter) {
+      defFooter.addEventListener("click", () => {
+        stagedWidgets.footer_widgets = (state.settings && Array.isArray(state.settings.default_footer_widgets)
+          ? state.settings.default_footer_widgets
+          : DEFAULT_FOOTER_WIDGETS).slice();
+        updateWidgetDirtyUi();
+        renderWidgetPools(null);
+      });
+    }
+  }
+
   function footerHintParts(el) {
     if (newsModalOpen()) {
       const a = document.activeElement;
@@ -4089,6 +4804,11 @@
     if (el.dataset && el.dataset.updateHint) return ["Enter " + el.dataset.updateHint.toLowerCase(), "↑↓←→ move"];
     if (el.id === "update-notes" || el.id === "settings-update-notes") return ["Enter open release notes", "↑↓←→ move"];
     if (el.id === "btn-check-updates") return ["Enter check for updates", "↑↓ fields", "← sections"];
+    if (el.classList && el.classList.contains("witem")) {
+      return el.dataset.pool === "active"
+        ? ["Alt+↑↓/Shift+↑↓ reorder", "Alt+←/Del remove", "↑↓ focus", "Ctrl/Cmd+S save"]
+        : ["Alt+→/Enter activate", "→ active list", "↑↓ focus", "Ctrl/Cmd+S save"];
+    }
     const tag = el.tagName;
     const type = tag === "INPUT" ? String(el.type || "text").toLowerCase() : "";
     const inSettingsPane = !!el.closest(".set-section");
@@ -5135,17 +5855,7 @@
       else setThemeStatus("", "");
     });
 
-    $("#settings-vitals-picks").addEventListener("change", async () => {
-      const selected = $$('#settings-vitals-picks input[data-vital]:checked').map((i) => i.dataset.vital);
-      try {
-        const res = await api("/v1/settings", { method: "POST", body: JSON.stringify({ dashboard_vitals: selected }) });
-        state.settings = res;
-        applyVitalsConfig();
-        toast("Dashboard Vitals updated");
-      } catch (err) {
-        toast("Failed to save vitals: " + err.message);
-      }
-    });
+    bindWidgetEditors();
 
     $("#sw-show-ticker").addEventListener("click", async () => {
       const next = !(state.settings && state.settings.show_news_ticker);
@@ -5471,6 +6181,7 @@
 
       if (settingsSaveShortcut(e)) return;
       if (themeListKey(e)) return;
+      if (widgetPoolKey(e)) return;
 
       if (e.key === "Escape" || e.key === "Esc") {
         if (closeAnyModal()) { e.preventDefault(); return; }
@@ -5729,6 +6440,8 @@
       if (seq !== updateUi.sequence || updateUi.reconnecting) return;
       updateUi.status = s;
       renderUpdates();
+      renderVitals();
+      renderFooterTelemetry();
     } catch (err) {
       if (!updateUi.reconnecting) {
         setUpdateText($("#updates-check-result"), "Could not load update status: " + err.message);

@@ -67,44 +67,7 @@
             <span class="eyebrow">Vitals</span>
             <span class="live" id="vitals-updated">live · connecting…</span>
           </div>
-          <div class="vital-boxes" id="vital-boxes">
-            <div class="vbox throughput" data-vital="live_throughput">
-              <div class="lbl">↑ ↓ Live Throughput</div>
-              <div class="val" id="vital-throughput-val"><span class="down">↓ 0.0</span> <span class="muted">/</span> <span class="up">↑ 0.0</span> <small>MB/s</small></div>
-              <div class="sub" id="vital-throughput-sub">daemon idle</div>
-            </div>
-            <div class="vbox" data-vital="active_swarms">
-              <div class="lbl">Active Swarms</div>
-              <div class="val" id="vital-swarms-val">0 <small>active</small></div>
-              <div class="sub" id="vital-swarms-sub">0 downloading · 0 seeding</div>
-            </div>
-            <div class="vbox" data-vital="nvme_staging">
-              <div class="lbl">Staging Space</div>
-              <div class="val" id="vital-staging-val">0 <small>/ 500 GB</small></div>
-              <div class="meter"><i id="vital-staging-bar" style="width:0%"></i></div>
-              <div class="sub" id="vital-staging-sub">staging dir</div>
-            </div>
-            <div class="vbox" data-vital="archive_space">
-              <div class="lbl">Archive Space</div>
-              <div class="val" id="vital-archive-val">0 <small>items</small></div>
-              <div class="sub" id="vital-archive-sub">archive dir</div>
-            </div>
-            <div class="vbox" data-vital="vetting_gate">
-              <div class="lbl">Vetting Gate</div>
-              <div class="val" id="vital-vetting-val" style="color:var(--omog-ok)">ON</div>
-              <div class="sub" id="vital-vetting-sub">scan gate ON</div>
-            </div>
-            <div class="vbox" data-vital="gpu_vram" hidden>
-              <div class="lbl">GPU / VRAM</div>
-              <div class="val" id="vital-gpu-val">– <small>GB rig</small></div>
-              <div class="sub" id="vital-gpu-sub">configured rig ceiling</div>
-            </div>
-            <div class="vbox" data-vital="give_back_ratio" hidden>
-              <div class="lbl">Give-Back Ratio</div>
-              <div class="val off" id="vital-giveback-val">OFF</div>
-              <div class="sub" id="vital-giveback-sub">opt-in · not seeding back</div>
-            </div>
-          </div>
+          <div class="vital-boxes" id="vital-boxes" data-count="5"></div>
         </section>
         <aside class="attn" id="attn" aria-label="Need attention" hidden>
           <div class="head"><span class="bang" aria-hidden="true" data-tooltip="! · Attention: items needing your review" data-tooltip-pos="bottom" data-tooltip-align="left">!</span><span class="eyebrow">NEED ATTN.</span></div>
@@ -445,7 +408,7 @@
       <nav class="set-nav" aria-label="Settings categories">
         <span class="eyebrow">Settings</span>
         <button class="set-tab" type="button" data-set="appearance" aria-selected="true"><span class="n">01</span>Appearance &amp; Themes</button>
-        <button class="set-tab" type="button" data-set="dashboard" aria-selected="false"><span class="n">02</span>Dashboard &amp; Vitals</button>
+        <button class="set-tab" type="button" data-set="dashboard" aria-selected="false"><span class="n">02</span>Vitals &amp; Footer</button>
         <button class="set-tab" type="button" data-set="storage" aria-selected="false"><span class="n">03</span>Storage &amp; Paths</button>
         <button class="set-tab" type="button" data-set="safety" aria-selected="false"><span class="n">04</span>Safety &amp; Vetting</button>
         <button class="set-tab" type="button" data-set="giveback" aria-selected="false"><span class="n">05</span>Give-Back Seeding</button>
@@ -470,20 +433,56 @@
         </div>
 
         <div class="set-section" data-set="dashboard" hidden>
-          <header class="panel-head"><h2>02 Dashboard &amp; Vitals</h2><span class="count" style="margin-left:auto">changes apply instantly</span></header>
+          <header class="panel-head appearance-head"><h2>02 Dashboard Vitals &amp; Footer Bar</h2><div class="appearance-head-actions"><span class="set-status" id="status-widgets" role="status" aria-live="polite"></span><button class="btn" type="button" id="btn-reset-widgets" hidden>Reset</button><button class="btn primary" type="button" id="btn-save-widgets">Save to Apply</button></div></header>
           <div class="set-body">
-            <div class="set-group">
-              <h3>Vitals strip widgets</h3>
-              <div class="vital-picks" id="settings-vitals-picks">
-                <label class="check"><input type="checkbox" data-vital="live_throughput" checked><span class="box"></span>Live Throughput</label>
-                <label class="check"><input type="checkbox" data-vital="active_swarms" checked><span class="box"></span>Active Swarms</label>
-                <label class="check"><input type="checkbox" data-vital="nvme_staging" checked><span class="box"></span>Staging Space</label>
-                <label class="check"><input type="checkbox" data-vital="archive_space" checked><span class="box"></span>Archive Space</label>
-                <label class="check"><input type="checkbox" data-vital="vetting_gate" checked><span class="box"></span>Vetting Gate</label>
-                <label class="check"><input type="checkbox" data-vital="gpu_vram"><span class="box"></span>GPU / VRAM <span class="opt">opt</span></label>
-                <label class="check"><input type="checkbox" data-vital="give_back_ratio"><span class="box"></span>Give-Back Ratio <span class="opt">opt</span></label>
+            <div class="widget-kb-legend" aria-label="Widget keyboard shortcuts">
+              <span><kbd>↑↓</kbd> / <kbd>j k</kbd> Focus</span>
+              <span><kbd>Alt+→</kbd> / <kbd>Enter</kbd> Activate</span>
+              <span><kbd>Alt+←</kbd> / <kbd>Del</kbd> Remove</span>
+              <span><kbd>Alt+↑↓</kbd> / <kbd>Shift+↑↓</kbd> Reorder</span>
+              <span class="muted">Drag &amp; drop supported</span>
+            </div>
+
+            <div class="set-group widget-editor" id="widget-editor-vitals" data-widget-target="dashboard_vitals">
+              <div class="widget-editor-head">
+                <div class="widget-editor-title">
+                  <h3>Dashboard Vitals</h3>
+                  <span class="mono muted widget-count" id="count-dashboard_vitals">5 active</span>
+                </div>
+                <button class="btn sm" type="button" id="btn-defaults-vitals">Reset Defaults</button>
+              </div>
+              <div class="widget-pools">
+                <div class="wpool">
+                  <div class="wpool-head"><span>Available (Inactive)</span><span class="mono muted" id="avail-count-dashboard_vitals">13</span></div>
+                  <div class="wpool-list" id="pool-avail-dashboard_vitals" role="listbox" aria-label="Dashboard Vitals available widgets" data-target="dashboard_vitals" data-pool="available"></div>
+                </div>
+                <div class="wpool">
+                  <div class="wpool-head"><span>Active (Ordered)</span><span class="mono muted" id="active-count-dashboard_vitals">5</span></div>
+                  <div class="wpool-list" id="pool-active-dashboard_vitals" role="listbox" aria-label="Dashboard Vitals active widgets" data-target="dashboard_vitals" data-pool="active"></div>
+                </div>
               </div>
             </div>
+
+            <div class="set-group widget-editor" id="widget-editor-footer" data-widget-target="footer_widgets">
+              <div class="widget-editor-head">
+                <div class="widget-editor-title">
+                  <h3>Footer Status Bar</h3>
+                  <span class="mono muted widget-count" id="count-footer_widgets">4 active</span>
+                </div>
+                <button class="btn sm" type="button" id="btn-defaults-footer">Reset Defaults</button>
+              </div>
+              <div class="widget-pools">
+                <div class="wpool">
+                  <div class="wpool-head"><span>Available (Inactive)</span><span class="mono muted" id="avail-count-footer_widgets">14</span></div>
+                  <div class="wpool-list" id="pool-avail-footer_widgets" role="listbox" aria-label="Footer Status Bar available widgets" data-target="footer_widgets" data-pool="available"></div>
+                </div>
+                <div class="wpool">
+                  <div class="wpool-head"><span>Active (Ordered)</span><span class="mono muted" id="active-count-footer_widgets">4</span></div>
+                  <div class="wpool-list" id="pool-active-footer_widgets" role="listbox" aria-label="Footer Status Bar active widgets" data-target="footer_widgets" data-pool="active"></div>
+                </div>
+              </div>
+            </div>
+
             <div class="toggle-row">
               <div class="txt">
                 <b>Show Dashboard News Ticker</b>
@@ -931,18 +930,7 @@
         <span class="fw-lbl">Daemon</span>
         <span class="fw-val"><span class="dot"></span><b id="foot-daemon">running</b></span>
       </span>
-      <span class="foot-widget" id="foot-traffic" data-tooltip="Live traffic bandwidth (download / upload)" data-tooltip-pos="top" data-tooltip-align="left">
-        <span class="fw-lbl">Traffic</span>
-        <span class="fw-val">↓ <b id="foot-down">0.0</b> ↑ <b id="foot-up">0.0</b> <span class="foot-unit">MB/s</span></span>
-      </span>
-      <span class="foot-widget" id="foot-staging-part" data-tooltip="Free disk space on Staging" data-tooltip-pos="top" data-tooltip-align="left">
-        <span class="fw-lbl" id="foot-staging-label">Staging</span>
-        <span class="fw-val"><b id="foot-staging-free">–</b> free</span>
-      </span>
-      <span class="foot-widget" id="foot-archive-part" data-tooltip="Free disk space on Archive / Library" data-tooltip-pos="top" data-tooltip-align="left">
-        <span class="fw-lbl">Archive</span>
-        <span class="fw-val"><b id="foot-archive-free">–</b> free</span>
-      </span>
+      <span class="foot-widgets-slot" id="footer-widgets"></span>
     </div>
     <div class="grp hints">
       <span class="lbl">Hints</span>

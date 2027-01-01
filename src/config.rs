@@ -4,18 +4,29 @@ use std::collections::BTreeMap;
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 
-/// Every Vitals widget id accepted in `dashboard_vitals` (DESIGN-SPEC v2 section 7.6.2).
+/// Every shared widget id accepted in `dashboard_vitals` and `footer_widgets`.
 pub const VITALS_WIDGETS: &[&str] = &[
     "live_throughput",
+    "download_speed",
+    "upload_speed",
     "active_swarms",
+    "session_totals",
+    "peers_dht",
+    "give_back_ratio",
     "nvme_staging",
     "archive_space",
-    "vetting_gate",
     "gpu_vram",
-    "give_back_ratio",
+    "library_count",
+    "models_count",
+    "datasets_count",
+    "tools_count",
+    "vetting_gate",
+    "agent_queue",
+    "quarantine_count",
+    "version_update",
 ];
 
-/// Default Vitals strip: five boxes checked by default; GPU / VRAM and Give-Back Ratio are optional (off).
+/// Default Vitals strip: five boxes enabled by default.
 pub fn default_dashboard_vitals() -> Vec<String> {
     ["live_throughput", "active_swarms", "nvme_staging", "archive_space", "vetting_gate"]
         .iter()
@@ -23,9 +34,15 @@ pub fn default_dashboard_vitals() -> Vec<String> {
         .collect()
 }
 
-/// Normalizes a requested Vitals widget list: trims, lowercases, maps dashes to underscores,
-/// drops duplicates (keeping first occurrence). Returns an error naming any unknown widget.
-pub fn normalize_dashboard_vitals(list: &[String]) -> Result<Vec<String>> {
+/// Default Footer Status Bar widgets: compact telemetry matching the classic footer plus Vetting Gate.
+pub fn default_footer_widgets() -> Vec<String> {
+    ["live_throughput", "nvme_staging", "archive_space", "vetting_gate"]
+        .iter()
+        .map(|s| s.to_string())
+        .collect()
+}
+
+fn normalize_widget_list(list: &[String], label: &str) -> Result<Vec<String>> {
     let mut out: Vec<String> = Vec::new();
     for raw in list {
         let id = raw.trim().to_ascii_lowercase().replace('-', "_");
@@ -34,7 +51,7 @@ pub fn normalize_dashboard_vitals(list: &[String]) -> Result<Vec<String>> {
         }
         if !VITALS_WIDGETS.contains(&id.as_str()) {
             return Err(OmogError::InvalidConfig(format!(
-                "unknown dashboard vitals widget '{raw}'; expected one of {}",
+                "unknown {label} widget '{raw}'; expected one of {}",
                 VITALS_WIDGETS.join(", ")
             )));
         }
@@ -43,6 +60,18 @@ pub fn normalize_dashboard_vitals(list: &[String]) -> Result<Vec<String>> {
         }
     }
     Ok(out)
+}
+
+/// Normalizes a requested Dashboard Vitals widget list: trims, lowercases, maps dashes to underscores,
+/// drops duplicates (preserving custom display order). Returns an error naming any unknown widget.
+pub fn normalize_dashboard_vitals(list: &[String]) -> Result<Vec<String>> {
+    normalize_widget_list(list, "dashboard vitals")
+}
+
+/// Normalizes a requested Footer Status Bar widget list: trims, lowercases, maps dashes to underscores,
+/// drops duplicates (preserving custom display order). Returns an error naming any unknown widget.
+pub fn normalize_footer_widgets(list: &[String]) -> Result<Vec<String>> {
+    normalize_widget_list(list, "footer")
 }
 
 /// Default public BitTorrent announce trackers included when creating new .torrent files.
@@ -384,8 +413,12 @@ pub struct OmogConfig {
     pub news_policy_enabled: bool,
     /// Dashboard NEWS ticker visibility (Settings -> 02 Dashboard & Vitals). ON by default.
     pub show_news_ticker: bool,
-    /// Enabled Dashboard Vitals widgets, in display order (Settings -> 02 Dashboard & Vitals).
+    /// Enabled Dashboard Vitals widgets, in display order (Settings -> 02 Dashboard Vitals & Footer Bar).
+    #[serde(default = "default_dashboard_vitals")]
     pub dashboard_vitals: Vec<String>,
+    /// Enabled Footer Status Bar widgets, in display order (Settings -> 02 Dashboard Vitals & Footer Bar).
+    #[serde(default = "default_footer_widgets")]
+    pub footer_widgets: Vec<String>,
     /// Per-feed enabled/disabled overrides for built-in starter news feeds (feed_id -> enabled).
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub news_feed_overrides: BTreeMap<String, bool>,
@@ -455,6 +488,7 @@ impl Default for OmogConfig {
             news_policy_enabled: false,
             show_news_ticker: true,
             dashboard_vitals: default_dashboard_vitals(),
+            footer_widgets: default_footer_widgets(),
             news_feed_overrides: BTreeMap::new(),
             custom_news_feeds: Vec::new(),
         }
@@ -1253,6 +1287,9 @@ impl OmogConfig {
         if let Ok(v) = normalize_dashboard_vitals(&self.dashboard_vitals) {
             self.dashboard_vitals = v;
         }
+        if let Ok(v) = normalize_footer_widgets(&self.footer_widgets) {
+            self.footer_widgets = v;
+        }
         if !self.trackers.is_empty()
             && let Ok(norm) = normalize_tracker_entries(&self.trackers)
         {
@@ -1330,6 +1367,7 @@ impl OmogConfig {
             normalize_custom_news_feeds(&self.custom_news_feeds)?;
         }
         normalize_dashboard_vitals(&self.dashboard_vitals)?;
+        normalize_footer_widgets(&self.footer_widgets)?;
         if !matches!(
             self.storage_layout.as_str(),
             "two_tier" | "single_drive" | "custom"
@@ -1410,6 +1448,44 @@ mod tests {
         let v = normalize_dashboard_vitals(&["GPU-VRAM".into(), "live_throughput".into(), "gpu_vram".into()]).unwrap();
         assert_eq!(v, vec!["gpu_vram".to_string(), "live_throughput".to_string()]);
         assert!(normalize_dashboard_vitals(&["weather".into()]).is_err());
+    }
+
+    #[test]
+    fn shared_18_widgets_preserve_order_and_legacy_config_defaults_footer() {
+        assert_eq!(VITALS_WIDGETS.len(), 18);
+        let all: Vec<String> = VITALS_WIDGETS.iter().rev().map(|s| s.to_string()).collect();
+        assert_eq!(normalize_dashboard_vitals(&all).unwrap(), all);
+        assert_eq!(normalize_footer_widgets(&all).unwrap(), all);
+
+        let custom = vec![
+            "version_update".to_string(),
+            "models_count".to_string(),
+            "download_speed".to_string(),
+            "upload_speed".to_string(),
+            "agent_queue".to_string(),
+            "quarantine_count".to_string(),
+            "models-count".to_string(),
+        ];
+        assert_eq!(
+            normalize_footer_widgets(&custom).unwrap(),
+            vec![
+                "version_update".to_string(),
+                "models_count".to_string(),
+                "download_speed".to_string(),
+                "upload_speed".to_string(),
+                "agent_queue".to_string(),
+                "quarantine_count".to_string(),
+            ]
+        );
+        assert!(normalize_footer_widgets(&["not_a_widget".into()]).is_err());
+
+        // Legacy config without footer_widgets loads defaults cleanly.
+        let legacy: OmogConfig = toml::from_str(r#"vetting_enabled = true
+dashboard_vitals = ["models_count", "agent_queue"]
+"#).unwrap();
+        assert_eq!(legacy.dashboard_vitals, vec!["models_count", "agent_queue"]);
+        assert_eq!(legacy.footer_widgets, default_footer_widgets());
+        assert!(legacy.validate().is_ok());
     }
 
     #[test]

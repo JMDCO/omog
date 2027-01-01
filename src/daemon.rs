@@ -188,6 +188,7 @@ pub fn build_router(state: AppState) -> Router {
         .route("/v1/theme.css", get(theme_css_handler))
         .route("/theme/omarchy-live.css", get(theme_live_css_handler))
         .route("/v1/health", get(health_handler))
+        .route("/v1/status", get(health_handler))
         .route("/v1/daemon/restart", post(daemon_restart_handler))
         .route("/api/update/status", get(crate::updater::status_handler))
         .route("/api/update/check", post(crate::updater::check_handler))
@@ -384,17 +385,103 @@ async fn health_handler(State(st): State<AppState>) -> Response {
     let cfg = st.cfg.read().expect("cfg lock").clone();
     let staging_free = free_bytes_for(&cfg.staging_dir);
     let archive_free = if cfg.archive_enabled { free_bytes_for(&cfg.weights_library_dir) } else { None };
+    let transfers = st.db.list_transfers().unwrap_or_default();
+    let mut download_speed_bps: u64 = 0;
+    let mut upload_speed_bps: u64 = 0;
+    let mut active_downloads: usize = 0;
+    let mut active_seeding: usize = 0;
+    let mut session_downloaded_bytes: u64 = 0;
+    let mut session_uploaded_bytes: u64 = 0;
+    let mut peers_connected: u64 = 0;
+    let mut quarantined_transfers: usize = 0;
+    for t in &transfers {
+        download_speed_bps = download_speed_bps.saturating_add(t.download_speed_bps);
+        upload_speed_bps = upload_speed_bps.saturating_add(t.upload_speed_bps);
+        session_downloaded_bytes = session_downloaded_bytes.saturating_add(t.progress_bytes);
+        session_uploaded_bytes = session_uploaded_bytes.saturating_add(t.uploaded_bytes_total);
+        match t.stage.as_str() {
+            "downloading" | "vetting" | "verifying" | "metadata" | "queued" => {
+                active_downloads += 1;
+                peers_connected = peers_connected.saturating_add(t.peers as u64);
+            }
+            "seeding" => {
+                active_seeding += 1;
+                peers_connected = peers_connected.saturating_add(t.peers as u64);
+            }
+            "quarantined" => {
+                quarantined_transfers += 1;
+            }
+            _ => {}
+        }
+    }
+    let library = st.db.list_library(None).unwrap_or_default();
+    let library_count = library.len();
+    let mut models_count: usize = 0;
+    let mut datasets_count: usize = 0;
+    let mut tools_count: usize = 0;
+    let mut vetted_count: usize = 0;
+    let mut unvetted_count: usize = 0;
+    let mut library_total_bytes: u64 = 0;
+    for entry in &library {
+        match entry.item_type.as_str() {
+            "model" => models_count += 1,
+            "dataset" => datasets_count += 1,
+            "tool" => tools_count += 1,
+            _ => {}
+        }
+        if entry.vetting_status == "vetted" {
+            vetted_count += 1;
+        } else {
+            unvetted_count += 1;
+        }
+        library_total_bytes = library_total_bytes.saturating_add(entry.size_bytes);
+    }
+    let queue_items = st.db.list_queue().unwrap_or_default();
+    let agent_queue_pending = queue_items.iter().filter(|q| q.status == "pending").count();
+    let quarantine_reports = st.db.list_quarantine_reports().map(|v| v.len()).unwrap_or(0);
+    let quarantine_count = quarantine_reports.max(quarantined_transfers);
+    let upd = st.updater.status(cfg.check_updates);
+    let update_available = upd.get("state").and_then(|v| v.as_str()) == Some("available");
+    let latest_version = upd
+        .get("available_version")
+        .and_then(|v| v.as_str())
+        .map(|s| s.to_string());
+
     Json(json!({
         "ok": true,
         "version": env!("CARGO_PKG_VERSION"),
+        "update_available": update_available,
+        "latest_version": latest_version,
         "storage_layout": cfg.storage_layout,
         "storage_mode": cfg.storage_mode(),
         "archive_enabled": cfg.archive_enabled,
         "vetting_enabled": cfg.vetting_enabled,
         "give_back_enabled": cfg.give_back_enabled,
+        "give_back_max_ratio": cfg.give_back_max_ratio,
+        "give_back_disk_cap_gb": cfg.give_back_disk_cap_gb,
+        "rig_vram_gb": cfg.rig_vram_gb,
         "setup_completed": cfg.setup_completed,
         "staging_free_bytes": staging_free,
         "archive_free_bytes": archive_free,
+        "download_speed_bps": download_speed_bps,
+        "upload_speed_bps": upload_speed_bps,
+        "active_downloads": active_downloads,
+        "active_seeding": active_seeding,
+        "active_swarms": active_downloads + active_seeding,
+        "session_downloaded_bytes": session_downloaded_bytes,
+        "session_uploaded_bytes": session_uploaded_bytes,
+        "peers_connected": peers_connected,
+        "dht_enabled": true,
+        "library_count": library_count,
+        "models_count": models_count,
+        "datasets_count": datasets_count,
+        "tools_count": tools_count,
+        "vetted_count": vetted_count,
+        "unvetted_count": unvetted_count,
+        "library_total_bytes": library_total_bytes,
+        "agent_queue_pending": agent_queue_pending,
+        "agent_queue_auto_approve": cfg.agent_queue_auto_approve,
+        "quarantine_count": quarantine_count,
         "news_refresh_seq": st.news_refresh_seq.load(std::sync::atomic::Ordering::SeqCst),
         "news_last_refreshed_at": st.news_last_refreshed_at.lock().ok().and_then(|g| g.clone()),
         "news_auto_refresh_minutes": NEWS_AUTO_REFRESH_INTERVAL.as_secs() / 60
@@ -1954,7 +2041,11 @@ fn settings_json(cfg: &OmogConfig) -> serde_json::Value {
         "show_news_ticker": cfg.show_news_ticker,
         "check_updates": cfg.check_updates,
         "dashboard_vitals": cfg.dashboard_vitals,
+        "footer_widgets": cfg.footer_widgets,
         "available_vitals": crate::config::VITALS_WIDGETS,
+        "available_widgets": crate::config::VITALS_WIDGETS,
+        "default_dashboard_vitals": crate::config::default_dashboard_vitals(),
+        "default_footer_widgets": crate::config::default_footer_widgets(),
         "vetting_enabled": cfg.vetting_enabled,
         "give_back_enabled": cfg.give_back_enabled,
         "agent_queue_auto_approve": cfg.agent_queue_auto_approve,
@@ -1982,6 +2073,8 @@ struct SettingsBody {
     check_updates: Option<bool>,
     #[serde(default)]
     dashboard_vitals: Option<Vec<String>>,
+    #[serde(default)]
+    footer_widgets: Option<Vec<String>>,
     #[serde(default)]
     vetting_enabled: Option<bool>,
     #[serde(default)]
@@ -2379,6 +2472,13 @@ async fn post_settings_handler(State(st): State<AppState>, Json(body): Json<Sett
         },
         None => None,
     };
+    let footer_widgets = match &body.footer_widgets {
+        Some(list) => match crate::config::normalize_footer_widgets(list) {
+            Ok(v) => Some(v),
+            Err(e) => return json_error(StatusCode::BAD_REQUEST, e),
+        },
+        None => None,
+    };
     let theme = match &body.web_theme {
         Some(t) => {
             let t = t.trim().to_ascii_lowercase();
@@ -2448,6 +2548,9 @@ async fn post_settings_handler(State(st): State<AppState>, Json(body): Json<Sett
         }
         if let Some(v) = vitals {
             cfg.dashboard_vitals = v;
+        }
+        if let Some(v) = footer_widgets {
+            cfg.footer_widgets = v;
         }
         if let Some(v) = body.vetting_enabled {
             cfg.vetting_enabled = v;
@@ -4598,7 +4701,10 @@ mod v2_phase2_tests {
         assert!(html.contains("id=\"library-search\""));
         assert!(html.contains("data-cat=\"policy\""));
         assert!(html.contains("01 Appearance &amp; Themes"));
-        assert!(html.contains("02 Dashboard &amp; Vitals"));
+        assert!(html.contains("02 Dashboard Vitals &amp; Footer Bar"));
+        assert!(html.contains(r#"id="pool-active-dashboard_vitals""#));
+        assert!(html.contains(r#"id="pool-active-footer_widgets""#));
+        assert!(html.contains(r#"id="footer-widgets""#));
         assert!(html.contains("07 Daemon &amp; Setup Wizard"));
         assert!(!html.contains("08 Keybinds"));
         assert!(!html.contains("settings-keybinds-body"));
@@ -6327,6 +6433,139 @@ mod about_avatar_tests {
         }
         let js = text(app(), "/assets/app.js").await;
         assert!(!js.contains("clean-room Rust"));
+    }
+
+    #[tokio::test]
+    async fn status_returns_live_widget_counts_and_settings_persists_widget_order() {
+        let dir = tempfile::tempdir().unwrap();
+        let cfg_path = dir.path().join("config.toml");
+        let cfg = OmogConfig {
+            staging_dir: dir.path().join("staging"),
+            quarantine_dir: dir.path().join("quarantine"),
+            state_dir: dir.path().join("state"),
+            weights_library_dir: dir.path().join("library/models"),
+            tools_library_dir: dir.path().join("library/tools"),
+            datasets_library_dir: dir.path().join("library/datasets"),
+            ..Default::default()
+        };
+        cfg.save(Some(&cfg_path)).unwrap();
+        let db = Database::open(&dir.path().join("omog.db")).unwrap();
+        seed_offline_catalog(&db).unwrap();
+        let now = chrono::Utc::now().to_rfc3339();
+        for (id, kind, status, size) in [
+            ("m1", "model", "vetted", 1024u64),
+            ("m2", "model", "unvetted", 2048u64),
+            ("d1", "dataset", "vetted", 4096u64),
+            ("t1", "tool", "vetted", 512u64),
+        ] {
+            db.upsert_library_entry(&crate::db::LibraryEntry {
+                id: id.into(),
+                item_type: kind.into(),
+                category: "general".into(),
+                dest_path: dir.path().join(id).display().to_string(),
+                verified_sha256: "abc".into(),
+                header_check: "ok".into(),
+                vetting_status: status.into(),
+                ready_for_json: "[]".into(),
+                seeding_active: false,
+                added_ts: now.clone(),
+                size_bytes: size,
+                torrent_path: None,
+                magnet_uri: None,
+                quarantine_report: None,
+            })
+            .unwrap();
+        }
+        let first_item = db.search_catalog_filtered(None, None, Some("all")).unwrap().into_iter().next().unwrap();
+        let first_variant = db.inspect_item(&first_item.item.id).unwrap().variants.into_iter().next().unwrap();
+        db.stage_queue_request("mimir", &first_variant.id, "test widget count", cfg.rig_vram_gb, false)
+            .unwrap();
+
+        let (tx, _) = broadcast::channel(32);
+        let mut state = AppState::new(cfg, db, tx); state.config_path = Some(cfg_path.clone());
+        let router = build_router(state);
+
+        // Check /v1/status returns real counts for all widget metrics
+        let resp = router
+            .clone()
+            .oneshot(Request::builder().uri("/v1/status").body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::OK);
+        let body: serde_json::Value = serde_json::from_slice(
+            &axum::body::to_bytes(resp.into_body(), 1 << 20).await.unwrap(),
+        )
+        .unwrap();
+        assert_eq!(body["library_count"], 4);
+        assert_eq!(body["models_count"], 2);
+        assert_eq!(body["datasets_count"], 1);
+        assert_eq!(body["tools_count"], 1);
+        assert_eq!(body["vetted_count"], 3);
+        assert_eq!(body["unvetted_count"], 1);
+        assert_eq!(body["agent_queue_pending"], 1);
+        assert_eq!(body["agent_queue_auto_approve"], false);
+        assert_eq!(body["quarantine_count"], 0);
+        assert_eq!(body["download_speed_bps"], 0);
+        assert_eq!(body["upload_speed_bps"], 0);
+        assert!(body["version"].as_str().is_some());
+
+        // POST /v1/settings saves custom order for both dashboard_vitals and footer_widgets
+        let payload = serde_json::json!({
+            "dashboard_vitals": ["models_count", "agent_queue", "download_speed", "upload_speed"],
+            "footer_widgets": ["version_update", "quarantine_count", "tools_count"]
+        });
+        let resp = router
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/v1/settings")
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .body(Body::from(payload.to_string()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::OK);
+        let saved: serde_json::Value = serde_json::from_slice(
+            &axum::body::to_bytes(resp.into_body(), 1 << 20).await.unwrap(),
+        )
+        .unwrap();
+        assert_eq!(
+            saved["dashboard_vitals"],
+            serde_json::json!(["models_count", "agent_queue", "download_speed", "upload_speed"])
+        );
+        assert_eq!(
+            saved["footer_widgets"],
+            serde_json::json!(["version_update", "quarantine_count", "tools_count"])
+        );
+        assert_eq!(saved["available_widgets"].as_array().unwrap().len(), 18);
+
+        // Reload from disk to verify persistence and exact order
+        let reloaded = OmogConfig::load(Some(&cfg_path)).unwrap();
+        assert_eq!(
+            reloaded.dashboard_vitals,
+            vec!["models_count", "agent_queue", "download_speed", "upload_speed"]
+        );
+        assert_eq!(
+            reloaded.footer_widgets,
+            vec!["version_update", "quarantine_count", "tools_count"]
+        );
+
+        // Reject invalid footer widget id
+        let bad = serde_json::json!({ "footer_widgets": ["invalid_widget"] });
+        let resp = router
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/v1/settings")
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .body(Body::from(bad.to_string()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::BAD_REQUEST);
     }
 
 }
