@@ -4541,12 +4541,76 @@
     renderWidgetPools({ target, pool: "active", id });
   }
 
+  /* Settings 02 controls and pools in their visual top-to-bottom order.
+     The sticky Save/Reset header is at the top; the news ticker is below the pools. */
+  function widgetSettingsStops() {
+    const stops = [];
+    const header = [$("#btn-reset-widgets"), $("#btn-save-widgets")].filter(visible);
+    if (header.length) stops.push({ items: header, header: true });
+    const add = (id, isPool) => {
+      const el = document.getElementById(id);
+      if (!el) return;
+      const items = isPool ? Array.from(el.querySelectorAll(".witem")) : (visible(el) ? [el] : []);
+      if (items.length) stops.push({ el: el, items: items, pool: isPool });
+    };
+    add("btn-defaults-vitals", false);
+    add("pool-active-dashboard_vitals", true);
+    add("pool-avail-dashboard_vitals", true);
+    add("btn-defaults-footer", false);
+    add("pool-active-footer_widgets", true);
+    add("pool-avail-footer_widgets", true);
+    add("sw-show-ticker", false);
+    return stops;
+  }
+
+  function nextWidgetSettingsStop(source, dir) {
+    const stops = widgetSettingsStops();
+    const item = source.closest(".witem");
+    const pool = item ? item.closest(".wpool-list") : null;
+    const i = stops.findIndex((stop) => stop.pool ? stop.el === pool : stop.items.includes(source));
+    if (i < 0) return null;
+    const stop = stops[i + dir];
+    if (!stop) return null;
+    let candidates = stop.items;
+    if (stop.pool) {
+      const tops = candidates.map((el) => el.getBoundingClientRect().top);
+      const edge = dir > 0 ? Math.min.apply(null, tops) : Math.max.apply(null, tops);
+      candidates = candidates.filter((el, n) => Math.abs(tops[n] - edge) < 4);
+    }
+    const r = source.getBoundingClientRect();
+    const center = r.left + r.width / 2;
+    return candidates.reduce((best, el) => {
+      const a = el.getBoundingClientRect(), b = best.getBoundingClientRect();
+      return Math.abs(a.left + a.width / 2 - center) < Math.abs(b.left + b.width / 2 - center) ? el : best;
+    });
+  }
+
+  function widgetSettingsControlKey(e) {
+    const source = document.activeElement;
+    if (!source || anyModalOpen() || e.ctrlKey || e.metaKey || e.altKey) return false;
+    if (!["btn-reset-widgets", "btn-save-widgets", "btn-defaults-vitals", "btn-defaults-footer", "sw-show-ticker"].includes(source.id)) return false;
+    const key = e.key;
+    const letter = !e.shiftKey && ["j", "k", "J", "K"].includes(key);
+    if (key !== "ArrowUp" && key !== "ArrowDown" && !letter) return false;
+    const dir = key === "ArrowUp" || key.toLowerCase() === "k" ? -1 : 1;
+    const next = nextWidgetSettingsStop(source, dir);
+    if (!next) {
+      if (letter) { e.preventDefault(); return true; }
+      return false;
+    }
+    e.preventDefault();
+    next.focus({ preventScroll: true });
+    next.scrollIntoView({ block: "nearest", inline: "nearest" });
+    updateFooterHints();
+    return true;
+  }
+
   function widgetPoolKey(e) {
     const focused = document.activeElement;
     /* Focus can land on a widget's inline ←/→/×/+ button (e.g. after a mouse click);
        treat that as the widget itself so the pool keybinds keep working. */
     const active = focused && focused.closest ? focused.closest(".witem") : null;
-    if (!active) return false;
+    if (!active) return widgetSettingsControlKey(e);
     if (anyModalOpen()) return false;
     const target = active.dataset.target;
     const pool = active.dataset.pool;
@@ -4595,7 +4659,6 @@
       return done();
     }
 
-    const pools = $$(".wpool-list");
     const current = active.closest(".wpool-list");
     const list = Array.from(current.querySelectorAll(".witem"));
     const idx = list.indexOf(active);
@@ -4636,14 +4699,9 @@
       const rows = rowsOf(list);
       const ri = rows.findIndex((r) => r.items.includes(active));
       if (rows[ri + dir]) return focus(nearest(rows[ri + dir]));
-      for (let p = pools.indexOf(current) + dir; p >= 0 && p < pools.length; p += dir) {
-        const other = Array.from(pools[p].querySelectorAll(".witem"));
-        if (other.length) {
-          const otherRows = rowsOf(other);
-          return focus(nearest(dir > 0 ? otherRows[0] : otherRows[otherRows.length - 1]));
-        }
-      }
-      /* ↑/↓ leave the widget editors through their outer edges; j/k just stay put. */
+      const nextStop = nextWidgetSettingsStop(active, dir);
+      if (nextStop) return focus(nextStop);
+      /* ↑/↓ leave Settings 02 through its outer edges; j/k stay put at the boundary. */
       return (key === "ArrowUp" || key === "ArrowDown") ? false : done();
     }
     return false;
@@ -4859,6 +4917,9 @@
       return hintItem.dataset.pool === "active"
         ? ["←/→/h/l focus", "↑/↓/k/j rows", "Alt/Shift+←→ reorder", "Alt+↓/Enter/Space/Del/Backspace remove", "Ctrl/Cmd+S save"]
         : ["←/→/h/l focus", "↑/↓/k/j rows", "Alt+↑/Enter/Space activate", "Ctrl/Cmd+S save"];
+    }
+    if (el.id === "btn-defaults-vitals" || el.id === "btn-defaults-footer") {
+      return ["↑/↓/k/j move", "Enter/Space reset defaults", "← sections"];
     }
     const tag = el.tagName;
     const type = tag === "INPUT" ? String(el.type || "text").toLowerCase() : "";
